@@ -190,7 +190,7 @@ export class InterviewService implements OnModuleInit {
             changes: fresh.slice(0, 50).map(({ original, replacement, kind, note }) => ({ original, replacement, kind, note })),
             cards: [],
             source: `Interview Check: ${topic.title ?? title}`.slice(0, 300),
-            sourceUrl: `/english/interview/${topic.id}`,
+            sourceUrl: `/interview/${topic.id}`,
           });
           cardsSaved = res.saved;
         } catch (e) {

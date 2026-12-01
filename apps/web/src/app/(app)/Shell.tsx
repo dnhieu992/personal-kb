@@ -11,7 +11,7 @@ import { Icon, IconName } from '@/shared/ui/icons';
 import { cx } from '@/shared/ui/primitives';
 import { ThemeSwitch } from '@/shared/ui/theme';
 
-const WIDE_PAGES = /^\/english\/interview\/[^/]+$/;
+const WIDE_PAGES = /^\/interview\/[^/]+$/;
 
 type NavItem = { href: string; label: string; icon: IconName; exact?: boolean };
 type NavGroup = { label?: string; items: NavItem[] };
@@ -37,12 +37,15 @@ const NAV: NavGroup[] = [
     items: [
       { href: '/english', label: 'Course', icon: 'graduation', exact: true },
       { href: '/english/review', label: 'Review', icon: 'cards' },
-      { href: '/english/interview', label: 'Interview Check', icon: 'briefcase' },
       { href: '/english/journal', label: 'Journal', icon: 'pen' },
       { href: '/english/phrases', label: 'Phrases', icon: 'quote' },
       { href: '/english/games', label: 'Games', icon: 'gamepad' },
       { href: '/english/placement', label: 'Placement test', icon: 'target' },
     ],
+  },
+  {
+    label: 'Interview',
+    items: [{ href: '/interview', label: 'Interview Check', icon: 'briefcase' }],
   },
 ];
 const ALL = NAV.flatMap((g) => g.items);

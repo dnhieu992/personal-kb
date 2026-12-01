@@ -14,7 +14,7 @@ export default function InterviewListPage() {
 
   function newTopic() {
     create.mutate(undefined, {
-      onSuccess: (t) => router.push(`/english/interview/${t.id}`),
+      onSuccess: (t) => router.push(`/interview/${t.id}`),
       onError: (e) => toast((e as Error).message, 'error'),
     });
   }
@@ -29,7 +29,6 @@ export default function InterviewListPage() {
     <div className="space-y-6">
       <PageHeader
         title="Interview Check"
-        back={{ href: '/english', label: 'English for IT' }}
         description="Viết bài kỹ thuật bằng tiếng Anh (việc bạn làm, kiến trúc, công nghệ) — một senior engineer review, chấm điểm theo chuẩn Senior và phỏng vấn lại bạn. Lỗi tiếng Anh tự vào phần ôn tập."
         actions={addButton}
       />
@@ -49,7 +48,7 @@ export default function InterviewListPage() {
         <ul className="card divide-y divide-line overflow-hidden">
           {q.data.map((t) => (
             <li key={t.id}>
-              <Link href={`/english/interview/${t.id}`} className="flex items-center gap-4 px-4 py-3 hover:bg-subtle">
+              <Link href={`/interview/${t.id}`} className="flex items-center gap-4 px-4 py-3 hover:bg-subtle">
                 <div className="min-w-0 flex-1">
                   <p className={cx('truncate text-sm font-medium', t.title ? 'text-fg' : 'text-fg-muted')}>
                     {t.title ?? (t.excerpt || 'Untitled draft')}

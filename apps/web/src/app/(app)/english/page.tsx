@@ -86,9 +86,6 @@ function CoursePage() {
               <Icon name="cards" /> Ôn thẻ
               {!!due && <span className="chip tone-amber -mr-1 px-1.5">{due}</span>}
             </Link>
-            <Link href="/english/interview" className="btn btn-secondary">
-              <Icon name="briefcase" /> Interview Check
-            </Link>
             <Link href="/english/journal" className="btn btn-secondary">
               <Icon name="pen" /> Nhật ký
             </Link>

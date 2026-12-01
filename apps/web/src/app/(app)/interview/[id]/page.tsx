@@ -89,7 +89,7 @@ export default function InterviewTopicPage() {
   return (
     <div className="grid gap-5 lg:grid-cols-3">
       <div className="min-w-0 space-y-4 lg:col-span-2">
-        <Link href="/english/interview" className="inline-flex items-center gap-1 text-[13px] text-fg-muted hover:text-fg">
+        <Link href="/interview" className="inline-flex items-center gap-1 text-[13px] text-fg-muted hover:text-fg">
           <Icon name="chevron-left" className="h-3.5 w-3.5" /> Interview Check
         </Link>
 
@@ -221,7 +221,7 @@ export default function InterviewTopicPage() {
             <button
               onClick={() =>
                 remove.mutate(id, {
-                  onSuccess: () => router.push('/english/interview'),
+                  onSuccess: () => router.push('/interview'),
                   onError: (e) => toast((e as Error).message, 'error'),
                 })
               }
