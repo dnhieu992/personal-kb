@@ -23,6 +23,10 @@ import { LessonAskService } from './course/lesson-ask.service';
 import { ListeningService } from './course/listening.service';
 import { PlacementService } from './course/placement.service';
 import { GameProgress } from './game/game-progress.entity';
+import { InterviewController } from './interview/interview.controller';
+import { InterviewReviewEntity } from './interview/interview-review.entity';
+import { InterviewTopicEntity } from './interview/interview-topic.entity';
+import { InterviewService } from './interview/interview.service';
 import { GameController } from './game/game.controller';
 import { GameService } from './game/game.service';
 import { PhraseCronService } from './phrase/phrase-cron.service';
@@ -54,9 +58,11 @@ import { TtsService } from './tts/tts.service';
       CourseListening,
       Phrase,
       GameProgress,
+      InterviewTopicEntity,
+      InterviewReviewEntity,
     ]),
   ],
-  controllers: [EnglishController, CourseController, PhraseController, GameController, TtsController],
+  controllers: [EnglishController, CourseController, PhraseController, GameController, TtsController, InterviewController],
   providers: [
     CardService,
     CheckService,
@@ -73,6 +79,7 @@ import { TtsService } from './tts/tts.service';
     TelegramService,
     GameService,
     TtsService,
+    InterviewService,
   ],
 })
 export class EnglishModule {}

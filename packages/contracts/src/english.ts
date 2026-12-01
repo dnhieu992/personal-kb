@@ -152,4 +152,107 @@ export type RecordMistakesInput = z.infer<typeof RecordMistakesInput>;
 export const RecordMistakesResult = z.object({ saved: z.number(), skipped: z.number() });
 export type RecordMistakesResult = z.infer<typeof RecordMistakesResult>;
 
+// ---- Interview Check ----
+// The learner writes a technical article; a senior-engineer "interviewer" reviews it (main part)
+// and its English is proofread on the side (mistakes feed /english/review).
+
+export const CreateInterviewTopicInput = z.object({ content: z.string().max(100_000).default('') });
+export type CreateInterviewTopicInput = z.infer<typeof CreateInterviewTopicInput>;
+export const UpdateInterviewTopicInput = z.object({
+  content: z.string().max(100_000).optional(),
+  title: z.string().trim().min(1).max(255).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
+});
+export type UpdateInterviewTopicInput = z.infer<typeof UpdateInterviewTopicInput>;
+/** Evaluate the article as sent (it is saved first, so autosave can't race the review). */
+export const EvaluateInterviewInput = z.object({ content: z.string().trim().min(1).max(100_000) });
+export type EvaluateInterviewInput = z.infer<typeof EvaluateInterviewInput>;
+
+export const INTERVIEW_REVIEW_STATUSES = ['PENDING', 'READY', 'FAILED'] as const;
+export const InterviewReviewStatus = z.enum(INTERVIEW_REVIEW_STATUSES);
+export type InterviewReviewStatus = z.infer<typeof InterviewReviewStatus>;
+
+/** The technical review: what a senior engineer would say, scored at the Senior bar. */
+export const InterviewReport = z.object({
+  /** 0–100 at the Senior bar */
+  score: z.number(),
+  /** one interviewer-style line */
+  verdict: z.string(),
+  scores: z.object({ accuracy: z.number(), depth: z.number(), tradeoffs: z.number(), clarity: z.number() }),
+  strengths: z.array(z.object({ quote: z.string(), point: z.string() })),
+  mistakes: z.array(
+    z.object({ quote: z.string(), problem: z.string(), correction: z.string(), severity: z.enum(['critical', 'minor']) }),
+  ),
+  gaps: z.array(z.object({ topic: z.string(), why: z.string() })),
+  learn: z.array(z.object({ concept: z.string(), explanation: z.string(), apply: z.string() })),
+  followUps: z.array(z.string()),
+  /** vs the previous review of this topic; '' on the first one */
+  progress: z.string(),
+});
+export type InterviewReport = z.infer<typeof InterviewReport>;
+
+export const InterviewEnglishChange = EnglishChange.extend({
+  /** the model's call: worth a review card (a mistake the writer is likely to repeat) */
+  remember: z.boolean(),
+});
+export type InterviewEnglishChange = z.infer<typeof InterviewEnglishChange>;
+export const InterviewEnglish = z.object({ corrected: z.string(), changes: z.array(InterviewEnglishChange) });
+export type InterviewEnglish = z.infer<typeof InterviewEnglish>;
+
+export const InterviewReview = z.object({
+  id: z.string(),
+  topicId: z.string(),
+  status: InterviewReviewStatus,
+  error: z.string().nullable(),
+  /** the article as it was evaluated */
+  content: z.string(),
+  score: z.number().nullable(),
+  report: InterviewReport.nullable(),
+  /** null when the English pass failed (the review still counts) */
+  english: InterviewEnglish.nullable(),
+  /** review cards filed from this review */
+  cardsSaved: z.number(),
+  createdAt: z.string(),
+});
+export type InterviewReview = z.infer<typeof InterviewReview>;
+
+export const InterviewTopicSummary = z.object({
+  id: z.string(),
+  /** null until the first review names it */
+  title: z.string().nullable(),
+  tags: z.array(z.string()),
+  /** first line of the article, for drafts */
+  excerpt: z.string(),
+  latestScore: z.number().nullable(),
+  latestStatus: InterviewReviewStatus.nullable(),
+  reviewCount: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type InterviewTopicSummary = z.infer<typeof InterviewTopicSummary>;
+
+export const InterviewTopicDetail = z.object({
+  id: z.string(),
+  title: z.string().nullable(),
+  tags: z.array(z.string()),
+  content: z.string(),
+  /** oldest first */
+  reviews: z.array(InterviewReview),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type InterviewTopicDetail = z.infer<typeof InterviewTopicDetail>;
+
+/** Chat with the interviewer about one review. Stateless: the browser sends the chat so far. */
+export const InterviewChatInput = z.object({
+  question: z.string().trim().min(1).max(4000),
+  history: z
+    .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(12_000) }))
+    .max(30)
+    .default([]),
+});
+export type InterviewChatInput = z.infer<typeof InterviewChatInput>;
+export const InterviewChatResult = z.object({ answer: z.string() });
+export type InterviewChatResult = z.infer<typeof InterviewChatResult>;
+
 // ---- diary ----

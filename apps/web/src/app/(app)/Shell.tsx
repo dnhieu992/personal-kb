@@ -11,6 +11,8 @@ import { Icon, IconName } from '@/shared/ui/icons';
 import { cx } from '@/shared/ui/primitives';
 import { ThemeSwitch } from '@/shared/ui/theme';
 
+const WIDE_PAGES = /^\/english\/interview\/[^/]+$/;
+
 type NavItem = { href: string; label: string; icon: IconName; exact?: boolean };
 type NavGroup = { label?: string; items: NavItem[] };
 
@@ -35,6 +37,7 @@ const NAV: NavGroup[] = [
     items: [
       { href: '/english', label: 'Course', icon: 'graduation', exact: true },
       { href: '/english/review', label: 'Review', icon: 'cards' },
+      { href: '/english/interview', label: 'Interview Check', icon: 'briefcase' },
       { href: '/english/journal', label: 'Journal', icon: 'pen' },
       { href: '/english/phrases', label: 'Phrases', icon: 'quote' },
       { href: '/english/games', label: 'Games', icon: 'gamepad' },
@@ -90,7 +93,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Icon name="search" />
           </Link>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-8">{children}</main>
+        <main
+          className={cx(
+            'mx-auto w-full flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-8',
+            // The Interview Check editor docks a 1/3-width interviewer panel: it needs the full width.
+            WIDE_PAGES.test(pathname) ? 'max-w-none' : 'max-w-6xl',
+          )}
+        >
+          {children}
+        </main>
       </div>
 
       <Suspense>

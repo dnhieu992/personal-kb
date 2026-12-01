@@ -140,7 +140,7 @@ export function applyChanges(content: string, changes: Pick<EnglishChange, 'orig
  * Swap fenced code, inline code, images, links' URLs and bare URLs for ⟦n⟧.
  * `restore` puts them back, or returns null when a token went missing.
  */
-function protect(content: string) {
+export function protect(content: string) {
   const kept: string[] = [];
   const hold = (s: string) => {
     kept.push(s);
