@@ -19,6 +19,7 @@ import { CourseLesson } from './course/entities/course-lesson.entity';
 import { CourseListening } from './course/entities/course-listening.entity';
 import { CoursePlacement } from './course/entities/course-placement.entity';
 import { CourseUnit } from './course/entities/course-unit.entity';
+import { LessonAskService } from './course/lesson-ask.service';
 import { ListeningService } from './course/listening.service';
 import { PlacementService } from './course/placement.service';
 import { GameProgress } from './game/game-progress.entity';
@@ -64,6 +65,7 @@ import { TtsService } from './tts/tts.service';
     CourseGeneratorService,
     CourseReviewService,
     CourseSyllabusService,
+    LessonAskService,
     ListeningService,
     PlacementService,
     PhraseService,

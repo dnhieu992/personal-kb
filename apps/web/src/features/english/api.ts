@@ -50,6 +50,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 
+export interface AskTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+export interface AskLessonBody {
+  question: string;
+  history: AskTurn[];
+  section?: 'theory' | 'vocab' | 'practice' | 'listening';
+  exerciseIndex?: number;
+  userAnswer?: string;
+}
+
 export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export const CEFR_LEVELS: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
@@ -199,6 +211,8 @@ export const api = {
     generate: (level: CourseLevel) => request<{ started: boolean; enabled: boolean }>(`${C}/levels/${level}/generate`, { method: 'POST' }),
     grade: (id: string, index: number, text: string) => request<WritingGrade>(`${C}/lessons/${id}/grade`, json('POST', { index, text })),
     regenerate: (id: string) => request<CourseLesson>(`${C}/lessons/${id}/regenerate`, { method: 'POST' }),
+    /** Ask Agent: one tutor answer about the lesson (or one exercise); the chat lives in the browser. */
+    ask: (id: string, body: AskLessonBody) => request<{ answer: string }>(`${C}/lessons/${id}/ask`, json('POST', body)),
     listening: (id: string) => request<ListeningInfo>(`${C}/lessons/${id}/listening`),
     generateListening: (id: string) => request<ListeningInfo>(`${C}/lessons/${id}/listening/generate`, { method: 'POST' }),
     gradeListening: (id: string, text: string, questionsCorrect?: number) =>

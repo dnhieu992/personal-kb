@@ -46,6 +46,23 @@ export const SubmitAttemptInput = z.object({
 export type SubmitAttemptInput = z.infer<typeof SubmitAttemptInput>;
 export const GradeWritingInput = z.object({ index: z.number().int().min(0), text: z.string().trim().min(1).max(1000) });
 export type GradeWritingInput = z.infer<typeof GradeWritingInput>;
+/** "Ask Agent" on a lesson: a question about the lesson (or one exercise), with the chat so far. */
+export const AskLessonInput = z.object({
+  question: z.string().trim().min(1).max(2000),
+  /** earlier turns of this chat, oldest first */
+  history: z
+    .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) }))
+    .max(20)
+    .default([]),
+  /** what the learner is looking at: a section, or one exercise (index into lesson.exercises) */
+  section: z.enum(['theory', 'vocab', 'practice', 'listening']).optional(),
+  exerciseIndex: z.number().int().min(0).optional(),
+  /** the learner's answer to that exercise, as text, if they gave one */
+  userAnswer: z.string().max(2000).optional(),
+});
+export type AskLessonInput = z.infer<typeof AskLessonInput>;
+export const AskLessonResult = z.object({ answer: z.string() });
+export type AskLessonResult = z.infer<typeof AskLessonResult>;
 export const GradeSummaryInput = z.object({
   text: z.string().trim().min(1).max(4000),
   questionsCorrect: z.number().int().min(0).optional(),

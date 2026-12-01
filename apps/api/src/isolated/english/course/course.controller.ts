@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, ParseEnumPipe, Post, Put, Query } from '@nestjs/common';
 import { CefrLevel } from '../shared/cefr';
 import {
+  AskLessonInput,
   EfsetScoreInput,
   GradeSummaryInput,
   GradeWritingInput,
@@ -13,6 +14,7 @@ import { ZodPipe } from '../../../platform/http/zod.pipe';
 import { CourseGeneratorService } from './course-generator.service';
 import { CourseService } from './course.service';
 import { CourseReviewService } from './course-review.service';
+import { LessonAskService } from './lesson-ask.service';
 import { ListeningService } from './listening.service';
 import { PlacementService } from './placement.service';
 
@@ -24,6 +26,7 @@ export class CourseController {
     private readonly placement: PlacementService,
     private readonly review: CourseReviewService,
     private readonly listening: ListeningService,
+    private readonly asker: LessonAskService,
   ) {}
 
   @Get('review/weak')
@@ -109,6 +112,11 @@ export class CourseController {
   @Post('lessons/:id/grade')
   grade(@Param('id') id: string, @Body(new ZodPipe(GradeWritingInput)) dto: GradeWritingInput) {
     return this.service.gradeWriting(id, dto.index, dto.text);
+  }
+
+  @Post('lessons/:id/ask')
+  ask(@Param('id') id: string, @Body(new ZodPipe(AskLessonInput)) dto: AskLessonInput) {
+    return this.asker.ask(id, dto);
   }
 
   @Get('lessons/:id/listening')

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, LessonDetail } from '@/features/english/api';
+import { AskAgentButton, AskAgentPanel, type AskContext } from '@/features/english/AskAgentPanel';
 import { speak } from '@/features/english/course';
 import { Icon } from '@/shared/ui/icons';
 import { Alert, cx, Loading, PageHeader } from '@/shared/ui/kit';
@@ -19,6 +20,9 @@ export default function LessonPage({ params }: { params: { id: string } }) {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('theory');
   const [quick, setQuick] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const [askAbout, setAskAbout] = useState<Omit<AskContext, 'section'> | null>(null);
+  const closeAsk = useCallback(() => setAskOpen(false), []);
 
   const load = useCallback(() => {
     api.course
@@ -31,6 +35,8 @@ export default function LessonPage({ params }: { params: { id: string } }) {
     setData(null);
     setTab('theory');
     setQuick(false);
+    setAskOpen(false);
+    setAskAbout(null);
     load();
   }, [load]);
 
@@ -71,6 +77,14 @@ export default function LessonPage({ params }: { params: { id: string } }) {
       }
       actions={
         <>
+          {lesson.status === 'READY' && !data.locked && (
+            <AskAgentButton
+              onClick={() => {
+                setAskAbout(null);
+                setAskOpen(true);
+              }}
+            />
+          )}
           {lesson.bestScore !== null && (
             <span className={cx('chip px-2.5 py-1 text-[13px]', lesson.completedAt ? 'tone-green' : 'tone-amber')}>
               {lesson.completedAt && <Icon name="check" className="h-3.5 w-3.5" />} Cao nhất {lesson.bestScore}%
@@ -142,8 +156,19 @@ export default function LessonPage({ params }: { params: { id: string } }) {
         { id: 'listening', label: '4. Nghe hiểu' },
       ];
 
+  const SECTION_LABEL: Record<Tab, string> = {
+    theory: 'Kiến thức',
+    vocab: 'Từ vựng',
+    practice: 'Luyện tập',
+    listening: 'Nghe hiểu',
+  };
+  const askContext: AskContext = askAbout && tab === 'practice'
+    ? { section: 'practice', ...askAbout }
+    : { section: tab, label: `${lesson.title} · ${SECTION_LABEL[tab]}` };
+
   return (
-    <div className="w-full">
+    <div className={cx('w-full transition-[padding]', askOpen && 'sm:pr-[26rem]')}>
+      <AskAgentPanel lessonId={lesson.id} open={askOpen} context={askContext} onClose={closeAsk} />
       {header}
       <JourneyStrip journey={data.journey} />
 
@@ -190,6 +215,7 @@ export default function LessonPage({ params }: { params: { id: string } }) {
             key={t.id}
             onClick={() => {
               setTab(t.id);
+              setAskAbout(null);
               if (t.id === 'practice') setQuick(false);
             }}
             className={cx(
@@ -294,6 +320,10 @@ export default function LessonPage({ params }: { params: { id: string } }) {
           quick={quick}
           onFinished={load}
           onReview={isReview ? undefined : () => setTab('theory')}
+          onAsk={(about) => {
+            setAskAbout(about);
+            setAskOpen(true);
+          }}
         />
       )}
 

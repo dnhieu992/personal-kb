@@ -87,6 +87,22 @@ export function answerText(ex: Exercise): string {
   }
 }
 
+/** What the learner answered, as one line of text (for Ask Agent). */
+export function responseText(r: Response): string {
+  switch (r.type) {
+    case 'mcq':
+      return r.choice;
+    case 'order':
+      return r.words.join(' ');
+    case 'match':
+      return Object.entries(r.pairs)
+        .map(([l, rt]) => `${l} = ${rt}`)
+        .join(' · ');
+    default:
+      return r.text;
+  }
+}
+
 /** Fisher–Yates; reshuffles if it came out unchanged (unless it can't change). */
 export function shuffle<T>(items: T[]): T[] {
   const out = [...items];

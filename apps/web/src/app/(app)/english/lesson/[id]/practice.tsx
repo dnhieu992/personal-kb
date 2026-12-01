@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { api, AttemptResult, Exercise, ExerciseType, LessonDetail } from '@/features/english/api';
-import { answerText, isChoice, isCorrect, Response, shuffle, speak } from '@/features/english/course';
+import { answerText, isChoice, isCorrect, Response, responseText, shuffle, speak } from '@/features/english/course';
+import { AskAgentButton, type AskContext } from '@/features/english/AskAgentPanel';
 import { Icon } from '@/shared/ui/icons';
 import { Alert, cx, ProgressBar } from '@/shared/ui/kit';
 
@@ -82,12 +83,15 @@ export function Practice({
   quick = false,
   onFinished,
   onReview,
+  onAsk,
 }: {
   detail: LessonDetail;
   /** Quick check for a lesson the placement test marked as mastered. */
   quick?: boolean;
   onFinished: () => void;
   onReview?: () => void;
+  /** Open Ask Agent on one exercise. */
+  onAsk?: (about: Omit<AskContext, 'section'>) => void;
 }) {
   const exercises = useMemo(() => {
     const all = detail.lesson.exercises ?? [];
@@ -204,6 +208,15 @@ export function Practice({
         lessonLevel={detail.lesson.level}
         onRetry={restart}
         onReview={onReview}
+        onAsk={
+          onAsk &&
+          ((i) =>
+            onAsk({
+              exerciseIndex: (detail.lesson.exercises ?? []).indexOf(exercises[i]),
+              userAnswer: results[i] ? responseText(results[i].response) : undefined,
+              label: `Câu ${i + 1} · ${TYPE_LABEL[exercises[i].type]}`,
+            }))
+        }
       />
     );
   }
@@ -226,6 +239,20 @@ export function Practice({
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span className={cx('chip', SKILL_TONE[ex.type] ?? 'tone-violet')}>{TYPE_LABEL[ex.type]}</span>
           <span className="text-xs text-fg-subtle">{hintOf(ex)}</span>
+          {onAsk && (
+            <AskAgentButton
+              small
+              className="ml-auto"
+              onClick={() =>
+                onAsk({
+                  exerciseIndex: (detail.lesson.exercises ?? []).indexOf(ex),
+                  // Only a checked answer is sent: before that, the agent gives hints, not the answer.
+                  userAnswer: checked ? responseText(response) : undefined,
+                  label: `Câu ${idx + 1} · ${TYPE_LABEL[ex.type]}`,
+                })
+              }
+            />
+          )}
         </div>
         <ExerciseView
           key={`${run}-${idx}`}
@@ -636,6 +663,7 @@ function Summary({
   lessonLevel,
   onRetry,
   onReview,
+  onAsk,
 }: {
   result: AttemptResult;
   exercises: Exercise[];
@@ -643,8 +671,10 @@ function Summary({
   lessonLevel: string;
   onRetry: () => void;
   onReview?: () => void;
+  /** Ask Agent about exercise i (index into `exercises`). */
+  onAsk?: (i: number) => void;
 }) {
-  const wrong = exercises.filter((_, i) => !results[i]?.correct);
+  const wrong = exercises.map((ex, i) => ({ ex, i })).filter(({ i }) => !results[i]?.correct);
   return (
     <div className="space-y-6">
       <div className="card p-8 text-center">
@@ -716,8 +746,9 @@ function Summary({
         <section>
           <h2 className="section-title mb-3">Câu làm sai ({wrong.length})</h2>
           <ul className="space-y-2">
-            {wrong.map((ex, i) => (
+            {wrong.map(({ ex, i }) => (
               <li key={i} className="card p-4 text-sm">
+                {onAsk && <AskAgentButton small className="float-right ml-2" onClick={() => onAsk(i)} />}
                 <p className="text-fg-muted">
                   {ex.type === 'match'
                     ? ex.prompt || 'Nối từ'
