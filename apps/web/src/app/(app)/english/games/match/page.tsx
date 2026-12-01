@@ -16,10 +16,13 @@ import {
   recordRound,
   reviewDef,
   saveProgress,
+  STORE,
   syncProgress,
   worldStars,
 } from './engine';
 import { Full, GameOutcome, MatchGame, SpeakButton } from './game';
+import { StreakInfo } from '../streak';
+import { StreakCard, useSharedStreak } from '../streak-card';
 
 type View =
   | { kind: 'map' }
@@ -32,6 +35,7 @@ const MAX_STARS = WORLDS.length * LEVELS_PER_WORLD * 3;
 export default function MatchGamePage() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [view, setView] = useState<View>({ kind: 'map' });
+  const streak = useSharedStreak({ key: STORE, progress });
 
   useEffect(() => {
     setProgress(loadProgress());
@@ -87,17 +91,16 @@ export default function MatchGamePage() {
       />
     );
 
-  return <WorldMap progress={progress} onPlay={play} />;
+  return <WorldMap progress={progress} streak={streak} onPlay={play} />;
 }
 
 // ── map ────────────────────────────────────────────────────────────────────
 
-function WorldMap({ progress, onPlay }: { progress: Progress; onPlay: (d: LevelDef) => void }) {
+function WorldMap({ progress, streak, onPlay }: { progress: Progress; streak: StreakInfo; onPlay: (d: LevelDef) => void }) {
   const stars = WORLDS.reduce((a, _, w) => a + worldStars(progress, w), 0);
   const learned = Object.keys(progress.learned).filter((k) => pairByKey(k)).length;
   const mistakes = mistakeKeys(progress);
   const next = nextLevel(progress);
-  const streakAlive = progress.streak.days > 0 && isRecent(progress.streak.last);
 
   return (
     <div className="space-y-6">
@@ -122,10 +125,11 @@ function WorldMap({ progress, onPlay }: { progress: Progress; onPlay: (d: LevelD
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <StreakCard streak={streak} />
+
+      <div className="grid grid-cols-3 gap-3">
         <Stat icon="star" label="Sao" value={`${stars}/${MAX_STARS}`} />
         <Stat icon="book" label="Cặp đã học" value={`${learned}/${TOTAL_PAIRS}`} />
-        <Stat icon="flame" label="Chuỗi ngày" value={streakAlive ? `${progress.streak.days} ngày` : '—'} />
         <Stat icon="alert" label="Lỗi cần ôn" value={String(mistakes.length)} />
       </div>
 
@@ -380,9 +384,4 @@ function Stat({ icon, label, value }: { icon: 'star' | 'book' | 'flame' | 'alert
       </div>
     </div>
   );
-}
-
-function isRecent(day: string) {
-  const fmt = (d: Date) => d.toLocaleDateString('sv');
-  return day === fmt(new Date()) || day === fmt(new Date(Date.now() - 864e5));
 }

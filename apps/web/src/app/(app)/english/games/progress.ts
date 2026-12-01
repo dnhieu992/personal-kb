@@ -5,7 +5,12 @@
  * in-memory cache for the open page. `syncStore` loads it when a game page opens.
  */
 
+import { addPlayedDay, computeStreak, daysPlayed, localDay, StreakInfo } from './streak';
+
 const API = '/api/english';
+
+/** Store keys of every game: the daily streak is shared by all of them. */
+export const GAME_STORE_KEYS = ['kb.game.sentence.v1', 'kb.game.match.v1'] as const;
 
 export interface Progress {
   levels: Record<string, { stars: number; best: number; plays: number }>;
@@ -14,6 +19,8 @@ export interface Progress {
   /** Item key → times solved. */
   learned: Record<string, number>;
   streak: { last: string; days: number };
+  /** Local days (YYYY-MM-DD) with at least one finished round, oldest first. */
+  history?: string[];
   sound: boolean;
   savedAt?: number;
 }
@@ -89,10 +96,22 @@ export function recordRound(p: Progress, r: RoundRecord): { progress: Progress; 
       plays: prev.plays + 1,
     };
   }
+  next.history = addPlayedDay(daysPlayed(p), day());
   if (next.streak.last !== day()) {
     next.streak = { last: day(), days: next.streak.last === day(1) ? next.streak.days + 1 : 1 };
   }
   return { progress: next, newBest };
+}
+
+/** The streak across every game, from the loaded stores (`fresh` overrides the cached copy of its own store). */
+export function sharedStreak(fresh?: { key: string; progress: Progress }): StreakInfo {
+  const days = GAME_STORE_KEYS.flatMap((k) => daysPlayed(fresh && fresh.key === k ? fresh.progress : loadStore(k)));
+  return computeStreak(days, localDay());
+}
+
+/** Loads every game's store, so `sharedStreak` sees days played in the other games too. */
+export async function syncAllStores(): Promise<void> {
+  await Promise.all(GAME_STORE_KEYS.map((k) => syncStore(k).catch(() => null)));
 }
 
 export const streakAlive = (p: Progress) => p.streak.days > 0 && (p.streak.last === day() || p.streak.last === day(1));

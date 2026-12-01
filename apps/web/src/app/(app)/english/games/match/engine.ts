@@ -133,7 +133,7 @@ const firstWord = (s: string) => s.trim().split(/\s+/)[0].toLowerCase();
 export { comboMultiplier, starsFor } from '../progress';
 export type { Progress } from '../progress';
 
-const STORE = 'kb.game.match.v1';
+export const STORE = 'kb.game.match.v1';
 export const loadProgress = (): Progress => loadStore(STORE);
 export const saveProgress = (p: Progress) => saveStore(STORE, p);
 export const syncProgress = (): Promise<Progress> => syncStore(STORE);

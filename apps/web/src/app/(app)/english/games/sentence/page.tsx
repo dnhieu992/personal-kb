@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { speak } from '@/features/english/course';
 import { Icon } from '@/shared/ui/icons';
 import { cx, PageHeader } from '@/shared/ui/kit';
-import { Progress, streakAlive } from '../progress';
+import { Progress, sharedStreak } from '../progress';
+import { StreakInfo } from '../streak';
+import { StreakCard, useSharedStreak } from '../streak-card';
 import { sentenceByKey, sentenceKey, WORLDS } from './data';
 import {
   isUnlocked,
@@ -17,15 +19,22 @@ import {
   recordRound,
   reviewDef,
   saveProgress,
+  STORE,
   syncProgress,
   worldStars,
 } from './engine';
 import { SentenceGame, SentenceOutcome } from './game';
 
+/** The streak after the first round of a day, and whether that round earned a freeze. */
+interface StreakUp {
+  info: StreakInfo;
+  freeze: boolean;
+}
+
 type View =
   | { kind: 'map' }
   | { kind: 'play'; def: LevelDef; n: number }
-  | { kind: 'result'; outcome: SentenceOutcome; newBest: boolean };
+  | { kind: 'result'; outcome: SentenceOutcome; newBest: boolean; streakUp: StreakUp | null };
 
 const TOTAL = WORLDS.reduce((a, w) => a + w.items.length, 0);
 const MAX_STARS = WORLDS.length * LEVELS_PER_WORLD * 3;
@@ -33,6 +42,7 @@ const MAX_STARS = WORLDS.length * LEVELS_PER_WORLD * 3;
 export default function SentenceGamePage() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [view, setView] = useState<View>({ kind: 'map' });
+  const streak = useSharedStreak({ key: STORE, progress });
   useEffect(() => {
     setProgress(loadProgress());
     // Pick up progress saved from another browser.
@@ -53,6 +63,7 @@ export default function SentenceGamePage() {
 
   const onDone = useCallback(
     (o: SentenceOutcome) => {
+      const before = sharedStreak({ key: STORE, progress: loadProgress() });
       const { progress: next, newBest } = recordRound(loadProgress(), {
         levelId: o.def.id,
         won: o.won,
@@ -63,7 +74,9 @@ export default function SentenceGamePage() {
         matched: o.solved,
       });
       update(next);
-      setView({ kind: 'result', outcome: o, newBest });
+      const after = sharedStreak({ key: STORE, progress: next });
+      // First round of the day: the streak grew (or started).
+      setView({ kind: 'result', outcome: o, newBest, streakUp: before.playedToday ? null : { info: after, freeze: after.freezes > before.freezes } });
       window.scrollTo({ top: 0 });
     },
     [update],
@@ -88,6 +101,7 @@ export default function SentenceGamePage() {
       <Result
         outcome={view.outcome}
         newBest={view.newBest}
+        streakUp={view.streakUp}
         progress={progress}
         onReplay={() => play(view.outcome.def.id === 'review' ? reviewDef(mistakeKeys(progress)) : view.outcome.def)}
         onPlay={play}
@@ -95,10 +109,10 @@ export default function SentenceGamePage() {
       />
     );
 
-  return <WorldMap progress={progress} onPlay={play} />;
+  return <WorldMap progress={progress} streak={streak} onPlay={play} />;
 }
 
-function WorldMap({ progress, onPlay }: { progress: Progress; onPlay: (d: LevelDef) => void }) {
+function WorldMap({ progress, streak, onPlay }: { progress: Progress; streak: StreakInfo; onPlay: (d: LevelDef) => void }) {
   const stars = WORLDS.reduce((a, _, w) => a + worldStars(progress, w), 0);
   const learned = Object.keys(progress.learned).filter((k) => sentenceByKey(k)).length;
   const mistakes = mistakeKeys(progress);
@@ -127,10 +141,11 @@ function WorldMap({ progress, onPlay }: { progress: Progress; onPlay: (d: LevelD
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <StreakCard streak={streak} />
+
+      <div className="grid grid-cols-3 gap-3">
         <Stat icon="star" label="Sao" value={`${stars}/${MAX_STARS}`} />
         <Stat icon="book" label="Câu đã xếp" value={`${learned}/${TOTAL}`} />
-        <Stat icon="flame" label="Chuỗi ngày" value={streakAlive(progress) ? `${progress.streak.days} ngày` : '—'} />
         <Stat icon="alert" label="Câu cần ôn" value={String(mistakes.length)} />
       </div>
 
@@ -236,6 +251,7 @@ function WorldMap({ progress, onPlay }: { progress: Progress; onPlay: (d: LevelD
 function Result({
   outcome,
   newBest,
+  streakUp,
   progress,
   onReplay,
   onPlay,
@@ -243,6 +259,7 @@ function Result({
 }: {
   outcome: SentenceOutcome;
   newBest: boolean;
+  streakUp: StreakUp | null;
   progress: Progress;
   onReplay: () => void;
   onPlay: (d: LevelDef) => void;
@@ -285,6 +302,13 @@ function Result({
           <span>Combo cao nhất x{outcome.maxCombo}</span>
           {outcome.timeBonus > 0 && <span>Thưởng thời gian +{outcome.timeBonus}</span>}
         </div>
+        {streakUp && streakUp.info.days > 0 && (
+          <div className="mx-auto mt-4 inline-flex items-center gap-2 rounded-full bg-warning-soft px-4 py-1.5 text-sm font-medium text-warning-text animate-pop-in">
+            <Icon name="flame" className="h-4 w-4 fill-current" />
+            {streakUp.info.days === 1 ? 'Bắt đầu chuỗi ngày!' : `Chuỗi ${streakUp.info.days} ngày!`}
+            {streakUp.freeze && ' · Nhận 1 lượt đóng băng ❄'}
+          </div>
+        )}
         {!won && <p className="mt-3 text-sm text-fg-secondary">Đọc lại các câu bên dưới, để ý cấu trúc rồi thử lại.</p>}
         {isReview && won && <p className="mt-3 text-sm text-fg-secondary">{left ? `Còn ${left} câu cần ôn.` : 'Bạn đã sửa hết các câu sai. 🎉'}</p>}
         <div className="mt-6 flex flex-wrap justify-center gap-2">

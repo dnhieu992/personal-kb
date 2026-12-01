@@ -156,7 +156,7 @@ export const basePoints = (words: number) => 50 + words * 10;
 
 // ── progress ───────────────────────────────────────────────────────────────
 
-const STORE = 'kb.game.sentence.v1';
+export const STORE = 'kb.game.sentence.v1';
 export const loadProgress = (): Progress => loadStore(STORE);
 export const saveProgress = (p: Progress) => saveStore(STORE, p);
 export const syncProgress = (): Promise<Progress> => syncStore(STORE);

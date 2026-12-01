@@ -9,6 +9,7 @@ import * as match from './match/engine';
 import { WORLDS as SENTENCE_WORLDS } from './sentence/data';
 import * as sentence from './sentence/engine';
 import { Progress } from './progress';
+import { StreakCard, useSharedStreak } from './streak-card';
 import { IconName } from '@/shared/ui/icons';
 
 /** English games hub. Each game teaches through play; progress is saved to the server, so it follows you across browsers. */
@@ -55,6 +56,7 @@ const GAMES: GameCard[] = [
 /** English games hub. Each game teaches through play; progress is saved to the server, so it follows you across browsers. */
 export default function GamesPage() {
   const [progress, setProgress] = useState<Progress[] | null>(null);
+  const streak = useSharedStreak();
   useEffect(() => {
     setProgress(GAMES.map((g) => g.load()));
     Promise.all(GAMES.map((g) => g.sync()))
@@ -69,6 +71,7 @@ export default function GamesPage() {
         description="Học tiếng Anh bằng trò chơi: lên level, gom sao, mỗi lần chơi là một lần ôn từ và cấu trúc câu."
         back={{ href: '/english', label: 'English for IT' }}
       />
+      <StreakCard streak={streak} />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {GAMES.map((g, i) => {
           const p = progress?.[i];
