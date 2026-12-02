@@ -256,15 +256,19 @@ export const InterviewChatResult = z.object({ answer: z.string() });
 export type InterviewChatResult = z.infer<typeof InterviewChatResult>;
 
 // ---- lesson notes ----
-// Free-text notes the learner writes while studying a lesson; /english/notes lists them all, newest first.
+// Free-text notes the learner writes while studying a lesson or reviewing (/english/review);
+// /english/notes lists them all, newest first.
 
-export const LESSON_NOTE_SECTIONS = ['theory', 'vocab', 'practice', 'listening'] as const;
+export const LESSON_NOTE_SECTIONS = ['theory', 'vocab', 'practice', 'listening', 'review'] as const;
 export const LessonNoteSection = z.enum(LESSON_NOTE_SECTIONS);
 export type LessonNoteSection = z.infer<typeof LessonNoteSection>;
 
 export const CreateLessonNoteInput = z.object({
-  lessonId: z.string().min(1).max(36),
+  /** the lesson the note is about; optional for review notes (a vocab test has no lesson) */
+  lessonId: z.string().min(1).max(36).optional(),
   section: LessonNoteSection.optional(),
+  /** where the note was written when there is no lesson, e.g. "Kiểm tra từ vựng" */
+  context: z.string().trim().min(1).max(255).optional(),
   content: z.string().trim().min(1).max(20_000),
 });
 export type CreateLessonNoteInput = z.infer<typeof CreateLessonNoteInput>;
@@ -273,7 +277,7 @@ export type UpdateLessonNoteInput = z.infer<typeof UpdateLessonNoteInput>;
 
 export const LessonNote = z.object({
   id: z.string(),
-  /** null once the lesson is gone; lessonTitle keeps the name it had */
+  /** null for a review note with no lesson, or once the lesson is gone; lessonTitle keeps the name it had */
   lessonId: z.string().nullable(),
   lessonTitle: z.string(),
   level: CefrLevel.nullable(),

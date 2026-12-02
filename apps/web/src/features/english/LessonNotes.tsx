@@ -10,16 +10,28 @@ import { toast } from '@/shared/ui/toast';
 import { relativeTime, SECTION_LABEL, useCreateLessonNote, useLessonNotes } from './notes';
 
 /**
- * The Notes button beside "Hỏi Agent" on a lesson: opens a small panel with a text area.
- * Save (⌘/Ctrl+Enter) files the note against the lesson and the tab that is open; this lesson's
- * earlier notes are listed underneath. All notes: /english/notes.
+ * The Notes button beside "Hỏi Agent" on a lesson, and on /english/review: opens a small panel with
+ * a text area. Save (⌘/Ctrl+Enter) files the note against the lesson (if any) and the section open;
+ * earlier notes of the same lesson — or, with no lesson, earlier review notes — are listed underneath.
+ * All notes: /english/notes.
  */
-export function LessonNotesButton({ lessonId, section }: { lessonId: string; section?: LessonNoteSection }) {
+export function LessonNotesButton({
+  lessonId,
+  section,
+  context,
+  className,
+}: {
+  lessonId?: string;
+  section?: LessonNoteSection;
+  /** names where the note was written when there is no lesson (e.g. "Kiểm tra từ vựng") */
+  context?: string;
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  const notes = useLessonNotes(lessonId, open);
+  const notes = useLessonNotes(lessonId ? { lessonId } : { section }, open);
   const create = useCreateLessonNote();
 
   useEffect(() => {
@@ -39,7 +51,7 @@ export function LessonNotesButton({ lessonId, section }: { lessonId: string; sec
     const content = text.trim();
     if (!content || create.isPending) return;
     create.mutate(
-      { lessonId, section, content },
+      { lessonId, section, context: lessonId ? undefined : context || 'Ôn tập', content },
       {
         onSuccess: () => {
           setText('');
@@ -53,7 +65,7 @@ export function LessonNotesButton({ lessonId, section }: { lessonId: string; sec
   const count = notes.data?.length ?? 0;
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={cx('relative', className)}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -76,6 +88,8 @@ export function LessonNotesButton({ lessonId, section }: { lessonId: string; sec
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
+              // A review test answers on Enter (a window listener): typing a note must not trigger it.
+              if (e.key === 'Enter') e.stopPropagation();
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
                 save();
@@ -108,7 +122,7 @@ export function LessonNotesButton({ lessonId, section }: { lessonId: string; sec
                   <p className="whitespace-pre-wrap break-words text-[13px] text-fg-secondary">{n.content}</p>
                   <p className="mt-1 text-[11px] text-fg-subtle" title={new Date(n.createdAt).toLocaleString('vi-VN')}>
                     {relativeTime(n.createdAt)}
-                    {n.section && ` · ${SECTION_LABEL[n.section]}`}
+                    {lessonId ? n.section && ` · ${SECTION_LABEL[n.section]}` : ` · ${n.lessonTitle}`}
                   </p>
                 </li>
               ))}

@@ -7,10 +7,10 @@ import { LessonNoteService } from './lesson-note.service';
 export class LessonNoteController {
   constructor(private readonly service: LessonNoteService) {}
 
-  /** All notes, newest first; `?lessonId=` narrows to one lesson. */
+  /** All notes, newest first; `?lessonId=` narrows to one lesson, `?section=review` to review notes. */
   @Get()
-  list(@Query('lessonId') lessonId?: string) {
-    return this.service.list(lessonId || undefined);
+  list(@Query('lessonId') lessonId?: string, @Query('section') section?: string) {
+    return this.service.list({ lessonId: lessonId || undefined, section: section || undefined });
   }
 
   @Post()

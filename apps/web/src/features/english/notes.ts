@@ -6,7 +6,7 @@ import { http } from '@/shared/http';
 
 /** Lesson notes client (isolated English module: /api/english/notes). */
 export const notesApi = {
-  list: (lessonId?: string) => http.get<LessonNote[]>('/english/notes', { lessonId }),
+  list: (f: NotesFilter = {}) => http.get<LessonNote[]>('/english/notes', f),
   create: (input: CreateLessonNoteInput) => http.post<LessonNote>('/english/notes', input),
   update: (id: string, content: string) => http.patch<LessonNote>(`/english/notes/${id}`, { content }),
   remove: (id: string) => http.del<{ deleted: boolean }>(`/english/notes/${id}`),
@@ -14,11 +14,14 @@ export const notesApi = {
 
 export const notesKeys = {
   all: ['english', 'notes'] as const,
-  list: (lessonId?: string) => ['english', 'notes', lessonId ?? 'all'] as const,
+  list: (f: NotesFilter = {}) => ['english', 'notes', f.lessonId ?? '', f.section ?? ''] as const,
 };
 
-export const useLessonNotes = (lessonId?: string, enabled = true) =>
-  useQuery({ queryKey: notesKeys.list(lessonId), queryFn: () => notesApi.list(lessonId), enabled });
+/** Narrow the list to one lesson and/or one section (e.g. `review`). */
+export type NotesFilter = { lessonId?: string; section?: LessonNoteSection };
+
+export const useLessonNotes = (filter: NotesFilter = {}, enabled = true) =>
+  useQuery({ queryKey: notesKeys.list(filter), queryFn: () => notesApi.list(filter), enabled });
 
 export function useCreateLessonNote() {
   const qc = useQueryClient();
@@ -49,6 +52,7 @@ export const SECTION_LABEL: Record<LessonNoteSection, string> = {
   vocab: 'Từ vựng',
   practice: 'Luyện tập',
   listening: 'Nghe hiểu',
+  review: 'Ôn tập',
 };
 
 /** "vừa xong", "5 phút trước", "3 giờ trước", then the clock time / date. */

@@ -4,6 +4,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import type { Exercise, WritingGrade } from '@/features/english/api';
 import { answerText, isCorrect, Response, speak } from '@/features/english/course';
 import { Icon } from '@/shared/ui/icons';
+import { LessonNotesButton } from '@/features/english/LessonNotes';
 import { Alert, cx, ProgressBar } from '@/shared/ui/kit';
 import { answered, blank, ExerciseView, hintOf, SKILL_TONE, TYPE_LABEL } from '../lesson/[id]/practice';
 
@@ -13,6 +14,8 @@ export interface RunItem {
   exercise: Exercise;
   /** Shown above the question: which point / lesson it comes from. */
   context?: string;
+  /** The lesson the question comes from — a note taken on it is filed against that lesson. */
+  lessonId?: string;
   /** A mistake you made before (vs a fresh question). */
   missed?: boolean;
   /** Needed for `write` items: grades the text on the server. */
@@ -152,6 +155,7 @@ export function Runner({
         <span className="chip tone-green shrink-0 tabular-nums">
           <Icon name="check" className="h-3 w-3" /> {results.filter((r) => r.correct).length}
         </span>
+        <LessonNotesButton lessonId={item.lessonId} section="review" context={title} className="shrink-0" />
       </div>
 
       <div className="card p-6">

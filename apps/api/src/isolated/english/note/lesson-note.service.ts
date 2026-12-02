@@ -1,12 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { CefrLevel, CreateLessonNoteInput, LessonNote, LessonNoteSection, UpdateLessonNoteInput } from '@pkb/contracts';
-import { Repository } from 'typeorm';
+import { FindOptionsWhere, Repository } from 'typeorm';
 import { newId } from '../../../platform/database/ids';
 import { CourseLesson } from '../course/entities/course-lesson.entity';
 import { LessonNoteEntity } from './lesson-note.entity';
 
-/** Notes written on lessons; listed newest first (an activity log at /english/notes). */
+/** Notes written on lessons and while reviewing; listed newest first (an activity log at /english/notes). */
 @Injectable()
 export class LessonNoteService {
   constructor(
@@ -14,9 +14,12 @@ export class LessonNoteService {
     @InjectRepository(CourseLesson) private readonly lessons: Repository<CourseLesson>,
   ) {}
 
-  async list(lessonId?: string): Promise<LessonNote[]> {
+  async list(filter: { lessonId?: string; section?: string } = {}): Promise<LessonNote[]> {
+    const where: FindOptionsWhere<LessonNoteEntity> = {};
+    if (filter.lessonId) where.lessonId = filter.lessonId;
+    if (filter.section) where.section = filter.section;
     const rows = await this.notes.find({
-      where: lessonId ? { lessonId } : {},
+      where,
       // UUID v7 ids are time-ordered: the tie-break for notes saved in the same millisecond
       order: { createdAt: 'DESC', id: 'DESC' },
     });
@@ -24,14 +27,17 @@ export class LessonNoteService {
   }
 
   async create(dto: CreateLessonNoteInput): Promise<LessonNote> {
-    const lesson = await this.lessons.findOne({ where: { id: dto.lessonId }, select: { id: true, title: true, level: true } });
-    if (!lesson) throw new NotFoundException('Lesson not found');
+    const lesson = dto.lessonId
+      ? await this.lessons.findOne({ where: { id: dto.lessonId }, select: { id: true, title: true, level: true } })
+      : null;
+    if (dto.lessonId && !lesson) throw new NotFoundException('Lesson not found');
+    if (!lesson && !dto.context) throw new BadRequestException('A note needs a lessonId or a context');
     const row = await this.notes.save(
       this.notes.create({
         id: newId(),
-        lessonId: lesson.id,
-        lessonTitle: lesson.title,
-        level: lesson.level,
+        lessonId: lesson?.id ?? null,
+        lessonTitle: lesson?.title ?? dto.context!,
+        level: lesson?.level ?? null,
         section: dto.section ?? null,
         content: dto.content,
       }),

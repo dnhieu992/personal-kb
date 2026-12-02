@@ -32,7 +32,7 @@ export default function EnglishNotesPage() {
     <div className="space-y-6">
       <PageHeader
         title="Notes"
-        description="Những ghi chú bạn tự viết trong lúc học, mới nhất ở trên. Thêm note bằng nút Notes ở mỗi bài học."
+        description="Những ghi chú bạn tự viết trong lúc học và ôn tập, mới nhất ở trên. Thêm note bằng nút Notes ở mỗi bài học và ở trang Ôn tập."
       />
 
       {q.isPending && <Loading />}
@@ -118,13 +118,19 @@ function NoteEntry({ note, last }: { note: LessonNote; last: boolean }) {
             <Link href={`/english/lesson/${note.lessonId}`} className="font-medium text-fg hover:text-accent-text hover:underline">
               {note.lessonTitle}
             </Link>
+          ) : note.section === 'review' ? (
+            <Link href="/english/review" className="font-medium text-fg hover:text-accent-text hover:underline">
+              {note.lessonTitle}
+            </Link>
           ) : (
             <span className="font-medium text-fg-muted line-through" title="Bài học đã bị xoá">
               {note.lessonTitle}
             </span>
           )}
           {note.level && <span className="chip tone-sky">{note.level}</span>}
-          {note.section && <span className="chip tone-gray">{SECTION_LABEL[note.section]}</span>}
+          {note.section && (
+            <span className={cx('chip', note.section === 'review' ? 'tone-amber' : 'tone-gray')}>{SECTION_LABEL[note.section]}</span>
+          )}
           <span className="ml-auto flex items-center gap-1 text-xs text-fg-subtle">
             <time dateTime={note.createdAt} title={created.toLocaleString('vi-VN')}>
               {created.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}

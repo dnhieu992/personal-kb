@@ -17,6 +17,7 @@ import {
   WeakPoint,
 } from '@/features/english/api';
 import { answerText, shuffle } from '@/features/english/course';
+import { LessonNotesButton } from '@/features/english/LessonNotes';
 import { Icon } from '@/shared/ui/icons';
 import { Alert, cx, Loading, PageHeader, ProgressBar } from '@/shared/ui/kit';
 import { questionText, RunItem, RunResult, Runner, YourAnswer } from './runner';
@@ -30,6 +31,7 @@ type View =
 function courseItem(it: ReviewItem): RunItem {
   return {
     id: `${it.lessonId}:${it.index}`,
+    lessonId: it.lessonId,
     exercise: it.exercise,
     missed: it.missed,
     context: it.point ? `${it.point.vi || it.point.name}` : it.lessonTitle,
@@ -147,6 +149,7 @@ export default function ReviewPage() {
       <PageHeader
         title="Ôn tập"
         description="Tập trung vào chỗ bạn hay sai: mỗi câu làm sai trong bài học quay lại theo lịch 1 → 3 → 7 ngày, đúng 3 lần liên tiếp là khắc phục xong."
+        actions={<LessonNotesButton section="review" context="Ôn tập" />}
       />
       {error && <Alert>{error}</Alert>}
 
@@ -322,7 +325,12 @@ function Focus({ pointKey, onBack, onTest }: { pointKey: string; onBack: () => v
         <PageHeader
           title={data.point.vi || data.point.name}
           description={`${data.point.level ? `${data.point.level} · ` : ''}${data.point.name}`}
-          actions={testButton}
+          actions={
+            <>
+              <LessonNotesButton section="review" context={`Ôn: ${data.point.vi || data.point.name}`} />
+              {testButton}
+            </>
+          }
         />
       </div>
 
