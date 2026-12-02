@@ -255,4 +255,33 @@ export type InterviewChatInput = z.infer<typeof InterviewChatInput>;
 export const InterviewChatResult = z.object({ answer: z.string() });
 export type InterviewChatResult = z.infer<typeof InterviewChatResult>;
 
+// ---- lesson notes ----
+// Free-text notes the learner writes while studying a lesson; /english/notes lists them all, newest first.
+
+export const LESSON_NOTE_SECTIONS = ['theory', 'vocab', 'practice', 'listening'] as const;
+export const LessonNoteSection = z.enum(LESSON_NOTE_SECTIONS);
+export type LessonNoteSection = z.infer<typeof LessonNoteSection>;
+
+export const CreateLessonNoteInput = z.object({
+  lessonId: z.string().min(1).max(36),
+  section: LessonNoteSection.optional(),
+  content: z.string().trim().min(1).max(20_000),
+});
+export type CreateLessonNoteInput = z.infer<typeof CreateLessonNoteInput>;
+export const UpdateLessonNoteInput = z.object({ content: z.string().trim().min(1).max(20_000) });
+export type UpdateLessonNoteInput = z.infer<typeof UpdateLessonNoteInput>;
+
+export const LessonNote = z.object({
+  id: z.string(),
+  /** null once the lesson is gone; lessonTitle keeps the name it had */
+  lessonId: z.string().nullable(),
+  lessonTitle: z.string(),
+  level: CefrLevel.nullable(),
+  section: LessonNoteSection.nullable(),
+  content: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type LessonNote = z.infer<typeof LessonNote>;
+
 // ---- diary ----

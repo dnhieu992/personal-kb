@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import { api, LessonDetail } from '@/features/english/api';
 import { AskAgentButton, AskAgentPanel, type AskContext } from '@/features/english/AskAgentPanel';
 import { speak } from '@/features/english/course';
+import { LessonNotesButton } from '@/features/english/LessonNotes';
 import { Icon } from '@/shared/ui/icons';
 import { Alert, cx, Loading, PageHeader } from '@/shared/ui/kit';
 import { Practice } from './practice';
@@ -78,12 +79,15 @@ export default function LessonPage({ params }: { params: { id: string } }) {
       actions={
         <>
           {lesson.status === 'READY' && !data.locked && (
-            <AskAgentButton
-              onClick={() => {
-                setAskAbout(null);
-                setAskOpen(true);
-              }}
-            />
+            <>
+              <LessonNotesButton lessonId={lesson.id} section={tab} />
+              <AskAgentButton
+                onClick={() => {
+                  setAskAbout(null);
+                  setAskOpen(true);
+                }}
+              />
+            </>
           )}
           {lesson.bestScore !== null && (
             <span className={cx('chip px-2.5 py-1 text-[13px]', lesson.completedAt ? 'tone-green' : 'tone-amber')}>

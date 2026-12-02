@@ -39,6 +39,7 @@ const NAV: NavGroup[] = [
       { href: '/english/review', label: 'Review', icon: 'cards' },
       { href: '/english/journal', label: 'Journal', icon: 'pen' },
       { href: '/english/phrases', label: 'Phrases', icon: 'quote' },
+      { href: '/english/notes', label: 'Notes', icon: 'note' },
       { href: '/english/games', label: 'Games', icon: 'gamepad' },
       { href: '/english/placement', label: 'Placement test', icon: 'target' },
     ],
