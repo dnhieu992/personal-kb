@@ -9,6 +9,7 @@ import {
 } from "@/shared/ui/primitives";
 import { useSetStatus } from "../queries";
 import { useTaskDialog } from "../useTaskDialog";
+import { TaskChips } from "./TaskChips";
 
 export function TaskRow({
   task,
@@ -67,6 +68,7 @@ export function TaskRow({
           )}
           {due && <span className={cx("text-xs", due.tone)}>{due.label}</span>}
           <PriorityBadge value={task.priority} />
+          <TaskChips task={task} />
           {showProject && (
             <span className="flex min-w-0 max-w-[10rem] items-center gap-1.5 text-xs text-fg-muted sm:w-40 sm:shrink-0">
               <ProjectDot color={task.projectColor} />

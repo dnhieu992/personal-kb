@@ -9,6 +9,9 @@ import { tasksApi } from './api';
 export const taskKeys = {
   all: ['tasks'] as const,
   board: (projectId: string, includeOldDone = false) => ['tasks', 'board', projectId, includeOldDone] as const,
+  /** the all-projects Task Management board */
+  allBoard: (includeOldDone = false) => ['tasks', 'board', '*all*', includeOldDone] as const,
+  tagNames: () => ['tasks', 'tag-names'] as const,
   one: (id: string) => ['tasks', 'one', id] as const,
   today: () => ['tasks', 'today'] as const,
   recurrences: (projectId?: string) => ['tasks', 'recurrences', projectId ?? 'all'] as const,
@@ -16,6 +19,9 @@ export const taskKeys = {
 
 export const useBoard = (projectId: string, includeOldDone = false) =>
   useQuery({ queryKey: taskKeys.board(projectId, includeOldDone), queryFn: () => tasksApi.listAll({ projectId, includeOldDone }) });
+export const useAllTasksBoard = (includeOldDone = false) =>
+  useQuery({ queryKey: taskKeys.allBoard(includeOldDone), queryFn: () => tasksApi.listAll({ includeOldDone, activeProjects: true }) });
+export const useTagNames = () => useQuery({ queryKey: taskKeys.tagNames(), queryFn: tasksApi.tagNames, staleTime: 60_000 });
 export const useTask = (id: string | null) => useQuery({ queryKey: taskKeys.one(id ?? ''), queryFn: () => tasksApi.get(id!), enabled: !!id });
 export const useToday = () => useQuery({ queryKey: taskKeys.today(), queryFn: tasksApi.today });
 export const useRecurrences = (projectId?: string) =>
@@ -26,6 +32,8 @@ function useInvalidateTasks() {
   return () => {
     qc.invalidateQueries({ queryKey: taskKeys.all });
     qc.invalidateQueries({ queryKey: projectKeys.cards() });
+    // Tag names are shared with notes.
+    qc.invalidateQueries({ queryKey: ['notes', 'tags'] });
   };
 }
 
@@ -43,6 +51,8 @@ export function useUpdateTask(id: string) {
   const done = useInvalidateTasks();
   return useMutation({
     mutationFn: (i: UpdateTaskInput) => tasksApi.update(id, i),
+    // One at a time per task, so quick successive edits (e.g. tags) land in the order made.
+    scope: { id: `task-update-${id}` },
     onSuccess: (t) => {
       qc.setQueryData(taskKeys.one(id), t);
       done();
@@ -62,10 +72,10 @@ export function useSetStatus() {
 }
 
 /** Kanban drop with an optimistic update; rolls back if the server refuses. */
-export function useMoveTask(projectId: string, includeOldDone: boolean) {
+export function useMoveTask(projectId: string | null, includeOldDone: boolean) {
   const qc = useQueryClient();
   const done = useInvalidateTasks();
-  const key = taskKeys.board(projectId, includeOldDone);
+  const key = projectId ? taskKeys.board(projectId, includeOldDone) : taskKeys.allBoard(includeOldDone);
   return useMutation({
     mutationFn: (v: { id: string; input: MoveTaskInput; optimisticPosition: string }) => tasksApi.move(v.id, v.input),
     onMutate: async (v) => {

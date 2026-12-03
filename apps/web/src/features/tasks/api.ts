@@ -18,14 +18,21 @@ import type {
 import { http } from '@/shared/http';
 
 export const tasksApi = {
-  list: (q: { projectId?: string; status?: TaskStatus; includeOldDone?: boolean; cursor?: string; limit?: number }) =>
+  list: (q: { projectId?: string; status?: TaskStatus; includeOldDone?: boolean; activeProjects?: boolean; cursor?: string; limit?: number }) =>
     http.get<Page<TaskSummary>>('/tasks', q),
   /** Follows cursors — a project board needs every open task. */
-  async listAll(q: { projectId?: string; includeOldDone?: boolean }): Promise<TaskSummary[]> {
+  async listAll(q: { projectId?: string; includeOldDone?: boolean; activeProjects?: boolean }): Promise<TaskSummary[]> {
     const out: TaskSummary[] = [];
     let cursor: string | undefined;
     do {
-      const page = await tasksApi.list({ ...q, limit: 200, cursor });
+      // `false` would reach the API as the string "false" (truthy for z.coerce.boolean) — send only true.
+      const page = await tasksApi.list({
+        projectId: q.projectId,
+        includeOldDone: q.includeOldDone || undefined,
+        activeProjects: q.activeProjects || undefined,
+        limit: 200,
+        cursor,
+      });
       out.push(...page.items);
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
@@ -41,6 +48,8 @@ export const tasksApi = {
   addChecklist: (taskId: string, title: string) => http.post<ChecklistItem>(`/tasks/${taskId}/checklist`, { title }),
   updateChecklist: (id: string, input: UpdateChecklistItemInput) => http.patch<ChecklistItem>(`/checklist/${id}`, input),
   removeChecklist: (id: string) => http.del(`/checklist/${id}`),
+  /** Every tag name (notes + tasks share one vocabulary), for tag-input suggestions. */
+  tagNames: () => http.get<string[]>('/tags/names'),
   recurrences: (projectId?: string) => http.get<Recurrence[]>('/recurrences', { projectId }),
   createRecurrence: (input: CreateRecurrenceInput) => http.post<Recurrence>('/recurrences', input),
   updateRecurrence: (id: string, input: UpdateRecurrenceInput) => http.patch<Recurrence>(`/recurrences/${id}`, input),

@@ -1,15 +1,38 @@
 'use client';
 
-import { DEFAULT_TZ, positionBetween, TASK_STATUSES, todayKey, type TaskStatus, type TaskSummary } from '@pkb/contracts';
+import { compareBoardTasks, DEFAULT_TZ, positionBetween, TASK_STATUSES, todayKey, type TaskStatus, type TaskSummary } from '@pkb/contracts';
 import { useState } from 'react';
 import { cx, formatDue, PriorityBadge } from '@/shared/ui/primitives';
 import { useMoveTask } from '../queries';
 import { useTaskDialog } from '../useTaskDialog';
+import { TaskChips } from './TaskChips';
 
 const LABEL: Record<TaskStatus, string> = { todo: 'To do', doing: 'Doing', done: 'Done' };
 
-/** Native HTML5 drag & drop; one row updated per drop (fractional position). */
-export function Kanban({ projectId, tasks, includeOldDone }: { projectId: string; tasks: TaskSummary[]; includeOldDone: boolean }) {
+/**
+ * Native HTML5 drag & drop; one row updated per drop (fractional position).
+ *
+ * `projectId: null` is the all-projects board (/tasks): positions are per project, so its
+ * columns are sorted by priority → due date → recency and a drop only changes the status.
+ */
+export function Kanban({
+  projectId,
+  tasks,
+  includeOldDone,
+  onProjectChip,
+  onTagChip,
+  activeTags,
+  activeProjectIds = [],
+}: {
+  projectId: string | null;
+  tasks: TaskSummary[];
+  includeOldDone: boolean;
+  onProjectChip?: (projectId: string) => void;
+  onTagChip?: (tag: string) => void;
+  activeTags?: string[];
+  activeProjectIds?: string[];
+}) {
+  const global = projectId === null;
   const move = useMoveTask(projectId, includeOldDone);
   const { open } = useTaskDialog();
   const [drag, setDrag] = useState<string | null>(null);
@@ -18,11 +41,18 @@ export function Kanban({ projectId, tasks, includeOldDone }: { projectId: string
 
   const columns = TASK_STATUSES.map((s) => ({
     status: s,
-    items: tasks.filter((t) => t.status === s).sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : 0)),
+    items: tasks
+      .filter((t) => t.status === s)
+      .sort(global ? compareBoardTasks : (a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : 0)),
   }));
 
   function drop(status: TaskStatus, index: number) {
     if (!drag) return;
+    if (global) {
+      const t = tasks.find((x) => x.id === drag);
+      if (t && t.status !== status) move.mutate({ id: drag, input: { status }, optimisticPosition: t.position });
+      return;
+    }
     const col = columns.find((c) => c.status === status)!.items.filter((t) => t.id !== drag);
     const before = col[index - 1] ?? null;
     const after = col[index] ?? null;
@@ -42,7 +72,10 @@ export function Kanban({ projectId, tasks, includeOldDone }: { projectId: string
       {columns.map((col) => (
         <div
           key={col.status}
-          className="flex min-h-[200px] flex-col rounded-lg bg-subtle/70 p-2"
+          className={cx(
+            'flex min-h-[200px] flex-col rounded-lg bg-subtle/70 p-2',
+            global && drag && over?.status === col.status && 'ring-2 ring-accent/60',
+          )}
           onDragOver={(e) => {
             e.preventDefault();
             if (!over || over.status !== col.status) setOver({ status: col.status, index: col.items.length });
@@ -59,10 +92,11 @@ export function Kanban({ projectId, tasks, includeOldDone }: { projectId: string
           </div>
           <div className="flex flex-1 flex-col gap-2">
             {col.items.map((t, i) => {
+              const marker = !global && over?.status === col.status && over.index === i && drag !== t.id;
               const due = formatDue(t.status === 'done' ? null : t.dueDate, today);
               return (
                 <div key={t.id}>
-                  {over?.status === col.status && over.index === i && drag !== t.id && <div className="mb-2 h-0.5 rounded bg-accent" />}
+                  {marker && <div className="mb-2 h-0.5 rounded bg-accent" />}
                   <div
                     draggable
                     onDragStart={(e) => {
@@ -75,6 +109,7 @@ export function Kanban({ projectId, tasks, includeOldDone }: { projectId: string
                     }}
                     onDragOver={(e) => {
                       e.preventDefault();
+                      if (global) return; // let the column handle it: no ordering here
                       e.stopPropagation();
                       const r = e.currentTarget.getBoundingClientRect();
                       const idx = e.clientY < r.top + r.height / 2 ? i : i + 1;
@@ -98,11 +133,20 @@ export function Kanban({ projectId, tasks, includeOldDone }: { projectId: string
                         </span>
                       )}
                     </div>
+                    <TaskChips
+                      task={t}
+                      showProject={global}
+                      onProject={onProjectChip}
+                      onTag={onTagChip}
+                      activeTags={activeTags}
+                      activeProject={activeProjectIds.includes(t.projectId)}
+                      className="mt-2 border-t border-line pt-2"
+                    />
                   </div>
                 </div>
               );
             })}
-            {over?.status === col.status && over.index === col.items.length && drag && <div className="h-0.5 rounded bg-accent" />}
+            {!global && over?.status === col.status && over.index === col.items.length && drag && <div className="h-0.5 rounded bg-accent" />}
           </div>
         </div>
       ))}

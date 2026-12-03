@@ -26,6 +26,7 @@ export function toSummary(
   e: TaskEntity,
   project: Project | undefined,
   counts: { done: number; total: number } | undefined,
+  tags: string[] = [],
 ): TaskSummary {
   return {
     ...toTask(e),
@@ -33,6 +34,7 @@ export function toSummary(
     projectColor: project?.color ?? null,
     checklistDone: counts?.done ?? 0,
     checklistTotal: counts?.total ?? 0,
+    tags,
   };
 }
 

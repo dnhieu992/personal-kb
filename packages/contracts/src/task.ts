@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CursorQuery, DateKey, Priority } from './common';
+import { CursorQuery, DateKey, Priority, TagName } from './common';
 
 export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
 export const TaskStatus = z.enum(TASK_STATUSES);
@@ -37,6 +37,7 @@ export const TaskSummary = Task.extend({
   projectColor: z.string().nullable(),
   checklistDone: z.number(),
   checklistTotal: z.number(),
+  tags: z.array(z.string()),
 });
 export type TaskSummary = z.infer<typeof TaskSummary>;
 
@@ -54,6 +55,8 @@ export const TaskListQuery = CursorQuery.extend({
   status: TaskStatus.optional(),
   /** default: hide done tasks completed more than 14 days ago */
   includeOldDone: z.coerce.boolean().optional(),
+  /** only tasks whose project is not archived (the all-projects board) */
+  activeProjects: z.coerce.boolean().optional(),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
@@ -66,6 +69,7 @@ export const CreateTaskInput = z.object({
   dueDate: DateKey.nullable().optional(),
   pinnedForToday: z.boolean().optional(),
   checklist: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  tags: z.array(TagName).max(30).optional(),
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInput>;
 
@@ -77,6 +81,8 @@ export const UpdateTaskInput = z.object({
   dueDate: DateKey.nullable().optional(),
   /** true = pin for today (server's today), false = unpin */
   pinnedForToday: z.boolean().optional(),
+  /** replaces the task's tags */
+  tags: z.array(TagName).max(30).optional(),
 });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInput>;
 

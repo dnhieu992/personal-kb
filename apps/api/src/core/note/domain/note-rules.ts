@@ -20,16 +20,6 @@ export function resolveParent(
   };
 }
 
-/** Lowercased, trimmed, de-duplicated, order kept. */
-export function normalizeTags(tags: string[]): string[] {
-  const out: string[] = [];
-  for (const t of tags) {
-    const v = t.trim().toLowerCase().replace(/\s+/g, ' ');
-    if (v && !out.includes(v)) out.push(v);
-  }
-  return out;
-}
-
 export function excerpt(markdown: string, size = 180): string {
   const plain = markdown
     .replace(/```[\s\S]*?```/g, ' ')

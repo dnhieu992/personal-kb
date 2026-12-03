@@ -19,7 +19,7 @@ export class SearchService {
   async search(q: SearchQuery): Promise<SearchResult> {
     const [noteHits, taskHits] = await Promise.all([
       this.notes.search(q.q, q.projectId, q.tag, q.limit),
-      // Tasks have no tags: a tag filter means "notes only".
+      // Search does not match task tags (yet): a tag filter means "notes only".
       q.tag ? Promise.resolve([]) : this.tasks.search(q.q, q.projectId, q.limit),
     ]);
     const projectIds = [...noteHits.map((h) => h.projectId), ...taskHits.map((h) => h.projectId)].filter((x): x is string => !!x);

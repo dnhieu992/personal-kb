@@ -5,6 +5,7 @@ import { NoteModule } from './core/note';
 import { OverviewModule } from './core/overview';
 import { ProjectModule } from './core/project';
 import { SearchModule } from './core/search';
+import { TagModule } from './core/tag';
 import { TaskModule } from './core/task';
 import { DiaryModule } from './isolated/diary';
 import { ProfileModule } from './platform/profile/profile.module';
@@ -36,6 +37,7 @@ import { StorageModule } from './platform/storage/storage.module';
     StorageModule,
     // core — the task-centred domain
     ProjectModule,
+    TagModule,
     TaskModule,
     NoteModule,
     SearchModule,

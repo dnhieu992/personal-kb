@@ -60,6 +60,24 @@ describe.skipIf(!IT_URL)('schema invariants on MySQL 8', () => {
     ).rejects.toMatchObject({ code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
   });
 
+  it('task tags share the tag table with notes and go with their task', async () => {
+    const taskId = newId();
+    await ds.query(`INSERT INTO task (id, project_id, title, status, priority, position) VALUES (?, ?, 'tagged', 'todo', 1, 'z')`, [taskId, projectId]);
+    const tagId = newId();
+    await ds.query('INSERT INTO tag (id, name) VALUES (?, ?)', [tagId, 'it-shared']);
+    await ds.query('INSERT INTO task_tag (task_id, tag_id) VALUES (?, ?)', [taskId, tagId]);
+    // The prune TagService runs keeps a tag that only a task uses…
+    const prune = `DELETE FROM tag WHERE NOT EXISTS (SELECT 1 FROM note_tag nt WHERE nt.tag_id = tag.id)
+      AND NOT EXISTS (SELECT 1 FROM task_tag tt WHERE tt.tag_id = tag.id)`;
+    await ds.query(prune);
+    expect(await ds.query('SELECT id FROM tag WHERE id = ?', [tagId])).toHaveLength(1);
+    // …and drops it once the task (and its link, by cascade) is gone.
+    await ds.query('DELETE FROM task WHERE id = ?', [taskId]);
+    expect(await ds.query('SELECT * FROM task_tag WHERE task_id = ?', [taskId])).toHaveLength(0);
+    await ds.query(prune);
+    expect(await ds.query('SELECT id FROM tag WHERE id = ?', [tagId])).toHaveLength(0);
+  });
+
   it('deleting a project that still has notes is refused (FK RESTRICT)', async () => {
     const p = newId();
     await ds.query('INSERT INTO project (id, name) VALUES (?, ?)', [p, 'has-notes']);

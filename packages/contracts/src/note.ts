@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CursorQuery } from './common';
+import { CursorQuery, TagName } from './common';
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
@@ -51,13 +51,7 @@ export const NoteListQuery = CursorQuery.extend({
 });
 export type NoteListQuery = z.infer<typeof NoteListQuery>;
 
-const Tag = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .min(1)
-  .max(60)
-  .regex(/^[\p{L}\p{N}][\p{L}\p{N} ._+#-]*$/u, 'Invalid tag');
+const Tag = TagName;
 
 /**
  * A note hangs off a task, OR a project, OR nothing. Attaching to a task implies its

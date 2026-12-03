@@ -19,6 +19,7 @@ import {
 } from '@pkb/contracts';
 import { Brackets, DataSource, EntityManager, In, Repository } from 'typeorm';
 import { ProjectService } from '../../project';
+import { TagService } from '../../tag';
 import { Clock } from '../../../platform/clock/clock';
 import { decodeCursor, encodeCursor } from '../../../platform/database/cursor';
 import { isDuplicate } from '../../../platform/database/db-errors';
@@ -28,6 +29,7 @@ import { nextDue } from '../domain/recurrence';
 import { groupToday } from '../domain/today';
 import { ChecklistItemEntity } from '../infra/checklist-item.entity';
 import { RecurrenceEntity } from '../infra/recurrence.entity';
+import { TaskTagEntity } from '../infra/task-tag.entity';
 import { TaskEntity } from '../infra/task.entity';
 import { insertChecklist, InstanceFactory, nextPosition } from './instance.factory';
 import { toChecklistItem, toSummary, toTask } from './task.mapper';
@@ -51,6 +53,7 @@ export class TaskService {
     @InjectRepository(TaskEntity) private readonly tasks: Repository<TaskEntity>,
     @InjectRepository(ChecklistItemEntity) private readonly checklist: Repository<ChecklistItemEntity>,
     private readonly projects: ProjectService,
+    private readonly tagService: TagService,
     private readonly instances: InstanceFactory,
     private readonly clock: Clock,
   ) {}
@@ -61,6 +64,11 @@ export class TaskService {
     const qb = this.tasks.createQueryBuilder('t');
     if (q.projectId) qb.andWhere('t.projectId = :p', { p: q.projectId });
     if (q.status) qb.andWhere('t.status = :s', { s: q.status });
+    if (q.activeProjects) {
+      const active = (await this.projects.list()).map((p) => p.id);
+      if (!active.length) return { items: [], nextCursor: null };
+      qb.andWhere('t.projectId IN (:...active)', { active });
+    }
     if (!q.includeOldDone) {
       const cutoff = new Date(this.clock.now().getTime() - OLD_DONE_DAYS * 86_400_000);
       qb.andWhere("(t.status <> 'done' OR t.completedAt IS NULL OR t.completedAt >= :cutoff)", { cutoff });
@@ -177,6 +185,7 @@ export class TaskService {
         completedAt: input.status === 'done' ? this.clock.now() : null,
       });
       await insertChecklist(m, id, input.checklist ?? []);
+      if (input.tags?.length) await this.setTags(m, id, input.tags);
     });
     return this.detail(id);
   }
@@ -194,7 +203,10 @@ export class TaskService {
     if (input.priority !== undefined) t.priority = input.priority;
     if (input.dueDate !== undefined) t.dueDate = input.dueDate;
     if (input.pinnedForToday !== undefined) t.pinnedFor = input.pinnedForToday ? this.clock.today() : null;
-    await this.tasks.save(t);
+    await this.db.transaction(async (m) => {
+      await m.save(t);
+      if (input.tags !== undefined) await this.setTags(m, id, input.tags);
+    });
     return this.detail(id);
   }
 
@@ -244,16 +256,19 @@ export class TaskService {
   async remove(id: string): Promise<{ next: Task | null }> {
     return this.db.transaction(async (m) => {
       const t = await this.lock(m, id);
+      const tagIds = (await m.find(TaskTagEntity, { where: { taskId: id } })).map((x) => x.tagId);
+      const titles = (await m.find(ChecklistItemEntity, { where: { taskId: id } })).map((c) => c.title);
       await m.delete(TaskEntity, id);
+      let next: TaskEntity | null = null;
       if (t.recurrenceId && t.status !== 'done') {
         const rec = await m.findOneByOrFail(RecurrenceEntity, { id: t.recurrenceId });
         if (rec.status === 'active') {
-          const titles = (await m.find(ChecklistItemEntity, { where: { taskId: id } })).map((c) => c.title);
-          const next = await this.instances.spawn(m, rec, nextDue(rec.rule, t.dueDate ?? this.clock.today()), titles);
-          return { next: toTask(next) };
+          next = await this.instances.spawn(m, rec, nextDue(rec.rule, t.dueDate ?? this.clock.today()), titles);
+          if (tagIds.length) await m.insert(TaskTagEntity, tagIds.map((tagId) => ({ taskId: next!.id, tagId })));
         }
       }
-      return { next: null };
+      await this.tagService.prune(m);
+      return { next: next ? toTask(next) : null };
     });
   }
 
@@ -304,6 +319,8 @@ export class TaskService {
         // Copy the checklist (reset to not-done); notes/attachments stay with the old instance.
         const items = await m.find(ChecklistItemEntity, { where: { taskId: t.id }, order: { position: 'ASC' } });
         next = await this.instances.spawn(m, rec, due, items.length ? items.map((i) => i.title) : rec.checklistTemplate);
+        // The next occurrence keeps this one's tags.
+        await m.query('INSERT INTO task_tag (task_id, tag_id) SELECT ?, tag_id FROM task_tag WHERE task_id = ?', [next.id, t.id]);
       }
     }
     return { task: toTask(t), next: next ? toTask(next) : null };
@@ -331,6 +348,26 @@ export class TaskService {
     return positionBetween(before, after);
   }
 
+  /** Replaces the task's tags (shared vocabulary with notes); drops tags nothing uses any more. */
+  private async setTags(m: EntityManager, taskId: string, raw: string[]) {
+    await m.delete(TaskTagEntity, { taskId });
+    const tags = await this.tagService.upsert(m, raw);
+    if (tags.length) await m.insert(TaskTagEntity, tags.map((tag) => ({ taskId, tagId: tag.id })));
+    await this.tagService.prune(m);
+  }
+
+  private async tagsOf(taskIds: string[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (!taskIds.length) return out;
+    const rows: { task_id: string; name: string }[] = await this.db.query(
+      `SELECT tt.task_id, t.name FROM task_tag tt JOIN tag t ON t.id = tt.tag_id
+       WHERE tt.task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY t.name`,
+      taskIds,
+    );
+    for (const r of rows) out.set(r.task_id, [...(out.get(r.task_id) ?? []), r.name]);
+    return out;
+  }
+
   private async lock(m: EntityManager, id: string): Promise<TaskEntity> {
     const t = await m.createQueryBuilder(TaskEntity, 't').where('t.id = :id', { id }).setLock('pessimistic_write').getOne();
     if (!t) throw new NotFoundException('Task not found');
@@ -346,8 +383,9 @@ export class TaskService {
   private async summaries(rows: TaskEntity[]): Promise<TaskSummary[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [projects, counts] = await Promise.all([
+    const [projects, tagMap, counts] = await Promise.all([
       this.projects.byIds(rows.map((r) => r.projectId)),
+      this.tagsOf(ids),
       this.checklist
         .createQueryBuilder('c')
         .select('c.taskId', 'taskId')
@@ -358,7 +396,7 @@ export class TaskService {
         .getRawMany<{ taskId: string; done: string; total: string }>(),
     ]);
     const cm = new Map(counts.map((c) => [c.taskId, { done: Number(c.done), total: Number(c.total) }]));
-    return rows.map((r) => toSummary(r, projects.get(r.projectId), cm.get(r.id)));
+    return rows.map((r) => toSummary(r, projects.get(r.projectId), cm.get(r.id), tagMap.get(r.id) ?? []));
   }
 }
 

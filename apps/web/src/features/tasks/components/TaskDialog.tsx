@@ -12,6 +12,7 @@ import { Dialog } from '@/shared/ui/dialog';
 import { Button, cx, Input, Select, Spinner, Tag } from '@/shared/ui/primitives';
 import { useChecklist, useDeleteTask, useSetStatus, useTask, useUpdateRecurrence, useUpdateTask } from '../queries';
 import { useTaskDialog } from '../useTaskDialog';
+import { TagInput } from './TagInput';
 
 /** Mounted once in the app shell; opens for ?task=<id>. */
 export function TaskDialogHost() {
@@ -40,6 +41,13 @@ function TaskEditor({ task, onClose }: { task: TaskDetail; onClose: () => void }
   const [desc, setDesc] = useState(task.description ?? '');
   useEffect(() => setTitle(task.title), [task.title]);
   useEffect(() => setDesc(task.description ?? ''), [task.description]);
+  // Local copy: several tags typed in a row must build on each other, not on the last server copy.
+  const [tags, setTags] = useState(task.tags);
+  const serverTags = task.tags.join('\n');
+  const saving = update.isPending;
+  useEffect(() => {
+    if (!saving) setTags(serverTags ? serverTags.split('\n') : []);
+  }, [serverTags, saving]);
   const today = todayKey(DEFAULT_TZ);
   const pinned = task.pinnedFor === today;
 
@@ -108,6 +116,18 @@ function TaskEditor({ task, onClose }: { task: TaskDetail; onClose: () => void }
             ))}
           </Select>
         </Field>
+      </div>
+
+      <div className="mb-5 text-sm">
+        <span className="mb-1 block text-xs text-fg-muted">Tags</span>
+        <TagInput
+          value={tags}
+          onChange={(next) => {
+            setTags(next);
+            update.mutate({ tags: next });
+          }}
+          placeholder="add tag (auth, infra…) — Enter or comma"
+        />
       </div>
 
       <div className="mb-5 flex flex-wrap gap-2">

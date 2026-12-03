@@ -10,6 +10,15 @@ export const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 export const Priority = z.number().int().min(0).max(3);
 export type Priority = z.infer<typeof Priority>;
 
+/** A tag name — shared by notes and tasks (one vocabulary). */
+export const TagName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(60)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} ._+#-]*$/u, 'Invalid tag');
+
 export const CursorQuery = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

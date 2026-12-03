@@ -11,16 +11,16 @@ import type {
 } from '@pkb/contracts';
 import { Brackets, DataSource, EntityManager, In, Repository } from 'typeorm';
 import { ProjectService } from '../../project';
+import { TagService } from '../../tag';
 import { TaskService } from '../../task';
 import { decodeCursor, encodeCursor, iso } from '../../../platform/database/cursor';
 import { booleanQuery, likePattern, snippet } from '../../../platform/database/fulltext';
 import { newId } from '../../../platform/database/ids';
 import { JobService } from '../../../platform/jobs/job.service';
-import { excerpt, normalizeTags, NoteRuleError, resolveParent } from '../domain/note-rules';
+import { excerpt, NoteRuleError, resolveParent } from '../domain/note-rules';
 import { AttachmentEntity } from '../infra/attachment.entity';
 import { NoteTagEntity } from '../infra/note-tag.entity';
 import { NoteEntity } from '../infra/note.entity';
-import { TagEntity } from '../infra/tag.entity';
 import { toAttachment } from './note.mapper';
 
 import { NoteIndexService } from './note-index.service';
@@ -42,7 +42,7 @@ export class NoteService {
   constructor(
     private readonly db: DataSource,
     @InjectRepository(NoteEntity) private readonly notes: Repository<NoteEntity>,
-    @InjectRepository(TagEntity) private readonly tags: Repository<TagEntity>,
+    private readonly tagService: TagService,
     private readonly projects: ProjectService,
     private readonly tasks: TaskService,
     private readonly jobs: JobService,
@@ -228,7 +228,7 @@ export class NoteService {
       for (const a of atts) await this.jobs.enqueue(DELETE_OBJECT_JOB, { key: a.storageKey }, { manager: m });
       await m.delete(NoteEntity, id);
       await this.index.queueUnembed(m, id);
-      await m.query('DELETE FROM tag WHERE NOT EXISTS (SELECT 1 FROM note_tag nt WHERE nt.tag_id = tag.id)');
+      await this.tagService.prune(m);
     });
   }
 
@@ -262,20 +262,10 @@ export class NoteService {
   }
 
   private async setTags(m: EntityManager, noteId: string, raw: string[]) {
-    const names = normalizeTags(raw);
     await m.delete(NoteTagEntity, { noteId });
-    if (names.length) {
-      await m
-        .createQueryBuilder()
-        .insert()
-        .into(TagEntity)
-        .values(names.map((name) => ({ id: newId(), name })))
-        .orIgnore()
-        .execute();
-      const tags = await m.find(TagEntity, { where: { name: In(names) } });
-      await m.insert(NoteTagEntity, tags.map((t) => ({ noteId, tagId: t.id })));
-    }
-    await m.query('DELETE FROM tag WHERE NOT EXISTS (SELECT 1 FROM note_tag nt WHERE nt.tag_id = tag.id)');
+    const tags = await this.tagService.upsert(m, raw);
+    if (tags.length) await m.insert(NoteTagEntity, tags.map((t) => ({ noteId, tagId: t.id })));
+    await this.tagService.prune(m);
   }
 
   private async tagsOf(noteIds: string[]): Promise<Map<string, string[]>> {

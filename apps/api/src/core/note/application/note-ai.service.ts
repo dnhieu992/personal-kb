@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { NoteAiInput, RewriteResult, SuggestTagsResult, SummarizeResult } from '@pkb/contracts';
 import { AiGateway, FAST_MODEL } from '../../../platform/ai/ai.gateway';
-import { normalizeTags } from '../domain/note-rules';
+import { normalizeTags } from '../../tag';
 
 const MAX_INPUT = 30_000;
 

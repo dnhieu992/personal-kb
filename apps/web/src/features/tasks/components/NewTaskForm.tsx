@@ -6,9 +6,19 @@ import { useProjects } from '@/features/projects/api';
 import { Button, Input, Select } from '@/shared/ui/primitives';
 import { useCreateRecurrence, useCreateTask } from '../queries';
 import { RuleEditor } from './RuleEditor';
+import { TagInput } from './TagInput';
 
 /** Quick add: type + Enter. "More" reveals priority, due date, pin and repeat. */
-export function NewTaskForm({ projectId: fixedProject, pinByDefault }: { projectId?: string; pinByDefault?: boolean }) {
+export function NewTaskForm({
+  projectId: fixedProject,
+  defaultProjectId,
+  pinByDefault,
+}: {
+  projectId?: string;
+  /** preselected (but changeable) project, e.g. the one the board is filtered to */
+  defaultProjectId?: string;
+  pinByDefault?: boolean;
+}) {
   const projects = useProjects();
   const create = useCreateTask();
   const createRec = useCreateRecurrence();
@@ -20,8 +30,9 @@ export function NewTaskForm({ projectId: fixedProject, pinByDefault }: { project
   const [pin, setPin] = useState(!!pinByDefault);
   const [repeat, setRepeat] = useState(false);
   const [rule, setRule] = useState<RecurrenceRule>({ kind: 'daily' });
+  const [tags, setTags] = useState<string[]>([]);
 
-  const pid = fixedProject ?? (projectId || projects.data?.[0]?.id || '');
+  const pid = fixedProject ?? (projectId || defaultProjectId || projects.data?.[0]?.id || '');
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -29,11 +40,12 @@ export function NewTaskForm({ projectId: fixedProject, pinByDefault }: { project
     if (repeat) {
       await createRec.mutateAsync({ projectId: pid, title: title.trim(), priority, rule, anchorDate: dueDate || todayKey(DEFAULT_TZ), checklistTemplate: [] });
     } else {
-      await create.mutateAsync({ projectId: pid, title: title.trim(), priority, status: 'todo', dueDate: dueDate || null, pinnedForToday: pin });
+      await create.mutateAsync({ projectId: pid, title: title.trim(), priority, status: 'todo', dueDate: dueDate || null, pinnedForToday: pin, tags });
     }
     setTitle('');
     setDueDate('');
     setRepeat(false);
+    setTags([]);
   }
 
   return (
@@ -81,6 +93,7 @@ export function NewTaskForm({ projectId: fixedProject, pinByDefault }: { project
             <input type="checkbox" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} className="accent-[rgb(var(--accent))]" /> Repeat
           </label>
           {repeat && <RuleEditor value={rule} onChange={setRule} />}
+          {!repeat && <TagInput value={tags} onChange={setTags} placeholder="tags (Enter or comma)" className="basis-full" />}
         </div>
       )}
     </form>

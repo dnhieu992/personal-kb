@@ -28,6 +28,7 @@ const NAV: NavGroup[] = [
     label: 'Work',
     items: [
       { href: '/projects', label: 'Projects', icon: 'folder' },
+      { href: '/tasks', label: 'Task Management', icon: 'kanban' },
       { href: '/notes', label: 'Knowledge base', icon: 'book' },
       { href: '/ask', label: 'Ask AI', icon: 'sparkles' },
     ],

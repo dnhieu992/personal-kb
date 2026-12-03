@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { excerpt, normalizeTags, NoteRuleError, resolveParent } from './note-rules';
+import { excerpt, NoteRuleError, resolveParent } from './note-rules';
 
 const none = { projectId: null, taskId: null };
 
@@ -17,12 +17,6 @@ describe('resolveParent', () => {
   });
   it('allows explicit null on the other side', () => {
     expect(resolveParent(none, { projectId: 'p', taskId: null })).toEqual({ projectId: 'p', taskId: null });
-  });
-});
-
-describe('normalizeTags', () => {
-  it('lowercases, trims, dedupes', () => {
-    expect(normalizeTags([' Bug-Fix ', 'bug-fix', 'Architecture', 'daily  log'])).toEqual(['bug-fix', 'architecture', 'daily log']);
   });
 });
 
