@@ -1,4 +1,7 @@
 import type {
+  AssetCategoryInput,
+  AssetSummary,
+  AssetTransactionInput,
   CoinTransaction,
   Portfolio,
   PortfolioDetail,
@@ -23,13 +26,22 @@ export const financeApi = {
   setNote: (portfolioId: string, coinId: string, note: string | null) =>
     http.put(`/finance/portfolios/${portfolioId}/notes/${coinId}`, { note }),
   transfer: (portfolioId: string, input: TransferInput) => http.post(`/finance/portfolios/${portfolioId}/transfer`, input),
+  assets: () => http.get<AssetSummary>('/finance/assets'),
+  addAssetTx: (input: AssetTransactionInput) => http.post('/finance/assets/transactions', input),
+  removeAssetTx: (id: string) => http.del(`/finance/assets/transactions/${id}`),
+  addCategory: (input: AssetCategoryInput) => http.post('/finance/assets/categories', input),
+  removeCategory: (id: string) => http.del(`/finance/assets/categories/${id}`),
 };
 
 export const financeKeys = {
   all: ['finance'] as const,
   list: () => ['finance', 'list'] as const,
   detail: (id: string) => ['finance', 'detail', id] as const,
+  assets: () => ['finance', 'assets'] as const,
 };
+
+/** The asset ledger summary; refetched with the overview's poll so P/L follows the portfolios. */
+export const useAssetSummary = () => useQuery({ queryKey: financeKeys.assets(), queryFn: financeApi.assets, refetchInterval: 15_000 });
 
 export const usePortfolios = () => useQuery({ queryKey: financeKeys.list(), queryFn: financeApi.list });
 export const usePortfolio = (id: string) => useQuery({ queryKey: financeKeys.detail(id), queryFn: () => financeApi.detail(id) });

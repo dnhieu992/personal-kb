@@ -1,12 +1,16 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
-import { CoinId, HoldingNoteInput, PortfolioInput, TransactionInput, TransactionInputParsed, TransactionUpdate, TransferInput } from '@pkb/contracts';
+import { AssetCategoryInput, AssetTransactionInput, CoinId, HoldingNoteInput, PortfolioInput, TransactionInput, TransactionInputParsed, TransactionUpdate, TransferInput } from '@pkb/contracts';
 import { ZodPipe } from '../../platform/http/zod.pipe';
+import { FinanceAssetService } from './finance-asset.service';
 import { FinanceService } from './finance.service';
 
 /** Finance → My Portfolio. */
 @Controller('finance')
 export class FinanceController {
-  constructor(private readonly service: FinanceService) {}
+  constructor(
+    private readonly service: FinanceService,
+    private readonly assets: FinanceAssetService,
+  ) {}
 
   @Get('portfolios')
   list() {
@@ -60,5 +64,32 @@ export class FinanceController {
   @Delete('transactions/:id')
   removeTransaction(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.removeTransaction(id);
+  }
+
+  // ── Asset ledger (deposits) ──
+
+  @Get('assets')
+  assetSummary() {
+    return this.assets.summary();
+  }
+
+  @Post('assets/transactions')
+  addAssetTransaction(@Body(new ZodPipe(AssetTransactionInput)) dto: AssetTransactionInput) {
+    return this.assets.createTransaction(dto);
+  }
+
+  @Delete('assets/transactions/:id')
+  removeAssetTransaction(@Param('id', ParseUUIDPipe) id: string) {
+    return this.assets.removeTransaction(id);
+  }
+
+  @Post('assets/categories')
+  addAssetCategory(@Body(new ZodPipe(AssetCategoryInput)) dto: AssetCategoryInput) {
+    return this.assets.createCategory(dto);
+  }
+
+  @Delete('assets/categories/:id')
+  removeAssetCategory(@Param('id', ParseUUIDPipe) id: string) {
+    return this.assets.removeCategory(id);
   }
 }

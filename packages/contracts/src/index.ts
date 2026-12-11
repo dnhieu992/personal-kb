@@ -12,3 +12,4 @@ export * from './my-notes';
 export * from './profile';
 export * from './task-board';
 export * from './finance';
+export * from './finance-asset';

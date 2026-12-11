@@ -64,6 +64,9 @@ app runs; AI endpoints answer 503.
   stored — `computeHoldings` (contracts, average cost) replays the ledger. Live prices come from Binance in the browser.
   `/finance` is the overview (net worth, 24h, all-time P&L, allocation donut, BTC/ETH goals, top movers) — the
   market-analysis home page minus its trading parts.
+  Asset ledger ("deposits", Total assets card on `/finance`): `finance_asset_category` (Spot, Wallet, + any added in the
+  UI) and `finance_asset_transaction` (DEPOSIT / WITHDRAW / TRANSFER, balances summed, never stored). Nothing came over
+  from market-analysis: migration 1765000000000 opened the book with one Spot deposit = all non-transfer buys.
   One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
 - `platform/` config · database · auth · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway) · vector · backup
 

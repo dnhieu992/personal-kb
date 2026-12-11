@@ -4,6 +4,7 @@ import { aggregateByCoin, type CoinPosition, type PortfolioSummary } from '@pkb/
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePortfolios, usePrices } from '@/features/finance/api';
+import { AssetCard } from '@/features/finance/components/AssetCard';
 import { Donut, PALETTE } from '@/features/finance/components/Donut';
 import { formatAmount, formatSignedUsd, formatUsd, pnlClass } from '@/features/finance/format';
 import { Icon } from '@/shared/ui/icons';
@@ -12,7 +13,7 @@ import { cx } from '@/shared/ui/primitives';
 
 /**
  * Finance overview — port of market-analysis "/" without the trading parts (orders, exchange P/L,
- * analysis feed, /my-asset book). Everything here comes from My Portfolio, priced live from Binance.
+ * analysis feed, the Trading/Bitget/MEXC buckets of the asset book). Everything here comes from My Portfolio, priced live from Binance.
  */
 
 const POLL_MS = 15_000;
@@ -199,6 +200,8 @@ export default function FinanceOverviewPage() {
           <p className="mt-1.5 text-xs text-fg-subtle">Cost basis of open positions · all portfolios</p>
         </Card>
       </div>
+
+      <AssetCard prices={px} loaded={loaded} />
 
       <section className="card p-5 sm:p-6">
         <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr]">
