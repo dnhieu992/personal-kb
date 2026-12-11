@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCycles, computeHolding, computeHoldings, currentCycleTransactions } from './finance';
+import { aggregateByCoin, buildCycles, computeHolding, computeHoldings, currentCycleTransactions } from './finance';
 
 let n = 0;
 const tx = (type: 'buy' | 'sell', amount: number, price: number, coinId = 'BTC') => ({
@@ -19,6 +19,13 @@ describe('computeHolding', () => {
     expect(h.avgCost).toBe(150);
     expect(h.totalCost).toBe(150);
     expect(h.realizedPnl).toBe(150);
+    expect(h.grossInvested).toBe(300);
+  });
+
+  it('leaves transfer-in buys out of gross invested', () => {
+    const h = computeHolding([tx('buy', 1, 100), { ...tx('buy', 1, 50), note: '[transfer] from x' }]);
+    expect(h.grossInvested).toBe(100);
+    expect(h.totalAmount).toBe(2);
   });
 
   it('replays oldest first whatever the input order', () => {
@@ -50,5 +57,17 @@ describe('cycles', () => {
 
   it('is empty once the position is closed', () => {
     expect(currentCycleTransactions(closed)).toEqual([]);
+  });
+});
+
+describe('aggregateByCoin', () => {
+  it('sums a coin across portfolios and links the first one', () => {
+    const h = (coinId: string, totalAmount: number) => ({ coinId, totalAmount, totalCost: totalAmount * 10, avgCost: 10, realizedPnl: 1, grossInvested: totalAmount * 10, note: null });
+    const out = aggregateByCoin([
+      { id: 'a', holdings: [h('BTC', 1)] },
+      { id: 'b', holdings: [h('BTC', 2), h('ETH', 3)] },
+    ]);
+    expect(out.find((x) => x.coinId === 'BTC')).toMatchObject({ portfolioId: 'a', totalAmount: 3, totalCost: 30, realizedPnl: 2 });
+    expect(out).toHaveLength(2);
   });
 });

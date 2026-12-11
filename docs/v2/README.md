@@ -62,6 +62,8 @@ app runs; AI endpoints answer 503.
 - `isolated/finance` — **Finance → My Portfolio** (`/my-portfolio`): crypto spot portfolios ported from market-analysis
   `/portfolio`. Tables `finance_portfolio`, `finance_transaction` (the ledger), `finance_holding_note`; holdings are never
   stored — `computeHoldings` (contracts, average cost) replays the ledger. Live prices come from Binance in the browser.
+  `/finance` is the overview (net worth, 24h, all-time P&L, allocation donut, BTC/ETH goals, top movers) — the
+  market-analysis home page minus its trading parts.
   One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
 - `platform/` config · database · auth · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway) · vector · backup
 

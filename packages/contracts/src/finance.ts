@@ -101,6 +101,8 @@ export const Holding = z.object({
   totalCost: z.number(),
   avgCost: z.number(),
   realizedPnl: z.number(),
+  /** Money spent on every (non-transfer) buy — the ROI % denominator; sells never net it down. */
+  grossInvested: z.number(),
   note: z.string().nullable(),
 });
 export type Holding = z.infer<typeof Holding>;
@@ -118,7 +120,7 @@ export type PortfolioDetail = z.infer<typeof PortfolioDetail>;
 
 // ── Pure portfolio math (shared by API, import script and web) ──────────────────────────
 
-type Tx = Pick<CoinTransaction, 'type' | 'amount' | 'totalValue' | 'price' | 'fee' | 'transactedAt'>;
+type Tx = Pick<CoinTransaction, 'type' | 'amount' | 'totalValue' | 'price' | 'fee' | 'transactedAt'> & { note?: string | null };
 
 export function isTransferTransaction(tx: { note?: string | null }): boolean {
   return Boolean(tx.note?.startsWith(TRANSFER_NOTE_PREFIX));
@@ -137,8 +139,10 @@ export function computeHolding(txs: Tx[]): Omit<Holding, 'coinId' | 'note'> {
   let totalCost = 0;
   let avgCost = 0;
   let realizedPnl = 0;
+  let grossInvested = 0;
   for (const t of chronological(txs)) {
     if (t.type === 'buy') {
+      if (!isTransferTransaction(t)) grossInvested += t.totalValue;
       totalAmount += t.amount;
       totalCost += t.totalValue;
       avgCost = totalAmount > 0 ? totalCost / totalAmount : 0;
@@ -149,7 +153,7 @@ export function computeHolding(txs: Tx[]): Omit<Holding, 'coinId' | 'note'> {
     }
   }
   if (Math.abs(totalAmount) < AMOUNT_EPSILON) totalAmount = 0;
-  return { totalAmount, totalCost, avgCost, realizedPnl };
+  return { totalAmount, totalCost, avgCost, realizedPnl, grossInvested };
 }
 
 /** Holdings per coin of one portfolio's ledger (any order in, sorted by coin out). */
@@ -231,4 +235,39 @@ export function currentCycleTransactions<T extends Tx>(txs: T[]): T[] {
     }
   });
   return started && amount > AMOUNT_EPSILON ? sorted.slice(cycleStart) : [];
+}
+
+/** One coin across every portfolio (Finance overview). `portfolioId` = the first portfolio holding it, for links. */
+export type CoinPosition = {
+  coinId: string;
+  portfolioId: string;
+  totalAmount: number;
+  totalCost: number;
+  grossInvested: number;
+  realizedPnl: number;
+};
+
+export function aggregateByCoin(portfolios: { id: string; holdings: Holding[] }[]): CoinPosition[] {
+  const map = new Map<string, CoinPosition>();
+  for (const p of portfolios) {
+    for (const h of p.holdings) {
+      const cur = map.get(h.coinId);
+      if (cur) {
+        cur.totalAmount += h.totalAmount;
+        cur.totalCost += h.totalCost;
+        cur.grossInvested += h.grossInvested;
+        cur.realizedPnl += h.realizedPnl;
+      } else {
+        map.set(h.coinId, {
+          coinId: h.coinId,
+          portfolioId: p.id,
+          totalAmount: h.totalAmount,
+          totalCost: h.totalCost,
+          grossInvested: h.grossInvested,
+          realizedPnl: h.realizedPnl,
+        });
+      }
+    }
+  }
+  return [...map.values()];
 }
