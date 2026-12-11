@@ -59,6 +59,10 @@ app runs; AI endpoints answer 503.
   behind a 6-digit passcode (`diary_lock`, scrypt hash). Entry routes need the `x-notes-token` the unlock returns; the
   web keeps it in page memory only (relocks on leaving the page, reload, 30 min, or 1 min in a background tab).
   Forgot the passcode: `node dist/scripts/reset-notes-passcode.js` (notes are kept).
+- `isolated/finance` — **Finance → My Portfolio** (`/my-portfolio`): crypto spot portfolios ported from market-analysis
+  `/portfolio`. Tables `finance_portfolio`, `finance_transaction` (the ledger), `finance_holding_note`; holdings are never
+  stored — `computeHoldings` (contracts, average cost) replays the ledger. Live prices come from Binance in the browser.
+  One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
 - `platform/` config · database · auth · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway) · vector · backup
 
 ### Deliberate exceptions to "no localStorage for data"

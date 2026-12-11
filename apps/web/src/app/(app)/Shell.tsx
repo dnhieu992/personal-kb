@@ -46,6 +46,10 @@ const NAV: NavGroup[] = [
     ],
   },
   {
+    label: 'Finance',
+    items: [{ href: '/my-portfolio', label: 'My Portfolio', icon: 'wallet' }],
+  },
+  {
     label: 'Interview',
     items: [{ href: '/interview', label: 'Interview Check', icon: 'briefcase' }],
   },

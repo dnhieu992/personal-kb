@@ -8,6 +8,7 @@ import { SearchModule } from './core/search';
 import { TagModule } from './core/tag';
 import { TaskModule } from './core/task';
 import { DiaryModule } from './isolated/diary';
+import { FinanceModule } from './isolated/finance';
 import { ProfileModule } from './platform/profile/profile.module';
 import { EnglishModule } from './isolated/english';
 import { AiModule } from './platform/ai/ai.module';
@@ -45,6 +46,7 @@ import { StorageModule } from './platform/storage/storage.module';
     // isolated — depend on platform/ only
     EnglishModule,
     DiaryModule,
+    FinanceModule,
     ProfileModule,
   ],
   controllers: [HealthController],
