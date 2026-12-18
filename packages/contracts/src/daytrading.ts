@@ -1,0 +1,206 @@
+import { z } from 'zod';
+import { ApiModel } from './ai-credit';
+
+/**
+ * Finance → Day Trading (isolated/daytrading). Dry-run only: the app plans spot limit buys from
+ * public Binance data and grades them afterwards; it never holds exchange keys or places orders.
+ */
+
+export const DtSymbol = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9]{2,15}USDT$/, 'A Binance spot USDT pair, e.g. ETHUSDT');
+
+export const DT_SETUPS = ['pullback', 'breakout_retest'] as const;
+export const DtSetup = z.enum(DT_SETUPS);
+export type DtSetup = z.infer<typeof DtSetup>;
+
+export const DT_NO_TRADE_REASONS = ['btc_downtrend', 'trend', 'liquidity', 'volatility', 'no_setup', 'rr', 'disabled', 'no_data'] as const;
+export type DtNoTradeReason = (typeof DT_NO_TRADE_REASONS)[number];
+
+export const DT_OUTCOMES = ['tp', 'sl', 'expired', 'not_filled'] as const;
+export type DtOutcome = (typeof DT_OUTCOMES)[number];
+
+export const DtParams = z.object({
+  minQuoteVolume: z.number().min(0),
+  minAtrPct: z.number().min(0),
+  maxAtrPct: z.number().min(0),
+  rsiMin: z.number().min(0).max(100),
+  rsiMax: z.number().min(0).max(100),
+  slMaxAtr: z.number().positive(),
+  slMinAtr: z.number().min(0),
+  minRR: z.number().positive(),
+  fallbackRR: z.number().positive(),
+  feePct: z.number().min(0),
+  supportMaxAtr: z.number().positive(),
+  breakoutLookback: z.number().int().positive(),
+  breakoutVolMult: z.number().positive(),
+  setups: z.object({ pullback: z.boolean(), breakout_retest: z.boolean() }),
+  /** symbol → setups switched off for that coin (approved disable_setup proposals) */
+  disabled: z.record(z.array(DtSetup)),
+});
+export type DtParams = z.infer<typeof DtParams>;
+
+export const DEFAULT_DT_PARAMS: DtParams = {
+  minQuoteVolume: 20_000_000,
+  minAtrPct: 0.4,
+  maxAtrPct: 4,
+  rsiMin: 40,
+  rsiMax: 55,
+  slMaxAtr: 1.5,
+  slMinAtr: 0.5,
+  minRR: 1.8,
+  fallbackRR: 2,
+  feePct: 0.1,
+  supportMaxAtr: 1.5,
+  breakoutLookback: 48,
+  breakoutVolMult: 1.5,
+  setups: { pullback: true, breakout_retest: true },
+  disabled: {},
+};
+
+// ---- inputs ----
+
+export const DtWatchlistInput = z.object({ symbol: DtSymbol });
+export type DtWatchlistInput = z.infer<typeof DtWatchlistInput>;
+
+export const DtWatchlistToggle = z.object({ enabled: z.boolean() });
+export type DtWatchlistToggle = z.infer<typeof DtWatchlistToggle>;
+
+export const DtBacktestInput = z.object({ days: z.number().int().min(30).max(365).default(180) });
+export type DtBacktestInput = z.infer<typeof DtBacktestInput>;
+
+export const DtSettingsInput = z.object({ model: ApiModel });
+
+export const DtMemoryInput = z.object({ body: z.string().max(20_000) });
+export type DtMemoryInput = z.infer<typeof DtMemoryInput>;
+export type DtSettingsInput = z.infer<typeof DtSettingsInput>;
+
+// ---- outputs ----
+
+export interface DtWatchlistItem {
+  symbol: string;
+  enabled: boolean;
+  addedAt: string;
+}
+
+export interface DtPlan {
+  id: string;
+  runId: string;
+  symbol: string;
+  verdict: 'long' | 'no_trade';
+  setup: DtSetup | null;
+  entry: number | null;
+  tp: number | null;
+  sl: number | null;
+  rr: number | null;
+  reason: DtNoTradeReason | 'setup';
+  indicators: Record<string, number>;
+  rationale: string;
+  claudeDecision: 'keep' | 'skip' | null;
+  paramsVersion: number;
+  validFrom: string;
+  validTo: string;
+  outcome: DtOutcome | null;
+  filledAt: string | null;
+  exitPrice: number | null;
+  rMultiple: number | null;
+  gradedAt: string | null;
+}
+
+export type DtRunStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface DtRun {
+  id: string;
+  date: string;
+  status: DtRunStatus;
+  paramsVersion: number | null;
+  overview: string | null;
+  btcDowntrend: boolean | null;
+  model: string | null;
+  costUsd: number | null;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface DtMetrics {
+  plans: number;
+  filled: number;
+  fillRate: number;
+  wins: number;
+  winRate: number;
+  expectancyR: number;
+  totalR: number;
+  maxLosingStreak: number;
+  maxDrawdownR: number;
+}
+
+export interface DtJournal {
+  overall: DtMetrics;
+  bySymbol: Record<string, DtMetrics>;
+  bySetup: Record<string, DtMetrics>;
+  byClaude: { keep: DtMetrics; skip: DtMetrics; none: DtMetrics };
+  byParamsVersion: Record<string, DtMetrics>;
+  byBtc: { up: DtMetrics; down: DtMetrics };
+  recent: DtPlan[];
+}
+
+export interface DtBacktest {
+  id: string;
+  status: DtRunStatus;
+  days: number;
+  symbols: string[];
+  paramsVersion: number;
+  overall: DtMetrics | null;
+  bySymbol: Record<string, DtMetrics> | null;
+  bySetup: Record<string, DtMetrics> | null;
+  proposalId: string | null;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export type DtProposalKind = 'params' | 'disable_setup' | 'lesson';
+export type DtProposalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface DtProposal {
+  id: string;
+  kind: DtProposalKind;
+  summary: string;
+  baseVersion: number;
+  after: DtParams | { lesson: string };
+  metrics: unknown;
+  status: DtProposalStatus;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface DtParamsVersion {
+  version: number;
+  params: DtParams;
+  source: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface DtOverview {
+  watchlist: DtWatchlistItem[];
+  latestRun: DtRun | null;
+  plans: DtPlan[];
+  pendingProposals: number;
+  activeParams: DtParamsVersion;
+  model: ApiModel;
+  apiKeyConfigured: boolean;
+  cronEnabled: boolean;
+  /** an analyze / backtest / review job that has not finished yet */
+  busy: { analyze: boolean; backtest: boolean; review: boolean };
+  /** the last "ask Claude for lessons" run */
+  lastReview: { status: DtRunStatus; message: string | null; at: string } | null;
+}
+
+export interface DtMemory {
+  body: string;
+  updatedAt: string | null;
+}

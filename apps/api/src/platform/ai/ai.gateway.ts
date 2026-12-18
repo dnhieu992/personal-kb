@@ -1,10 +1,13 @@
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { Options, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import { addUsage, TokenUsage, ZERO_USAGE } from '@pkb/contracts';
 import { DataSource } from 'typeorm';
 import { newId } from '../database/ids';
+import { responseCost } from './ai-api-cost';
 import { AiCallEntity } from './ai-call.entity';
 
 /**
@@ -40,6 +43,44 @@ export interface AskResult<T = unknown> {
 }
 
 export const FAST_MODEL = 'claude-haiku-4-5';
+
+/** `askApi`: one task over the Messages API, billed to ANTHROPIC_API_KEY and counted against the AI credit. */
+export interface AskApiOptions {
+  module: string;
+  purpose: string;
+  model: string;
+  system: string;
+  user: string;
+  /**
+   * JSON schema of the answer (strict-tool rules: every object lists all keys in `required` and sets
+   * `additionalProperties: false`). Claude hands the answer in by calling a `submit` tool.
+   */
+  schema: Record<string, unknown>;
+  /** Let Claude search the web (server tool, $10 per 1,000 searches) at most this many times. */
+  webSearches?: number;
+  effort?: Effort;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+
+export interface AskApiResult<T = unknown> {
+  data: T;
+  /** Text Claude wrote around its tool calls (diagnostics). */
+  text: string;
+  model: string;
+  usage: TokenUsage;
+  costUsd: number;
+}
+
+/** Thrown (HTTP 402) when recorded top-ups are used up. */
+export class AiCreditExhausted extends HttpException {
+  constructor(remaining: number) {
+    super(`AI credit is used up ($${remaining.toFixed(2)} left). Add a top-up on the AI credit page.`, HttpStatus.PAYMENT_REQUIRED);
+  }
+}
+
+const FALLBACK_MODELS = /^claude-(opus|sonnet)-5-5/;
+const MAX_API_ROUNDS = 6;
 
 // ESM-only package in a CommonJS build: keep it a real dynamic import.
 const importEsm = new Function('s', 'return import(s)') as (
@@ -105,6 +146,91 @@ export class AiGateway {
     return JSON.parse(raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()) as T;
   }
 
+  /** Whether ANTHROPIC_API_KEY is set (the subscription path needs no key; `askApi` does). */
+  apiKeyConfigured(): boolean {
+    return !!process.env.ANTHROPIC_API_KEY && process.env.AI_DISABLED !== '1';
+  }
+
+  /** Credit left: top-ups minus all API spending. null until a first top-up is recorded (then nothing is blocked). */
+  async creditRemaining(): Promise<number | null> {
+    const [row] = await this.db.query(
+      'SELECT (SELECT COUNT(*) FROM ai_credit_topup) AS n, (SELECT COALESCE(SUM(amount_usd), 0) FROM ai_credit_topup) AS credited, ' +
+        "(SELECT COALESCE(SUM(cost_usd), 0) FROM ai_call WHERE billing = 'api') AS spent",
+    );
+    if (Number(row.n) === 0) return null;
+    return Number(row.credited) - Number(row.spent);
+  }
+
+  async askApi<T = unknown>(opts: AskApiOptions): Promise<AskApiResult<T>> {
+    if (!this.apiKeyConfigured()) throw new ServiceUnavailableException('ANTHROPIC_API_KEY is not set on the server.');
+    const remaining = await this.creditRemaining();
+    if (remaining !== null && remaining <= 0) throw new AiCreditExhausted(remaining);
+    await this.acquire();
+    const started = Date.now();
+    let usage = ZERO_USAGE;
+    let cost = 0;
+    try {
+      const r = await this.runApi<T>(opts, (u, c) => {
+        usage = addUsage(usage, u);
+        cost += c;
+      });
+      void this.log(opts, started, 'ok', null, cost, usage);
+      this.logger.log(`${opts.module}/${opts.purpose} ${r.model} ok ($${cost.toFixed(4)}, api)`);
+      return r;
+    } catch (e) {
+      void this.log(opts, started, 'error', e instanceof Error ? e.message : String(e), cost, usage);
+      throw e;
+    } finally {
+      this.release();
+    }
+  }
+
+  private async runApi<T>(opts: AskApiOptions, onUsage: (u: TokenUsage, costUsd: number) => void): Promise<AskApiResult<T>> {
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: opts.timeoutMs ?? 10 * 60_000, maxRetries: 2 });
+    const tools: Anthropic.Beta.BetaToolUnion[] = [
+      ...(opts.webSearches ? [{ type: 'web_search_20260318' as const, name: 'web_search' as const, max_uses: opts.webSearches }] : []),
+      {
+        name: 'submit',
+        description: 'Hand in your final answer. Call it exactly once, when you are done.',
+        strict: true,
+        input_schema: opts.schema as Anthropic.Beta.BetaTool.InputSchema,
+      },
+    ];
+    const fallback = FALLBACK_MODELS.test(opts.model);
+    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: opts.user }];
+    let usage = ZERO_USAGE;
+    let cost = 0;
+    let text = '';
+    let served = opts.model;
+    for (let round = 0; round < MAX_API_ROUNDS; round++) {
+      const res = await client.beta.messages.create({
+        model: opts.model,
+        max_tokens: opts.maxTokens ?? 16_000,
+        system: opts.system,
+        messages,
+        tools,
+        tool_choice: { type: 'auto' },
+        ...(opts.effort ? { output_config: { effort: opts.effort } } : {}),
+        ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+      });
+      const c = responseCost(opts.model, res.usage);
+      if (c.unpriced.length) this.logger.warn(`No price for ${c.unpriced.join(', ')}: counted as $0`);
+      usage = addUsage(usage, c.usage);
+      cost += c.costUsd;
+      onUsage(c.usage, c.costUsd);
+      served = res.model;
+      for (const b of res.content) if (b.type === 'text') text += b.text;
+      if (res.stop_reason === 'refusal') throw new Error('the model declined this request');
+      const submit = res.content.find((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use' && b.name === 'submit');
+      if (submit) return { data: submit.input as T, text, model: served, usage, costUsd: cost };
+      if (res.stop_reason === 'max_tokens') throw new Error('the answer hit max_tokens before it was submitted');
+      messages.push({ role: 'assistant', content: res.content });
+      // pause_turn: the server resumes the paused server-tool turn from the unchanged assistant message.
+      if (res.stop_reason !== 'pause_turn') messages.push({ role: 'user', content: 'Call the submit tool now with your final answer.' });
+    }
+    throw new Error(`no answer after ${MAX_API_ROUNDS} rounds`);
+  }
+
   private acquire(): Promise<void> {
     if (this.running < this.max) {
       this.running++;
@@ -120,7 +246,14 @@ export class AiGateway {
     else this.running--;
   }
 
-  private async log(o: AskOptions, started: number, status: 'ok' | 'error', error: string | null, cost: number | null) {
+  private async log(
+    o: { module: string; purpose: string; model: string },
+    started: number,
+    status: 'ok' | 'error',
+    error: string | null,
+    cost: number | null,
+    usage?: TokenUsage,
+  ) {
     try {
       await this.db.manager.insert(AiCallEntity, {
         id: newId(),
@@ -131,6 +264,12 @@ export class AiGateway {
         status,
         error: error?.slice(0, 2000) ?? null,
         costUsd: cost === null ? null : cost.toFixed(4),
+        billing: usage ? 'api' : 'subscription',
+        inputTokens: usage?.inputTokens ?? null,
+        outputTokens: usage?.outputTokens ?? null,
+        cacheReadTokens: usage?.cacheReadTokens ?? null,
+        cacheWriteTokens: usage?.cacheWriteTokens ?? null,
+        webSearchRequests: usage?.webSearchRequests ?? null,
       });
     } catch (e) {
       this.logger.warn(`ai_call log failed: ${e.message}`);

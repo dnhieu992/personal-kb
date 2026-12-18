@@ -13,3 +13,5 @@ export * from './profile';
 export * from './task-board';
 export * from './finance';
 export * from './finance-asset';
+export * from './ai-credit';
+export * from './daytrading';
