@@ -177,6 +177,32 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await signals.latestRun())?.overview).toBe('BTC holding the 4h range');
   });
 
+  it('one agent signal per coin per Vietnam day: a newer one replaces it, unless it has an order or a result', async () => {
+    const morning = new Date('2026-12-19T03:56:00Z'); // 10:56 in Vietnam
+    const first = (await signals.submit(agentSignals(), morning)).signals[0];
+    const second = await signals.submit(agentSignals({ entry: 99 }), new Date('2026-12-19T07:57:00Z'));
+    expect(second).toMatchObject({ replaced: 1, kept: [] });
+    let all = (await signals.list({ limit: 20 })).items;
+    expect(all.map((x) => [x.id, x.entry])).toEqual([[second.signals[0].id, 99]]);
+    expect(all.some((x) => x.id === first.id)).toBe(false);
+
+    // a new Vietnam day (00:30 on the 20th = 17:30Z on the 19th) keeps yesterday's
+    const nextDay = await signals.submit(agentSignals({ entry: 98.5 }), new Date('2026-12-19T17:30:00Z'));
+    expect(nextDay.replaced).toBe(0);
+    expect((await signals.list({ limit: 20 })).items).toHaveLength(2);
+
+    // an order on today's signal: a later one that day is dropped, other coins still go in
+    await orders.place({ signalId: nextDay.signals[0].id, sizeUsdt: 50 });
+    const later = await signals.submit(
+      { ...agentSignals({ entry: 98.2 }), signals: [...agentSignals({ entry: 98.2 }).signals, { ...agentSignals().signals[0], symbol: 'SOLUSDT' }] },
+      new Date('2026-12-20T02:00:00Z'),
+    );
+    expect(later).toMatchObject({ replaced: 0, kept: ['ETHUSDT'] });
+    expect(later.signals.map((x) => x.symbol)).toEqual(['SOLUSDT']);
+    all = (await signals.list({ limit: 20 })).items;
+    expect(all.filter((x) => x.symbol === 'ETHUSDT').map((x) => x.entry).sort()).toEqual([98.5, 99]);
+  });
+
   it('a result appends only newer candles; a manual setup gets public candles and no confidence', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
     await db.ds.query('UPDATE dt_signal SET validTo = NOW(3) - INTERVAL 1 MINUTE');
@@ -298,7 +324,7 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
 
   it('the agent reads signals with their analysis: to_grade oldest first and paged, graded newest first', async () => {
     const ids: string[] = [];
-    for (let i = 0; i < 3; i++) ids.push((await signals.submit(agentSignals({ analysis: { misses: [`m${i}`] } }))).signals[0].id);
+    for (let i = 0; i < 3; i++) ids.push((await signals.submit(agentSignals({ symbol: ['ETHUSDT', 'SOLUSDT', 'XRPUSDT'][i], analysis: { misses: [`m${i}`] } }))).signals[0].id);
     await db.ds.query('UPDATE dt_signal SET validTo = NOW(3) - INTERVAL 1 MINUTE WHERE id IN (?, ?)', [ids[0], ids[1]]);
     const first = await signals.agentList({ state: 'to_grade', limit: 1 });
     expect(first.items.map((s) => s.id)).toEqual([ids[0]]);
@@ -314,18 +340,48 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
 });
 
 describe.skipIf(!IT_URL)('day trading v3 migration', () => {
+  it("removes a coin's earlier agent signals of the same Vietnam day, unless they have an order or a result", async () => {
+    const db = await freshDb([]);
+    try {
+      await undoThrough(db.ds, 'DtOneSignalPerDay1765900000000');
+      const sig = (n: string, symbol: string, at: string, outcome: string | null = null, source = 'agent') =>
+        db.ds.query(
+          'INSERT INTO dt_signal (id, source, symbol, entry, tp, sl, rr, risk, rationale, analysis, chart, chartCandles, validFrom, validTo, outcome, createdAt) ' +
+            "VALUES (?, ?, ?, 100, 104, 98, 1.5, 'risk', '', JSON_OBJECT(), JSON_ARRAY(), 0, ?, ?, ?, ?)",
+          [`01900000-0000-7000-8000-0000000000${n}`, source, symbol, at, at, outcome, at],
+        );
+      await sig('b1', 'ETHUSDT', '2026-12-19 03:56:00'); // 10:56 VN: replaced by b2
+      await sig('b2', 'ETHUSDT', '2026-12-19 07:57:00');
+      await sig('b3', 'ETHUSDT', '2026-12-18 16:30:00'); // 23:30 VN on the 18th: another day
+      await sig('c1', 'LINKUSDT', '2026-12-19 03:56:00'); // has an order: kept
+      await sig('c2', 'LINKUSDT', '2026-12-19 07:57:00');
+      await sig('d1', 'POLUSDT', '2026-12-19 03:56:00', 'tp'); // has a result: kept
+      await sig('d2', 'POLUSDT', '2026-12-19 07:57:00');
+      await sig('e1', 'SOLUSDT', '2026-12-19 03:56:00', null, 'manual'); // made by hand: kept
+      await sig('e2', 'SOLUSDT', '2026-12-19 07:57:00');
+      await db.ds.query(
+        "INSERT INTO dt_order (id, signalId, symbol, status, risk, sizeUsdt, price, qty, tp, sl, validTo, createdAt) VALUES ('01900000-0000-7000-8000-0000000000f1', '01900000-0000-7000-8000-0000000000c1', 'LINKUSDT', 'pending', 'risk', 10, 1, 10, 2, 0.5, NOW(3), NOW(3))",
+      );
+      await db.ds.runMigrations({ transaction: 'each' });
+      const left = (await db.ds.query('SELECT id FROM dt_signal ORDER BY id')).map((r: { id: string }) => r.id.slice(-2));
+      expect(left).toEqual(['b2', 'b3', 'c1', 'c2', 'd1', 'd2', 'e1', 'e2']);
+    } finally {
+      await db.drop();
+    }
+  });
+
   it('clears results written before a signal ended (an old grader bug), keeps the rest', async () => {
     const db = await freshDb([]);
     try {
       await undoThrough(db.ds, 'ResetPrematureGrades1765700000000');
-      const sig = (id: string, graded: string) =>
+      const sig = (id: string, graded: string, symbol: string) =>
         db.ds.query(
           'INSERT INTO dt_signal (id, source, symbol, entry, tp, sl, rr, risk, rationale, analysis, chart, chartCandles, validFrom, validTo, outcome, gradedAt, createdAt) ' +
-            `VALUES (?, 'agent', 'ETHUSDT', 100, 104, 98, 1.5, 'risk', '', JSON_OBJECT(), JSON_ARRAY(), 0, NOW(3) - INTERVAL 2 DAY, NOW(3) - INTERVAL 1 DAY, 'not_filled', ${graded}, NOW(3))`,
+            `VALUES (?, 'agent', '${symbol}', 100, 104, 98, 1.5, 'risk', '', JSON_OBJECT(), JSON_ARRAY(), 0, NOW(3) - INTERVAL 2 DAY, NOW(3) - INTERVAL 1 DAY, 'not_filled', ${graded}, NOW(3))`,
           [id],
         );
-      await sig('01900000-0000-7000-8000-0000000000a1', 'NOW(3) - INTERVAL 30 HOUR'); // graded while still valid
-      await sig('01900000-0000-7000-8000-0000000000a2', 'NOW(3)'); // graded after it ended
+      await sig('01900000-0000-7000-8000-0000000000a1', 'NOW(3) - INTERVAL 30 HOUR', 'ETHUSDT'); // graded while still valid
+      await sig('01900000-0000-7000-8000-0000000000a2', 'NOW(3)', 'SOLUSDT'); // graded after it ended
       await db.ds.runMigrations({ transaction: 'each' });
       expect(await db.ds.query('SELECT id, outcome, gradedAt IS NULL AS ungraded FROM dt_signal ORDER BY id')).toEqual([
         { id: '01900000-0000-7000-8000-0000000000a1', outcome: null, ungraded: '1' },
@@ -358,15 +414,15 @@ describe.skipIf(!IT_URL)('day trading v3 migration', () => {
     try {
       await undoThrough(db.ds, 'DayTradingV31765500000000');
       await db.ds.query("INSERT INTO dt_run (id, date, status, createdAt) VALUES ('r1', '2026-12-19', 'done', NOW(3))");
-      const plan = (id: string, setup: string, verdict: string, conf: number, risk: string | null) =>
+      const plan = (id: string, setup: string, verdict: string, conf: number, risk: string | null, symbol: string) =>
         db.ds.query(
           'INSERT INTO dt_plan (id, runId, symbol, verdict, setup, entry, tp, sl, rr, reason, indicators, rationale, paramsVersion, risk, validFrom, validTo) ' +
-            "VALUES (?, 'r1', 'ETHUSDT', ?, ?, 100, 104, 98, 1.7, 'setup', ?, 'why', 1, ?, NOW(3), NOW(3) + INTERVAL 1 DAY)",
-          [id, verdict, setup, JSON.stringify({ confidence: conf }), risk],
+            "VALUES (?, 'r1', ?, ?, ?, 100, 104, 98, 1.7, 'setup', ?, 'why', 1, ?, NOW(3), NOW(3) + INTERVAL 1 DAY)",
+          [id, symbol, verdict, setup, JSON.stringify({ confidence: conf }), risk],
         );
-      await plan('01900000-0000-7000-8000-000000000001', 'claude', 'long', 3, 'safe');
-      await plan('01900000-0000-7000-8000-000000000002', 'claude', 'long', 1, null);
-      await plan('01900000-0000-7000-8000-000000000003', 'pullback', 'long', 2, null);
+      await plan('01900000-0000-7000-8000-000000000001', 'claude', 'long', 3, 'safe', 'ETHUSDT');
+      await plan('01900000-0000-7000-8000-000000000002', 'claude', 'long', 1, null, 'SOLUSDT');
+      await plan('01900000-0000-7000-8000-000000000003', 'pullback', 'long', 2, null, 'XRPUSDT');
       await db.ds.runMigrations({ transaction: 'each' });
       const rows = (await db.ds.query('SELECT id, source, risk, confidence, chartCandles FROM dt_signal ORDER BY id')) as Record<string, unknown>[];
       expect(rows).toEqual([

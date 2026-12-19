@@ -141,13 +141,21 @@ export function PlaceOrderDialog({
   const setup = useDtSetup();
   const exchange = useDtExchange();
   const cap = capFor(setup.data, signal.symbol, signal.risk);
-  const [size, setSize] = useState<string>("");
+  const [size, setSize] = useState<string | null>(null);
   const place = useDtMutation(dtApi.place);
-  const value = size === "" ? (cap ?? 0) : Number(size);
   const left =
     setup.data && exchange.data
       ? setup.data.global.maxOpenUsdt - exchange.data.openUsdt
       : null;
+  // filled from the size setup: the cap for this risk level, or the room left under the open-orders maximum if less
+  const suggested =
+    cap != null && cap > 0
+      ? left != null
+        ? Math.max(0, Math.min(cap, Math.floor(left * 100) / 100))
+        : cap
+      : null;
+  const shown = size ?? (suggested != null ? String(suggested) : "");
+  const value = Number(shown) || 0;
   const own = !!setup.data?.coins.some((c) => c.symbol === signal.symbol);
   const ok =
     cap != null &&
@@ -201,8 +209,8 @@ export function PlaceOrderDialog({
         </dl>
         {exchange.data && !exchange.data.configured ? (
           <Alert>
-            The exchange is not connected: set BINANCE_API_KEY and
-            BINANCE_API_SECRET on the server.
+            The exchange is not connected: set BINGX_API_KEY and
+            BINGX_API_SECRET on the server.
           </Alert>
         ) : cap === 0 ? (
           <Alert>
@@ -218,8 +226,7 @@ export function PlaceOrderDialog({
               inputMode="decimal"
               min={0}
               step="any"
-              value={size}
-              placeholder={cap != null ? String(cap) : ""}
+              value={shown}
               onChange={(e) => setSize(e.target.value)}
             />
             <span className="block text-xs text-fg-subtle">

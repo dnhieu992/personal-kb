@@ -46,7 +46,7 @@ Ngưỡng (2 lần chạm, 1,2× volume, 75 RSI, R:R 1,5) là điểm khởi đ�
 | Lệnh thật, kết nối sàn, setup khối lượng, token agent | kb (`dt_order`, `dt_size_setup`, env) |
 
 Agent API của kb (`/api/agent/daytrading`, bearer token):
-- `POST signals` (`write`): `{overview, model, signals: [{symbol, entry, take_profit, stop_loss, confidence, risk, rationale, analysis, chart}]}`. kb chỉ kiểm tra dạng dữ liệu (SL < entry < TP, số dương), không tự lấy giá.
+- `POST signals` (`write`): `{overview, model, signals: [{symbol, entry, take_profit, stop_loss, confidence, risk, rationale, analysis, chart}]}`. kb chỉ kiểm tra dạng dữ liệu (SL < entry < TP, số dương), không tự lấy giá. **Mỗi đồng một signal của agent mỗi ngày (giờ VN):** signal mới thay signal trước đó cùng ngày, trừ khi signal cũ đã có lệnh hoặc đã có kết quả; khi đó signal mới bị bỏ (trả về `kept: [symbol]`, kèm `replaced: n`).
 - `PATCH signals/:id` (`write`): kết quả signal (outcome, filledAt, exitPrice, rMultiple) và nến 30m thêm tới lúc đóng; bị từ chối (409) khi signal còn hiệu lực.
 - `GET signals?state=all|to_grade|graded` (`read`): kèm `analysis`, không kèm chart; `to_grade` = hết hạn, chưa có kết quả, cũ trước.
 - `GET watchlist`, `GET notes`, `GET orders`, `GET setup` (`read`).

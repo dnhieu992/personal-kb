@@ -13,11 +13,11 @@ import {
   type DtSignalResult,
   type Page,
 } from '@pkb/contracts';
-import { DataSource, LessThan, Repository } from 'typeorm';
+import { Between, DataSource, In, IsNull, LessThan, Repository } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { BinanceClient } from './binance.client';
 import { netRR } from './domain/orders';
-import { HOUR_MS, THIRTY_MIN_MS } from './domain/types';
+import { HOUR_MS, THIRTY_MIN_MS, vnDayEnd, vnDayStart } from './domain/types';
 import { toAgentSignal, toRun, toSignal, toSignalDetail } from './dt-mappers';
 import { DtRunEntity } from './dt-run.entity';
 import { DtSignalEntity } from './dt-signal.entity';
@@ -56,11 +56,16 @@ export class SignalsService {
     return r ? toRun(r) : null;
   }
 
-  /** One analysis run of the agent and its signals, valid from now. */
-  async submit(dto: DtAgentSignals) {
-    const now = new Date();
+  /**
+   * One analysis run of the agent and its signals, valid from now. One agent signal per coin per Vietnam day: a newer
+   * one replaces that day's earlier one, unless the earlier one has an order or a result; then the new one is dropped
+   * (`kept` lists those coins).
+   */
+  async submit(dto: DtAgentSignals, at = new Date()) {
+    const now = at;
     const runId = newId();
-    const rows = dto.signals.map(
+    const latest = new Map(dto.signals.map((s) => [s.symbol, s]));
+    const rows = [...latest.values()].map(
       (s): DtSignalEntity => ({
         id: newId(),
         runId,
@@ -87,7 +92,29 @@ export class SignalsService {
       }),
     );
     for (const r of rows) r.chartCandles = r.chart.length;
+    const kept: string[] = [];
+    let replaced = 0;
+    const fresh: DtSignalEntity[] = [];
     await this.db.transaction(async (m) => {
+      const today = await m.find(DtSignalEntity, {
+        select: { id: true, symbol: true, outcome: true },
+        where: { source: 'agent', symbol: In(rows.map((r) => r.symbol)), createdAt: Between(new Date(vnDayStart(now.getTime())), new Date(vnDayEnd(now.getTime()) - 1)) },
+      });
+      const ordered = new Set(
+        today.length ? ((await m.query('SELECT signalId FROM dt_order WHERE signalId IN (?)', [today.map((t) => t.id)])) as { signalId: string }[]).map((o) => o.signalId) : [],
+      );
+      const drop: string[] = [];
+      for (const r of rows) {
+        const earlier = today.filter((t) => t.symbol === r.symbol);
+        if (earlier.some((t) => t.outcome !== null || ordered.has(t.id))) {
+          kept.push(r.symbol);
+          continue;
+        }
+        drop.push(...earlier.map((t) => t.id));
+        fresh.push(r);
+      }
+      if (drop.length) await m.delete(DtSignalEntity, { id: In(drop), outcome: IsNull() });
+      replaced = drop.length;
       await m.insert(DtRunEntity, {
         id: runId,
         date: now.toISOString().slice(0, 10),
@@ -101,9 +128,10 @@ export class SignalsService {
         createdAt: now,
         finishedAt: now,
       });
-      await m.insert(DtSignalEntity, rows);
+      if (fresh.length) await m.insert(DtSignalEntity, fresh);
     });
-    return { runId, signals: rows.map(toSignal) };
+    if (replaced || kept.length) this.logger.log(`run ${runId}: replaced ${replaced} earlier signal(s) of today; kept today's traded/graded one for ${kept.join(', ') || '-'}`);
+    return { runId, signals: fresh.map(toSignal), replaced, kept };
   }
 
   /** The agent's grade of a signal, and the candles up to its close; only once its validity is over. */
