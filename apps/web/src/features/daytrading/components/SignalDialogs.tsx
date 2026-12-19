@@ -69,6 +69,7 @@ export function ChartDialog({
         ) : (
           <>
             <SignalChart
+              symbol={s.symbol}
               candles={s.chart}
               setup={{
                 entry: order?.price ?? s.entry,
