@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignals, DtManualSignal, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -43,5 +43,21 @@ describe('day trading contracts', () => {
   it('agent token scopes are de-duplicated and must be known', () => {
     expect(AgentTokenInput.parse({ name: 'studio', scopes: ['daytrading:read', 'daytrading:read'] }).scopes).toEqual(['daytrading:read']);
     expect(AgentTokenInput.safeParse({ name: 'studio', scopes: ['admin'] }).success).toBe(false);
+  });
+
+  it('watchlist symbols are normalised like every symbol', () => {
+    expect(DtWatchAdd.parse({ symbol: ' ethusdt ' }).symbol).toBe('ETHUSDT');
+    expect(DtWatchAdd.safeParse({ symbol: 'ETH' }).success).toBe(false);
+  });
+
+  it('a note needs text; evidence defaults to empty', () => {
+    expect(DtNoteInput.parse({ text: ' wait for volume ' })).toEqual({ text: 'wait for volume', evidence: '' });
+    expect(DtNoteInput.safeParse({ text: '  ' }).success).toBe(false);
+  });
+
+  it('the agent signal query defaults to all and knows to_grade / graded', () => {
+    expect(DtAgentSignalQuery.parse({}).state).toBe('all');
+    expect(DtAgentSignalQuery.parse({ state: 'to_grade', limit: '100' })).toMatchObject({ state: 'to_grade', limit: 100 });
+    expect(DtAgentSignalQuery.safeParse({ state: 'open' }).success).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import {
   useDtOverview,
   vnTime,
 } from "@/features/daytrading/api";
+import { NotebookTab } from "@/features/daytrading/components/NotebookTab";
 import { OrderHistory } from "@/features/daytrading/components/OrderHistory";
 import { SetupTab } from "@/features/daytrading/components/SetupTab";
 import { ManualSignalDialog } from "@/features/daytrading/components/SignalDialogs";
@@ -20,8 +21,9 @@ import { Button, cx } from "@/shared/ui/primitives";
 
 /**
  * Finance → Day Trading (v3, docs/v2/day-trading-v3.md). The Day Trader agent in studio-hq analyses and writes
- * signals here; this page shows them (with a 30m chart each), places and follows real orders on Binance, and holds
- * the size setup by risk level. Three tabs: Signals, Order history (both keyset-paged), Setup.
+ * signals here, and keeps no data of its own: its watchlist and notebook live here too. This page shows the signals
+ * (with a 30m chart each), places and follows real orders on Binance, and holds the size setup by risk level.
+ * Tabs: Signals, Order history (both keyset-paged), Notebook, Setup.
  */
 
 /** Green when the agent called within 26 hours (it hands in signals every morning and grades them hourly). */
@@ -61,10 +63,11 @@ function ExchangeChip() {
   );
 }
 
-type Tab = "signals" | "orders" | "setup";
+type Tab = "signals" | "orders" | "notebook" | "setup";
 const TABS: [Tab, string][] = [
   ["signals", "Signals"],
   ["orders", "Order history"],
+  ["notebook", "Notebook"],
   ["setup", "Setup"],
 ];
 
@@ -146,6 +149,8 @@ export default function DayTradingPage() {
             />
           ) : tab === "orders" ? (
             <OrderHistory filter={filter} onFilter={setFilter} />
+          ) : tab === "notebook" ? (
+            <NotebookTab />
           ) : (
             <SetupTab />
           )}

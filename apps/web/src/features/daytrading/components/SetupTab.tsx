@@ -10,6 +10,7 @@ import {
   useDtExchange,
   useDtMutation,
   useDtSetup,
+  useDtWatchlist,
   usdt,
 } from "../api";
 import { AgentTokens } from "./AgentTokens";
@@ -132,6 +133,98 @@ function Exchange() {
               {s.error}
             </span>
           )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** The coins the agent analyses every morning; it reads this list, it never changes it. */
+function Watchlist() {
+  const q = useDtWatchlist();
+  const add = useDtMutation(dtApi.watchAdd);
+  const set = useDtMutation(dtApi.watchSet);
+  const remove = useDtMutation(dtApi.watchRemove);
+  const [sym, setSym] = useState("");
+  const coinIn = sym.trim().toUpperCase().replace(/USDT$/, "");
+  return (
+    <Section
+      title="Watchlist"
+      hint="The coins the Day Trader agent analyses every morning. Switch one off to skip it without losing it."
+    >
+      {q.isLoading ? (
+        <Loading />
+      ) : !q.data ? (
+        <Alert>Could not load the watchlist: {errorMessage(q.error)}</Alert>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {q.data.length === 0 && (
+            <span className="text-sm text-fg-muted">
+              Empty: the agent has nothing to analyse.
+            </span>
+          )}
+          {q.data.map((w) => (
+            <span
+              key={w.symbol}
+              className={cx(
+                "flex items-center gap-1 rounded-full border border-line py-0.5 pl-1 pr-1 text-sm",
+                !w.enabled && "opacity-60",
+              )}
+            >
+              <label className="flex cursor-pointer items-center gap-1.5 px-1.5">
+                <input
+                  type="checkbox"
+                  checked={w.enabled}
+                  disabled={set.isPending}
+                  onChange={(e) =>
+                    set.mutate(
+                      { symbol: w.symbol, enabled: e.target.checked },
+                      { onError },
+                    )
+                  }
+                  aria-label={`Analyse ${coin(w.symbol)}`}
+                />
+                <span
+                  className={cx("font-medium", !w.enabled && "line-through")}
+                >
+                  {coin(w.symbol)}
+                </span>
+              </label>
+              <button
+                type="button"
+                className="rounded-full px-1.5 text-fg-subtle hover:text-danger-text"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate(w.symbol, { onError })}
+                aria-label={`Remove ${coin(w.symbol)}`}
+                title="Remove"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!coinIn) return;
+              add.mutate(`${coinIn}USDT`, {
+                onSuccess: () => setSym(""),
+                onError,
+              });
+            }}
+          >
+            <Input
+              value={sym}
+              onChange={(e) => setSym(e.target.value)}
+              placeholder="SOL"
+              aria-label="Coin to add"
+              autoCapitalize="characters"
+              className="w-24"
+            />
+            <Button size="sm" disabled={!coinIn || add.isPending}>
+              Add
+            </Button>
+          </form>
         </div>
       )}
     </Section>
@@ -319,15 +412,16 @@ function Sizes() {
   );
 }
 
-/** Order sizes by risk level (global and per coin), the exchange connection, and the agent's tokens. */
+/** The exchange connection, the agent's watchlist, order sizes by risk level (global and per coin), and the agent's tokens. */
 export function SetupTab() {
   return (
     <div className="space-y-4">
       <Exchange />
+      <Watchlist />
       <Sizes />
       <Section
         title="Agent tokens"
-        hint="The Day Trader agent in studio-hq calls the Agent API with one: put it in studio-hq's .env.local as KB_AGENT_TOKEN."
+        hint="The Day Trader agent in studio-hq calls the Agent API with one: download it for studio-hq when you create it."
       >
         <AgentTokens />
       </Section>

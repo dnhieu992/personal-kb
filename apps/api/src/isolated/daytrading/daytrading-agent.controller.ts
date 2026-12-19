@@ -1,15 +1,19 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignals, DtOrderQuery, DtPageQuery, DtPlaceOrder, DtSignalResult } from '@pkb/contracts';
+import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
+import { NotesService } from './notes.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
+import { WatchlistService } from './watchlist.service';
 
 /**
  * Agent API for the Day Trader agent (studio-hq): agent token only (`Authorization: Bearer pkb_agt_…`), never the
- * login session; every call is logged in agent_call. read: signals, orders, size setup · write: signals and their
- * results · trade: place and close real orders (within the same size caps as the page).
+ * login session; every call is logged in agent_call. The agent keeps no data of its own: its watchlist, journal (the
+ * signals with their analysis and results) and notebook are read here.
+ * read: watchlist, notebook, signals, orders, size setup · write: signals, their results, lessons into the notebook ·
+ * trade: place and close real orders (within the same size caps as the page).
  */
 @Controller('agent/daytrading')
 export class DaytradingAgentController {
@@ -17,7 +21,28 @@ export class DaytradingAgentController {
     private readonly signals: SignalsService,
     private readonly orders: OrdersService,
     private readonly sizes: SizeSetupService,
+    private readonly watchlist: WatchlistService,
+    private readonly notes: NotesService,
   ) {}
+
+  @Get('watchlist')
+  @AgentRoute('daytrading:read')
+  watch() {
+    return this.watchlist.list();
+  }
+
+  @Get('notes')
+  @AgentRoute('daytrading:read')
+  noteList() {
+    return this.notes.list();
+  }
+
+  /** A lesson the agent drew from its graded signals. */
+  @Post('notes')
+  @AgentRoute('daytrading:write')
+  lesson(@Body(new ZodPipe(DtNoteInput)) dto: DtNoteInput) {
+    return this.notes.add(dto, 'lesson');
+  }
 
   @Post('signals')
   @AgentRoute('daytrading:write')
@@ -33,8 +58,8 @@ export class DaytradingAgentController {
 
   @Get('signals')
   @AgentRoute('daytrading:read')
-  list(@Query(new ZodPipe(DtPageQuery)) q: DtPageQuery) {
-    return this.signals.list(q);
+  list(@Query(new ZodPipe(DtAgentSignalQuery)) q: DtAgentSignalQuery) {
+    return this.signals.agentList(q);
   }
 
   @Get('orders')

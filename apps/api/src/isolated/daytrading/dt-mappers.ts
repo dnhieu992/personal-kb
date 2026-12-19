@@ -1,8 +1,10 @@
-import type { DtOrder, DtRun, DtSignal, DtSignalDetail, DtSizeRow } from '@pkb/contracts';
+import type { DtAgentSignalRow, DtNote, DtOrder, DtRun, DtSignal, DtSignalDetail, DtSizeRow, DtWatchItem } from '@pkb/contracts';
+import type { DtNoteEntity } from './dt-note.entity';
 import type { DtOrderEntity } from './dt-order.entity';
 import type { DtRunEntity } from './dt-run.entity';
 import type { DtSignalEntity } from './dt-signal.entity';
 import type { DtSizeSetupEntity } from './dt-size-setup.entity';
+import type { DtWatchlistEntity } from './dt-watchlist.entity';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -32,6 +34,19 @@ export const toSignal = (s: DtSignalEntity): DtSignal => ({
 });
 
 export const toSignalDetail = (s: DtSignalEntity): DtSignalDetail => ({ ...toSignal(s), analysis: (s.analysis ?? {}) as Record<string, unknown>, chart: s.chart ?? [] });
+
+export const toAgentSignal = (s: DtSignalEntity): DtAgentSignalRow => ({ ...toSignal(s), analysis: (s.analysis ?? {}) as Record<string, unknown> });
+
+export const toWatch = (w: DtWatchlistEntity): DtWatchItem => ({ symbol: w.symbol, enabled: w.enabled, addedAt: w.addedAt.toISOString() });
+
+export const toNote = (n: DtNoteEntity): DtNote => ({
+  id: n.id,
+  text: n.text,
+  evidence: n.evidence,
+  source: n.source,
+  createdAt: n.createdAt.toISOString(),
+  updatedAt: n.updatedAt.toISOString(),
+});
 
 export const toOrder = (o: DtOrderEntity): DtOrder => ({
   id: o.id,

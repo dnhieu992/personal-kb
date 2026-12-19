@@ -5,7 +5,7 @@
 ## 1. Ý định
 
 - **Một chiều:** agent (studio-hq) đọc và ghi vào kb; kb không bao giờ tác động ngược lại agent.
-  - Phân tích, chấm điểm signal, nhật ký, bài học, watchlist: do agent làm và giữ.
+  - Phân tích, chấm điểm signal, viết bài học: do agent làm. Agent **không giữ dữ liệu** gì ngoài lịch sử chat (sửa 2026-12-19): watchlist, nhật ký signal và notebook nằm trên kb, agent đọc/ghi qua Agent API.
   - kb chỉ: hiển thị signal và lệnh, quản lý kết nối sàn, mở và đóng lệnh (bạn bấm, hoặc agent làm khi bạn bảo), giới hạn khối lượng lệnh.
 - **Tạm thời agent chỉ tạo setup** (mỗi coin một lệnh mua giới hạn mỗi ngày, kèm mức rủi ro). Không tự đặt lệnh.
 - **Phân tích như trader chuyên nghiệp:** lực nến, volume, xu hướng (có BTC), hỗ trợ/kháng cự mạnh. Chỉ dùng volume, RSI, mô hình nến. Không dùng chỉ báo khác.
@@ -40,17 +40,20 @@ Ngưỡng (2 lần chạm, 1,2× volume, 75 RSI, R:R 1,5) là điểm khởi đ�
 
 | Dữ liệu | Nơi giữ |
 |---|---|
-| Watchlist, nhật ký signal (kèm số liệu phân tích), chấm điểm, bài học, notebook | studio-hq (SQLite) |
-| Signal (agent đẩy lên, hoặc bạn tạo tay), chart 30m, kết quả signal, tổng quan thị trường | kb (`dt_signal`, `dt_run`) |
+| Lịch sử chat với agent | studio-hq |
+| Watchlist (`dt_watchlist`), notebook: ghi chú của bạn và bài học của agent (`dt_note`) | kb (tab Setup, tab Notebook) |
+| Signal (agent đẩy lên, hoặc bạn tạo tay) kèm số liệu phân tích, chart 30m, kết quả signal (đây là nhật ký của agent), tổng quan thị trường | kb (`dt_signal`, `dt_run`) |
 | Lệnh thật, kết nối sàn, setup khối lượng, token agent | kb (`dt_order`, `dt_size_setup`, env) |
 
 Agent API của kb (`/api/agent/daytrading`, bearer token):
 - `POST signals` (`write`): `{overview, model, signals: [{symbol, entry, take_profit, stop_loss, confidence, risk, rationale, analysis, chart}]}`. kb chỉ kiểm tra dạng dữ liệu (SL < entry < TP, số dương), không tự lấy giá.
 - `PATCH signals/:id` (`write`): kết quả signal (outcome, filledAt, exitPrice, rMultiple) và nến 30m thêm tới lúc đóng.
-- `GET signals`, `GET orders`, `GET setup` (`read`).
+- `GET signals?state=all|to_grade|graded` (`read`): kèm `analysis`, không kèm chart; `to_grade` = hết hạn, chưa có kết quả, cũ trước.
+- `GET watchlist`, `GET notes`, `GET orders`, `GET setup` (`read`).
+- `POST notes` (`write`): bài học của agent `{text, evidence}`, nguồn `lesson`.
 - `POST orders` `{signalId, sizeUsdt?}` và `POST orders/:id/close` (`trade`): chỉ khi bạn yêu cầu agent.
 
-kb bỏ: `dt_request` và nút "Ask agent", `GET context`, `POST lessons`, duyệt bài học, notebook, watchlist, Journal, bộ chấm điểm hằng giờ. Bảng cũ giữ lại, không xoá dữ liệu.
+kb bỏ: `dt_request` và nút "Ask agent", `GET context`, duyệt bài học, Journal, bộ chấm điểm hằng giờ. Bảng cũ giữ lại, không xoá dữ liệu (`dt_note` chép bản notebook mới nhất từ `dt_memory`).
 
 ## 4. Lệnh thật (kb)
 
@@ -75,17 +78,17 @@ kb bỏ: `dt_request` và nút "Ask agent", `GET context`, `POST lessons`, duy�
 
 - **Signals:** signal của agent và setup tạo tay (nhãn Manual), có phân trang. Mỗi dòng: nút chart (dialog chart 30m + khung lệnh long), nút ghi chú, nút Đặt lệnh (dialog chọn khối lượng). Nút "Tạo setup" mở form tạo tay (kb tự lấy nến 30m công khai cho chart).
 - **Order history:** lọc All / Open / Closed, phân trang, mỗi lệnh có chart và nút Đóng lệnh khi còn mở.
-- **Setup:** như §5.
+- **Notebook:** ghi chú của bạn (thêm/sửa/xoá) và bài học của agent (nhãn Agent lesson, kèm bằng chứng).
+- **Setup:** như §5, thêm Watchlist (thêm coin, tắt/bật, xoá).
 - Chart vẽ bằng SVG tự viết (nến, volume, vùng TP/SL từ lúc tạo tới hết hạn hoặc lúc đóng), không thêm thư viện.
 
 ## 7. studio-hq
 
-- Bảng mới: `invest_watchlist`, `invest_signals` (bản sao signal + số liệu phân tích + kết quả), `invest_notes` (notebook).
-- Lượt phân tích (07:00 hằng ngày, hoặc giao qua chat): tính số liệu → Claude (tool `analyze_coin`, nến, sổ lệnh, tìm web) → kiểm tra theo checklist → `POST signals` lên kb kèm nến 30m (96 nến) → lưu bản sao.
-- Chấm điểm mỗi giờ trong worker: signal hết hạn → nến 1m → kết quả → `PATCH` kb kèm nến 30m tới lúc đóng → cập nhật nhật ký.
-- Bài học Chủ nhật: ghi thẳng vào notebook của agent (bạn sửa được trên trang Day Trader).
+- Không có bảng riêng: watchlist, nhật ký và notebook đọc từ kb mỗi lần chạy.
+- Lượt phân tích (07:00 hằng ngày, hoặc giao qua chat): tính số liệu → Claude (tool `analyze_coin`, nến, sổ lệnh, tìm web) → kiểm tra theo checklist → `POST signals` lên kb kèm nến 30m (96 nến) và số liệu phân tích (có danh sách điểm checklist bị trượt).
+- Chấm điểm mỗi giờ trong worker: `GET signals?state=to_grade` → nến 1m → kết quả → `PATCH` kb kèm nến 30m tới lúc đóng. Lỗi thì lần sau tự chấm lại (signal vẫn ở `to_grade`).
+- Bài học Chủ nhật: `POST notes` lên kb (bạn sửa được ở tab Notebook).
 - Chat với Day Trader có tool đặt/đóng lệnh qua kb, chỉ dùng khi bạn yêu cầu; kb vẫn chặn theo setup khối lượng.
-- Trang Day Trader (studio-hq): watchlist (thêm/bớt coin), notebook.
 - Bỏ: vòng hỏi kb mỗi 5 phút.
 
 ## 8. Rủi ro đã biết

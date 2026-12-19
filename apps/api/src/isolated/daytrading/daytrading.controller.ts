@@ -1,10 +1,25 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
-import { DtCoinSizeInput, DtGlobalSizeInput, DtManualSignal, DtOrderQuery, DtPageQuery, DtPlaceOrder, DtSymbol, type DtOverview } from '@pkb/contracts';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import {
+  DtCoinSizeInput,
+  DtGlobalSizeInput,
+  DtManualSignal,
+  DtNoteInput,
+  DtNoteUpdate,
+  DtOrderQuery,
+  DtPageQuery,
+  DtPlaceOrder,
+  DtSymbol,
+  DtWatchAdd,
+  DtWatchSet,
+  type DtOverview,
+} from '@pkb/contracts';
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
+import { NotesService } from './notes.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
+import { WatchlistService } from './watchlist.service';
 
 /** Finance → Day Trading, for the page (login session). The agent has its own routes (DaytradingAgentController). */
 @Controller('daytrading')
@@ -14,6 +29,8 @@ export class DaytradingController {
     private readonly orders: OrdersService,
     private readonly sizes: SizeSetupService,
     private readonly agents: AgentTokenService,
+    private readonly watchlist: WatchlistService,
+    private readonly notes: NotesService,
   ) {}
 
   @Get('overview')
@@ -81,5 +98,50 @@ export class DaytradingController {
   @Delete('setup/:symbol')
   removeCoin(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string) {
     return this.sizes.removeCoin(symbol);
+  }
+
+  // ---- watchlist (what the agent analyses) ----
+
+  @Get('watchlist')
+  watch() {
+    return this.watchlist.list();
+  }
+
+  @Post('watchlist')
+  watchAdd(@Body(new ZodPipe(DtWatchAdd)) dto: DtWatchAdd) {
+    return this.watchlist.add(dto.symbol);
+  }
+
+  @Patch('watchlist/:symbol')
+  watchSet(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string, @Body(new ZodPipe(DtWatchSet)) dto: DtWatchSet) {
+    return this.watchlist.setEnabled(symbol, dto.enabled);
+  }
+
+  @Delete('watchlist/:symbol')
+  watchRemove(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string) {
+    return this.watchlist.remove(symbol);
+  }
+
+  // ---- notebook (the agent reads it before analysing) ----
+
+  @Get('notes')
+  noteList() {
+    return this.notes.list();
+  }
+
+  @Post('notes')
+  noteAdd(@Body(new ZodPipe(DtNoteInput)) dto: DtNoteInput) {
+    return this.notes.add(dto, 'you');
+  }
+
+  @Patch('notes/:id')
+  noteUpdate(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtNoteUpdate)) dto: DtNoteUpdate) {
+    return this.notes.update(id, dto.text);
+  }
+
+  @Delete('notes/:id')
+  @HttpCode(204)
+  noteRemove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.notes.remove(id);
   }
 }

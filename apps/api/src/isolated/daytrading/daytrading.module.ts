@@ -6,25 +6,32 @@ import { BinanceClient } from './binance.client';
 import { DaytradingAgentController } from './daytrading-agent.controller';
 import { DaytradingSyncService } from './daytrading-sync.service';
 import { DaytradingController } from './daytrading.controller';
+import { DtNoteEntity } from './dt-note.entity';
 import { DtOrderEntity } from './dt-order.entity';
 import { DtRunEntity } from './dt-run.entity';
 import { DtSignalEntity } from './dt-signal.entity';
 import { DtSizeSetupEntity } from './dt-size-setup.entity';
+import { DtWatchlistEntity } from './dt-watchlist.entity';
 import { DT_TRADE, OrdersService } from './orders.service';
+import { NotesService } from './notes.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
+import { WatchlistService } from './watchlist.service';
 
 /**
  * ISOLATED: Finance → Day Trading (tables dt_*), v3. The Day Trader agent (studio-hq) analyses and writes signals
- * through the Agent API (/agent/daytrading/*); this app shows them, holds the exchange connection (keys in env),
+ * through the Agent API (/agent/daytrading/*) and keeps nothing of its own: its watchlist and notebook live here
+ * too. This app shows the signals, holds the exchange connection (keys in env),
  * places and follows real orders, and caps their size by risk level. No analysis and no model calls here.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity])],
+  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtWatchlistEntity, DtNoteEntity])],
   controllers: [DaytradingController, DaytradingAgentController],
   providers: [
     SignalsService,
     SizeSetupService,
+    WatchlistService,
+    NotesService,
     OrdersService,
     DaytradingSyncService,
     { provide: BinanceClient, useFactory: () => new BinanceClient() },

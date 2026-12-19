@@ -143,6 +143,29 @@ export type DtGlobalSizeInput = z.infer<typeof DtGlobalSizeInput>;
 export const DtCoinSizeInput = z.object({ row: DtSizeRow });
 export type DtCoinSizeInput = z.infer<typeof DtCoinSizeInput>;
 
+// ---- watchlist & notebook: the agent's inputs and memory, kept here (edited on the page, read/written by the agent) ----
+
+export const DtWatchAdd = z.object({ symbol: DtSymbol });
+export type DtWatchAdd = z.infer<typeof DtWatchAdd>;
+export const DtWatchSet = z.object({ enabled: z.boolean() });
+export type DtWatchSet = z.infer<typeof DtWatchSet>;
+
+/** you = written on the page · lesson = written by the agent from its graded signals */
+export const DT_NOTE_SOURCES = ['you', 'lesson'] as const;
+export type DtNoteSource = (typeof DT_NOTE_SOURCES)[number];
+export const DtNoteInput = z.object({
+  text: z.string().trim().min(1).max(2000),
+  /** what the note rests on (e.g. "12 signals: missed volume → 2 TP / 7 SL") */
+  evidence: z.string().trim().max(2000).default(''),
+});
+export type DtNoteInput = z.infer<typeof DtNoteInput>;
+export const DtNoteUpdate = z.object({ text: z.string().trim().min(1).max(2000) });
+export type DtNoteUpdate = z.infer<typeof DtNoteUpdate>;
+
+/** For the agent: to_grade = validity over and no result yet (oldest first) · graded (newest first) · all (newest first). */
+export const DtAgentSignalQuery = DtPageQuery.extend({ state: z.enum(['all', 'to_grade', 'graded']).default('all') });
+export type DtAgentSignalQuery = z.infer<typeof DtAgentSignalQuery>;
+
 // ---- outputs ----
 
 export interface DtRun {
@@ -182,6 +205,27 @@ export interface DtSignal {
 export interface DtSignalDetail extends DtSignal {
   analysis: Record<string, unknown>;
   chart: DtCandle[];
+}
+
+/** A signal as the agent reads it back: with its analysis, without the chart. */
+export interface DtAgentSignalRow extends DtSignal {
+  analysis: Record<string, unknown>;
+}
+
+export interface DtWatchItem {
+  symbol: string;
+  /** analysed every morning */
+  enabled: boolean;
+  addedAt: string;
+}
+
+export interface DtNote {
+  id: string;
+  text: string;
+  evidence: string;
+  source: DtNoteSource;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface DtOrder {

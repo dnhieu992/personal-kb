@@ -3,13 +3,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DtAgentSignals } from '@pkb/contracts';
 import { BinanceError, type ExOrder, type ExOrderList } from '../../src/isolated/daytrading/binance-trade.client';
 import type { BinanceClient } from '../../src/isolated/daytrading/binance.client';
+import { DtNoteEntity } from '../../src/isolated/daytrading/dt-note.entity';
 import { DtOrderEntity } from '../../src/isolated/daytrading/dt-order.entity';
 import { DtRunEntity } from '../../src/isolated/daytrading/dt-run.entity';
 import { DtSignalEntity } from '../../src/isolated/daytrading/dt-signal.entity';
 import { DtSizeSetupEntity } from '../../src/isolated/daytrading/dt-size-setup.entity';
+import { DtWatchlistEntity } from '../../src/isolated/daytrading/dt-watchlist.entity';
+import { NotesService } from '../../src/isolated/daytrading/notes.service';
 import { OrdersService } from '../../src/isolated/daytrading/orders.service';
 import { SignalsService } from '../../src/isolated/daytrading/signals.service';
 import { SizeSetupService } from '../../src/isolated/daytrading/size-setup.service';
+import { WatchlistService } from '../../src/isolated/daytrading/watchlist.service';
 import { freshDb, IT_URL } from './db';
 
 const T = 1_800_000;
@@ -242,11 +246,79 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
   });
 });
 
+describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journal", () => {
+  let db: Awaited<ReturnType<typeof freshDb>>;
+  let signals: SignalsService;
+
+  beforeAll(async () => {
+    db = await freshDb([DtRunEntity, DtSignalEntity, DtWatchlistEntity, DtNoteEntity]);
+    signals = new SignalsService(db.ds, db.ds.getRepository(DtSignalEntity), db.ds.getRepository(DtRunEntity), market);
+  });
+  afterAll(async () => db?.drop());
+
+  it('watchlist: add, switch off, add again switches it back on, remove', async () => {
+    const w = new WatchlistService(db.ds.getRepository(DtWatchlistEntity));
+    await w.add('LINKUSDT');
+    await w.add('ETHUSDT');
+    expect((await w.setEnabled('ETHUSDT', false)).map((x) => [x.symbol, x.enabled])).toEqual([['ETHUSDT', false], ['LINKUSDT', true]]);
+    expect((await w.add('ETHUSDT')).find((x) => x.symbol === 'ETHUSDT')?.enabled).toBe(true);
+    expect((await w.remove('LINKUSDT')).map((x) => x.symbol)).toEqual(['ETHUSDT']);
+    await expect(w.remove('LINKUSDT')).rejects.toThrow(/not on the watchlist/);
+  });
+
+  it('notebook: yours and lessons in order, edited and removed', async () => {
+    const n = new NotesService(db.ds.getRepository(DtNoteEntity));
+    const mine = await n.add({ text: 'no trades on Monday opens', evidence: '' }, 'you');
+    await n.add({ text: 'volume miss loses', evidence: '7 of 9 SL' }, 'lesson');
+    await n.update(mine.id, 'no trades in the first hour of Monday');
+    expect((await n.list()).map((x) => [x.source, x.text, x.evidence])).toEqual([
+      ['you', 'no trades in the first hour of Monday', ''],
+      ['lesson', 'volume miss loses', '7 of 9 SL'],
+    ]);
+    await n.remove(mine.id);
+    expect(await n.list()).toHaveLength(1);
+  });
+
+  it('the agent reads signals with their analysis: to_grade oldest first and paged, graded newest first', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await signals.submit(agentSignals({ analysis: { misses: [`m${i}`] } }))).signals[0].id);
+    await db.ds.query('UPDATE dt_signal SET validTo = NOW(3) - INTERVAL 1 MINUTE WHERE id IN (?, ?)', [ids[0], ids[1]]);
+    const first = await signals.agentList({ state: 'to_grade', limit: 1 });
+    expect(first.items.map((s) => s.id)).toEqual([ids[0]]);
+    expect(first.items[0].analysis).toEqual({ misses: ['m0'] });
+    expect(first.items[0]).not.toHaveProperty('chart');
+    const second = await signals.agentList({ state: 'to_grade', limit: 1, cursor: first.nextCursor! });
+    expect(second).toMatchObject({ items: [{ id: ids[1] }], nextCursor: null });
+    await signals.result(ids[0], { outcome: 'tp', filledAt: new Date().toISOString(), exitPrice: 104, rMultiple: 1.7, chart: [] });
+    expect((await signals.agentList({ state: 'to_grade', limit: 10 })).items.map((s) => s.id)).toEqual([ids[1]]);
+    expect((await signals.agentList({ state: 'graded', limit: 10 })).items.map((s) => [s.id, s.outcome])).toEqual([[ids[0], 'tp']]);
+    expect((await signals.agentList({ state: 'all', limit: 10 })).items.map((s) => s.id)).toEqual([...ids].reverse());
+  });
+});
+
 describe.skipIf(!IT_URL)('day trading v3 migration', () => {
-  it("copies the agent's long plans (confidence 1–3 → low/medium/high) into dt_signal and starts sizes at 0", async () => {
+  it('copies the newest v2 notebook into dt_note as one lesson', async () => {
     const db = await freshDb([]);
     try {
       await db.ds.undoLastMigration({ transaction: 'each' });
+      await db.ds.query(
+        "INSERT INTO dt_memory (id, body, createdAt) VALUES ('01900000-0000-7000-8000-00000000000a', 'old', NOW(3) - INTERVAL 1 DAY), " +
+          "('01900000-0000-7000-8000-00000000000b', 'newest notebook', NOW(3))",
+      );
+      await db.ds.runMigrations({ transaction: 'each' });
+      expect(await db.ds.query('SELECT id, text, evidence, source FROM dt_note')).toEqual([
+        { id: '01900000-0000-7000-8000-00000000000b', text: 'newest notebook', evidence: '', source: 'lesson' },
+      ]);
+    } finally {
+      await db.drop();
+    }
+  });
+
+  it("copies the agent's long plans (confidence 1–3 → low/medium/high) into dt_signal and starts sizes at 0", async () => {
+    const db = await freshDb([]);
+    try {
+      await db.ds.undoLastMigration({ transaction: 'each' }); // DtWatchlistNotes
+      await db.ds.undoLastMigration({ transaction: 'each' }); // DayTradingV3
       await db.ds.query("INSERT INTO dt_run (id, date, status, createdAt) VALUES ('r1', '2026-12-19', 'done', NOW(3))");
       const plan = (id: string, setup: string, verdict: string, conf: number, risk: string | null) =>
         db.ds.query(

@@ -69,9 +69,11 @@ app runs; AI endpoints answer 503.
   from market-analysis: migration 1765000000000 opened the book with one Spot deposit = all non-transfer buys.
   One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
 - `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading-v3.md`). One way
-  only: the **Day Trader agent in studio-hq analyses** (watchlist, rules, grading, lessons live there) and writes here
-  through the Agent API (`/api/agent/daytrading/*`: `POST signals`, `PATCH signals/:id` (write) · `GET signals|orders|setup`
-  (read) · `POST orders`, `POST orders/:id/close` (trade)). This app **never analyses**: it stores signals
+  only: the **Day Trader agent in studio-hq analyses and grades** and keeps no data of its own; it reads and writes here
+  through the Agent API (`/api/agent/daytrading/*`: `POST signals`, `PATCH signals/:id`, `POST notes` (write) ·
+  `GET watchlist|notes|orders|setup`, `GET signals?state=all|to_grade|graded` with the analysis (read) · `POST orders`,
+  `POST orders/:id/close` (trade)). Its watchlist (`dt_watchlist`) and notebook (`dt_note`: your notes and its lessons)
+  are edited on the page. This app **never analyses**: it stores signals
   (`dt_signal`, with the agent's analysis JSON and a 30m chart `[t,o,h,l,c,v][]`; `dt_run` keeps each run's market
   overview), lets you make a setup by hand (it fetches public 30m candles for the chart), and places **real Binance
   spot orders** (`dt_order`): a GTC limit buy, then an OCO with TP (limit maker) and SL (stop-limit) for the coins
@@ -80,8 +82,9 @@ app runs; AI endpoints answer 503.
   `BINANCE_API_SECRET`, `BINANCE_TRADE_URL` for the testnet), never in the DB. **Size caps** (`dt_size_setup`): a global
   row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole
   row per coin that overrides it; every order (page or agent) is checked under a lock on the global row. Order math is
-  pure (`domain/orders.ts`). Page tabs: **Signals**, **Order history** (keyset-paged on the UUID v7 id), **Setup**. No
-  model calls here. `dt_plan`, `dt_watchlist`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
+  pure (`domain/orders.ts`). Page tabs: **Signals**, **Order history** (keyset-paged on the UUID v7 id), **Notebook**, **Setup** (exchange,
+  watchlist, sizes, agent tokens). No
+  model calls here. `dt_plan`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
   `dt_setting` and `ai_credit_topup` are left from earlier versions (unused, no data dropped).
 - **Agent API** (`platform/auth`): routes marked `@AgentRoute(scope)` take `Authorization: Bearer pkb_agt_…` (never the
   session); tokens are created in Day Trading → Setup (shown once, sha256 stored, revocable, scopes

@@ -4,6 +4,8 @@ import type {
   AgentTokenCreated,
   DtExchangeStatus,
   DtManualSignal,
+  DtNote,
+  DtNoteInput,
   DtOrder,
   DtOverview,
   DtPlaceOrder,
@@ -11,6 +13,7 @@ import type {
   DtSignalDetail,
   DtSizeRow,
   DtSizeSetup,
+  DtWatchItem,
   Page,
 } from "@pkb/contracts";
 import {
@@ -50,6 +53,20 @@ export const dtApi = {
     http.put<DtSizeSetup>(`/daytrading/setup/${v.symbol}`, { row: v.row }),
   removeCoin: (symbol: string) =>
     http.del<DtSizeSetup>(`/daytrading/setup/${symbol}`),
+  watchlist: () => http.get<DtWatchItem[]>("/daytrading/watchlist"),
+  watchAdd: (symbol: string) =>
+    http.post<DtWatchItem[]>("/daytrading/watchlist", { symbol }),
+  watchSet: (v: { symbol: string; enabled: boolean }) =>
+    http.patch<DtWatchItem[]>(`/daytrading/watchlist/${v.symbol}`, {
+      enabled: v.enabled,
+    }),
+  watchRemove: (symbol: string) =>
+    http.del<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`),
+  notes: () => http.get<DtNote[]>("/daytrading/notes"),
+  noteAdd: (v: DtNoteInput) => http.post<DtNote>("/daytrading/notes", v),
+  noteUpdate: (v: { id: string; text: string }) =>
+    http.patch<DtNote>(`/daytrading/notes/${v.id}`, { text: v.text }),
+  noteRemove: (id: string) => http.del(`/daytrading/notes/${id}`),
   tokens: () => http.get<AgentToken[]>("/agent-tokens"),
   createToken: (v: { name: string; scopes: AgentScope[] }) =>
     http.post<AgentTokenCreated>("/agent-tokens", v),
@@ -67,6 +84,8 @@ export const dtKeys = {
     ["daytrading", "orders", status, cursor ?? ""] as const,
   exchange: () => ["daytrading", "exchange"] as const,
   setup: () => ["daytrading", "setup"] as const,
+  watchlist: () => ["daytrading", "watchlist"] as const,
+  notes: () => ["daytrading", "notes"] as const,
   tokens: () => ["daytrading", "agent-tokens"] as const,
 };
 
@@ -94,6 +113,12 @@ export const useDtExchange = () =>
 
 export const useDtSetup = () =>
   useQuery({ queryKey: dtKeys.setup(), queryFn: dtApi.setup });
+
+export const useDtWatchlist = () =>
+  useQuery({ queryKey: dtKeys.watchlist(), queryFn: dtApi.watchlist });
+
+export const useDtNotes = () =>
+  useQuery({ queryKey: dtKeys.notes(), queryFn: dtApi.notes });
 
 /**
  * Previous / next over a keyset-paged list: keeps the cursors of the pages already seen, so going back is free and

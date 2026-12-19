@@ -2,6 +2,8 @@ import { ConflictException, Injectable, Logger, NotFoundException } from '@nestj
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DT_FEE_PCT,
+  type DtAgentSignalQuery,
+  type DtAgentSignalRow,
   type DtAgentSignals,
   type DtCandle,
   type DtManualSignal,
@@ -16,7 +18,7 @@ import { newId } from '../../platform/database/ids';
 import { BinanceClient } from './binance.client';
 import { netRR } from './domain/orders';
 import { HOUR_MS, THIRTY_MIN_MS } from './domain/types';
-import { toRun, toSignal, toSignalDetail } from './dt-mappers';
+import { toAgentSignal, toRun, toSignal, toSignalDetail } from './dt-mappers';
 import { DtRunEntity } from './dt-run.entity';
 import { DtSignalEntity } from './dt-signal.entity';
 import { page } from './paging';
@@ -164,6 +166,23 @@ export class SignalsService {
   async list(q: DtPageQuery): Promise<Page<DtSignal>> {
     const rows = await this.signals.find({ where: q.cursor ? { id: LessThan(q.cursor) } : {}, order: { id: 'DESC' }, take: q.limit + 1 });
     return page(rows, q.limit, toSignal);
+  }
+
+  /**
+   * For the agent, with each signal's analysis (no chart): to_grade = validity over and no result yet, oldest first, so
+   * it grades in order and resumes where it stopped; graded and all = newest first.
+   */
+  async agentList(q: DtAgentSignalQuery, now = new Date()): Promise<Page<DtAgentSignalRow>> {
+    const qb = this.signals.createQueryBuilder('s').addSelect('s.analysis').take(q.limit + 1);
+    if (q.state === 'to_grade') {
+      qb.where('s.outcome IS NULL AND s.validTo <= :now', { now }).orderBy('s.id', 'ASC');
+      if (q.cursor) qb.andWhere('s.id > :cursor', { cursor: q.cursor });
+    } else {
+      qb.orderBy('s.id', 'DESC');
+      if (q.state === 'graded') qb.where('s.outcome IS NOT NULL');
+      if (q.cursor) qb.andWhere('s.id < :cursor', { cursor: q.cursor });
+    }
+    return page(await qb.getMany(), q.limit, toAgentSignal);
   }
 
   async detail(id: string): Promise<DtSignalDetail> {
