@@ -47,7 +47,7 @@ Ngưỡng (2 lần chạm, 1,2× volume, 75 RSI, R:R 1,5) là điểm khởi đ�
 
 Agent API của kb (`/api/agent/daytrading`, bearer token):
 - `POST signals` (`write`): `{overview, model, signals: [{symbol, entry, take_profit, stop_loss, confidence, risk, rationale, analysis, chart}]}`. kb chỉ kiểm tra dạng dữ liệu (SL < entry < TP, số dương), không tự lấy giá.
-- `PATCH signals/:id` (`write`): kết quả signal (outcome, filledAt, exitPrice, rMultiple) và nến 30m thêm tới lúc đóng.
+- `PATCH signals/:id` (`write`): kết quả signal (outcome, filledAt, exitPrice, rMultiple) và nến 30m thêm tới lúc đóng; bị từ chối (409) khi signal còn hiệu lực.
 - `GET signals?state=all|to_grade|graded` (`read`): kèm `analysis`, không kèm chart; `to_grade` = hết hạn, chưa có kết quả, cũ trước.
 - `GET watchlist`, `GET notes`, `GET orders`, `GET setup` (`read`).
 - `POST notes` (`write`): bài học của agent `{text, evidence}`, nguồn `lesson`.

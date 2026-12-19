@@ -169,10 +169,17 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
 
   it('a result appends only newer candles; a manual setup gets public candles and no confidence', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
+    await db.ds.query('UPDATE dt_signal SET validTo = NOW(3) - INTERVAL 1 MINUTE');
     const r = await signals.result(s.id, { outcome: 'tp', filledAt: null, exitPrice: 104, rMultiple: 1.9, chart: [[2 * T, 1, 1, 1, 1, 1], [3 * T, 100, 105, 99, 104, 9]] });
     expect(r).toMatchObject({ outcome: 'tp', chartCandles: 3 });
     const m = await signals.manual({ symbol: 'ETHUSDT', entry: 100, take_profit: 110, stop_loss: 95, risk: 'safe', rationale: '', validHours: 12 });
     expect(m).toMatchObject({ source: 'manual', confidence: null, runId: null, chartCandles: 3 });
+  });
+
+  it('refuses a result while the signal is still valid', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    await expect(signals.result(s.id, { outcome: 'not_filled', filledAt: null, exitPrice: null, rMultiple: null, chart: [] })).rejects.toBeInstanceOf(ConflictException);
+    expect((await signals.detail(s.id)).outcome).toBeNull();
   });
 
   it('a coin row overrides the global row whole; removing it falls back', async () => {
@@ -297,10 +304,33 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
 });
 
 describe.skipIf(!IT_URL)('day trading v3 migration', () => {
-  it('copies the newest v2 notebook into dt_note as one lesson', async () => {
+  it('clears results written before a signal ended (an old grader bug), keeps the rest', async () => {
     const db = await freshDb([]);
     try {
       await db.ds.undoLastMigration({ transaction: 'each' });
+      const sig = (id: string, graded: string) =>
+        db.ds.query(
+          'INSERT INTO dt_signal (id, source, symbol, entry, tp, sl, rr, risk, rationale, analysis, chart, chartCandles, validFrom, validTo, outcome, gradedAt, createdAt) ' +
+            `VALUES (?, 'agent', 'ETHUSDT', 100, 104, 98, 1.5, 'risk', '', JSON_OBJECT(), JSON_ARRAY(), 0, NOW(3) - INTERVAL 2 DAY, NOW(3) - INTERVAL 1 DAY, 'not_filled', ${graded}, NOW(3))`,
+          [id],
+        );
+      await sig('01900000-0000-7000-8000-0000000000a1', 'NOW(3) - INTERVAL 30 HOUR'); // graded while still valid
+      await sig('01900000-0000-7000-8000-0000000000a2', 'NOW(3)'); // graded after it ended
+      await db.ds.runMigrations({ transaction: 'each' });
+      expect(await db.ds.query('SELECT id, outcome, gradedAt IS NULL AS ungraded FROM dt_signal ORDER BY id')).toEqual([
+        { id: '01900000-0000-7000-8000-0000000000a1', outcome: null, ungraded: '1' },
+        { id: '01900000-0000-7000-8000-0000000000a2', outcome: 'not_filled', ungraded: '0' },
+      ]);
+    } finally {
+      await db.drop();
+    }
+  });
+
+  it('copies the newest v2 notebook into dt_note as one lesson', async () => {
+    const db = await freshDb([]);
+    try {
+      await db.ds.undoLastMigration({ transaction: 'each' }); // ResetPrematureGrades
+      await db.ds.undoLastMigration({ transaction: 'each' }); // DtWatchlistNotes
       await db.ds.query(
         "INSERT INTO dt_memory (id, body, createdAt) VALUES ('01900000-0000-7000-8000-00000000000a', 'old', NOW(3) - INTERVAL 1 DAY), " +
           "('01900000-0000-7000-8000-00000000000b', 'newest notebook', NOW(3))",
@@ -317,6 +347,7 @@ describe.skipIf(!IT_URL)('day trading v3 migration', () => {
   it("copies the agent's long plans (confidence 1–3 → low/medium/high) into dt_signal and starts sizes at 0", async () => {
     const db = await freshDb([]);
     try {
+      await db.ds.undoLastMigration({ transaction: 'each' }); // ResetPrematureGrades
       await db.ds.undoLastMigration({ transaction: 'each' }); // DtWatchlistNotes
       await db.ds.undoLastMigration({ transaction: 'each' }); // DayTradingV3
       await db.ds.query("INSERT INTO dt_run (id, date, status, createdAt) VALUES ('r1', '2026-12-19', 'done', NOW(3))");

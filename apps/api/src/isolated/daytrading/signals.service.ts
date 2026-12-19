@@ -106,9 +106,10 @@ export class SignalsService {
     return { runId, signals: rows.map(toSignal) };
   }
 
-  /** The agent's grade of a signal, and the candles up to its close. */
-  async result(id: string, dto: DtSignalResult): Promise<DtSignal> {
+  /** The agent's grade of a signal, and the candles up to its close; only once its validity is over. */
+  async result(id: string, dto: DtSignalResult, now = Date.now()): Promise<DtSignal> {
     const s = await this.detailEntity(id);
+    if (s.validTo.getTime() > now) throw new ConflictException(`This signal is valid until ${s.validTo.toISOString()}: grade it after that.`);
     const chart = appendCandles(s.chart ?? [], dto.chart);
     await this.signals.update(
       { id },
