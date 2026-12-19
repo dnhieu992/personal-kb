@@ -2,93 +2,116 @@
 
 import type { DtOverview } from '@pkb/contracts';
 import { useState } from 'react';
-import { ago, dtApi, useDtMutation, useDtOverview, vnTime } from '@/features/daytrading/api';
-import { AgentTab } from '@/features/daytrading/components/AgentTab';
-import { JournalTab } from '@/features/daytrading/components/JournalTab';
-import { LessonsTab, NotebookTab } from '@/features/daytrading/components/NotebookTabs';
-import { PlanTable } from '@/features/daytrading/components/PlanTable';
-import { WatchlistTab } from '@/features/daytrading/components/WatchlistTab';
+import { ago, dtApi, useDtMutation, useDtOverview, useDtRunPlans, useDtRuns, vnTime } from '@/features/daytrading/api';
+import { OrdersTable } from '@/features/daytrading/components/OrdersTable';
+import { SettingsDialog } from '@/features/daytrading/components/SettingsDialog';
 import { errorMessage } from '@/shared/http';
+import { Dialog } from '@/shared/ui/dialog';
+import { Icon } from '@/shared/ui/icons';
 import { Alert, EmptyState, Loading, PageHeader } from '@/shared/ui/kit';
-import { Button, cx, Input } from '@/shared/ui/primitives';
+import { Button, cx, Select, Textarea } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toast';
 
 /**
- * Finance → Day Trading: this page manages; the Day Trader agent in studio-hq reads the market and hands in a daily
- * plan of limit buys (with a risk level each) through the Agent API. Every plan is graded on what the market did.
- * Nothing here places an order.
+ * Finance → Day Trading: the orders the Day Trader agent (studio-hq) hands in every morning, one limit buy per coin,
+ * graded on what the market did. Dry run: nothing is sent to an exchange. Watchlist, lessons and the agent token live
+ * in the Settings dialog.
  */
-
-type Tab = 'today' | 'watchlist' | 'journal' | 'lessons' | 'notebook' | 'agent';
-
-const REQUEST_LABEL: Record<string, string> = { pending: 'waiting for the agent', claimed: 'the agent is analysing', done: 'done', failed: 'failed' };
 
 /** Green when the agent called within 15 minutes (it checks every 5 while the Mac is on). */
 function AgentStatus({ seen }: { seen: string | null }) {
-  if (!seen) return <span className="chip tone-gray">Agent never connected</span>;
-  const fresh = Date.now() - Date.parse(seen) < 15 * 60_000;
-  return <span className={cx('chip', fresh ? 'tone-green' : 'tone-amber')}>{fresh ? 'Agent online' : 'Agent offline'} · last seen {ago(seen)}</span>;
+  const fresh = !!seen && Date.now() - Date.parse(seen) < 15 * 60_000;
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-fg-muted" title={seen ? `Last seen ${ago(seen)}` : 'Never connected'}>
+      <span className={cx('h-2 w-2 rounded-full', fresh ? 'bg-success-text' : seen ? 'bg-warning-text' : 'bg-fg-subtle')} />
+      {fresh ? 'Agent online' : seen ? 'Agent offline' : 'Agent not connected'}
+    </span>
+  );
 }
 
-function RequestStatus({ o }: { o: DtOverview }) {
+/** The last "analyse now" request, while it runs or for a day after it failed. */
+function RequestLine({ o }: { o: DtOverview }) {
   const r = o.lastRequest;
   if (!r) return null;
-  const open = r.status === 'pending' || r.status === 'claimed';
-  if (!open && Date.now() - Date.parse(r.createdAt) > 24 * 3_600_000) return null;
+  if (r.status === 'pending') return <span className="text-xs text-fg-muted">Asked {vnTime(r.createdAt)}: waiting for the agent…</span>;
+  if (r.status === 'claimed') return <span className="text-xs text-fg-muted">The agent is analysing…</span>;
+  if (r.status === 'failed' && Date.now() - Date.parse(r.createdAt) < 24 * 3_600_000) {
+    return <span className="text-xs text-danger-text" title={r.message ?? undefined}>Last request failed: {r.message}</span>;
+  }
+  return null;
+}
+
+function AskDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [note, setNote] = useState('');
+  const request = useDtMutation(dtApi.request);
   return (
-    <span className={cx('chip', open ? 'tone-sky' : r.status === 'done' ? 'tone-green' : 'tone-red')} title={r.message ?? undefined}>
-      Analyse request {vnTime(r.createdAt)}: {REQUEST_LABEL[r.status]}
-      {r.message && !open ? ` · ${r.message}` : ''}
-    </span>
+    <Dialog open={open} onClose={onClose}>
+      <form
+        className="space-y-3 p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          request.mutate(note, {
+            onSuccess: () => {
+              setNote('');
+              onClose();
+              toast('Sent: the agent picks it up within 5 minutes while the Mac is on');
+            },
+            onError: (err) => toast(errorMessage(err), 'error'),
+          });
+        }}
+      >
+        <h2 className="text-base font-semibold">Ask the agent to analyse now</h2>
+        <p className="text-[13px] text-fg-muted">Its new orders replace today&apos;s.</p>
+        <Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for the agent (optional), e.g. look again at LINK" />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={request.isPending}>
+            Send
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
 export default function DayTradingPage() {
   const q = useDtOverview();
-  const [tab, setTab] = useState<Tab>('today');
-  const [note, setNote] = useState('');
-  const request = useDtMutation(dtApi.request);
+  const runs = useDtRuns();
+  const [dialog, setDialog] = useState<'ask' | 'settings' | 'overview' | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const o = q.data;
-  const open = o?.lastRequest && (o.lastRequest.status === 'pending' || o.lastRequest.status === 'claimed');
 
-  const tabs: [Tab, string][] = [
-    ['today', 'Today'],
-    ['watchlist', `Watchlist${o ? ` (${o.watchlist.length})` : ''}`],
-    ['journal', 'Journal'],
-    ['lessons', `Lessons${o?.pendingProposals ? ` (${o.pendingProposals})` : ''}`],
-    ['notebook', 'Notebook'],
-    ['agent', 'Agent'],
-  ];
+  const days = (runs.data ?? []).filter((r) => r.status === 'done');
+  const runId = picked ?? o?.latestRun?.id ?? null;
+  const isLatest = !!o?.latestRun && runId === o.latestRun.id;
+  const other = useDtRunPlans(isLatest ? null : runId);
+  const run = isLatest ? o?.latestRun : days.find((r) => r.id === runId);
+  const plans = isLatest ? o?.plans : other.data;
+  const asking = o?.lastRequest?.status === 'pending' || o?.lastRequest?.status === 'claimed';
+  const attention = !!o && (o.pendingProposals > 0 || o.watchlist.length === 0);
 
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title={
           <span className="flex items-center gap-2">
-            Day Trading <span className="chip tone-amber">Dry run · not financial advice</span>
+            Day Trading <span className="chip tone-amber">Dry run</span>
           </span>
         }
-        description="The Day Trader agent (studio-hq) reads the raw prices every morning and hands in one limit buy per coin with a risk level; this page keeps the watchlist, the plans, their grades and the agent's notebook. No exchange keys, no orders."
         actions={
           o && (
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                request.mutate(note, {
-                  onSuccess: () => {
-                    setNote('');
-                    toast('Sent: the agent picks it up within 5 minutes while the Mac is on');
-                  },
-                  onError: (err) => toast(errorMessage(err), 'error'),
-                });
-              }}
-            >
-              <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for the agent (optional)" aria-label="Note for the agent" className="w-56" />
-              <Button type="submit" variant="primary" disabled={!!open || request.isPending}>
-                {open ? 'Agent asked…' : 'Ask agent to analyse'}
+            <div className="flex items-center gap-3">
+              <AgentStatus seen={o.agentSeenAt} />
+              <Button onClick={() => setDialog('settings')} className="relative">
+                <Icon name="settings" /> Settings
+                {attention && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-danger-text" aria-label="Needs attention" />}
               </Button>
-            </form>
+              <Button variant="primary" onClick={() => setDialog('ask')} disabled={asking || !o.watchlist.length}>
+                {asking ? 'Agent asked…' : 'Ask agent'}
+              </Button>
+            </div>
           )
         }
       />
@@ -98,55 +121,50 @@ export default function DayTradingPage() {
       ) : q.error || !o ? (
         <Alert>Could not load Day Trading: {errorMessage(q.error)}</Alert>
       ) : (
-        <div className="space-y-6">
-          <div className="flex flex-wrap gap-2 text-xs">
-            <AgentStatus seen={o.agentSeenAt} />
-            <RequestStatus o={o} />
-          </div>
-
-          <div className="flex gap-1 overflow-x-auto border-b border-line" role="tablist">
-            {tabs.map(([k, label]) => (
-              <button
-                key={k}
-                role="tab"
-                aria-selected={tab === k}
-                onClick={() => setTab(k)}
-                className={cx(
-                  '-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm',
-                  tab === k ? 'border-accent font-medium text-fg' : 'border-transparent text-fg-muted hover:text-fg',
+        <div className="space-y-4">
+          {run ? (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                <Select value={runId ?? ''} onChange={(e) => setPicked(e.target.value)} aria-label="Day" className="w-auto">
+                  {(days.length ? days : [run]).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.date}
+                    </option>
+                  ))}
+                </Select>
+                {run.overview && (
+                  <Button variant="ghost" size="sm" onClick={() => setDialog('overview')}>
+                    <Icon name="note" /> Market overview
+                  </Button>
                 )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'today' &&
-            (o.latestRun ? (
-              <div className="space-y-4">
-                <div className="card p-4">
-                  <p className="text-[13px] text-fg-muted">
-                    {o.plans[0] ? `Plan valid ${vnTime(o.plans[0].validFrom)} → ${vnTime(o.plans[0].validTo)} (Vietnam time)` : o.latestRun.date} · {o.latestRun.model ?? 'indicator rules'}
-                  </p>
-                  {o.latestRun.overview && <p className="mt-2 text-sm">{o.latestRun.overview}</p>}
-                  {o.latestRun.error && <p className="mt-2 text-xs text-warning-text">{o.latestRun.error}</p>}
-                </div>
-                <PlanTable plans={o.plans} />
+                <span className="flex-1" />
+                <RequestLine o={o} />
               </div>
-            ) : (
-              <EmptyState
-                icon="chart"
-                title="No plan yet"
-                description={o.watchlist.length ? 'The agent hands in a plan every morning; ask it now with the button above.' : 'Add coins on the Watchlist tab, then connect the agent on the Agent tab.'}
-                action={!o.watchlist.length && <Button onClick={() => setTab('watchlist')}>Open watchlist</Button>}
-              />
-            ))}
-          {tab === 'watchlist' && <WatchlistTab items={o.watchlist} />}
-          {tab === 'journal' && <JournalTab />}
-          {tab === 'lessons' && <LessonsTab />}
-          {tab === 'notebook' && <NotebookTab />}
-          {tab === 'agent' && <AgentTab />}
+              {plans ? <OrdersTable plans={plans} /> : <Loading />}
+            </>
+          ) : (
+            <EmptyState
+              icon="chart"
+              title="No orders yet"
+              description={o.watchlist.length ? 'The agent hands in orders every morning; or ask it now.' : 'Add coins in Settings, then connect the agent there.'}
+              action={!o.watchlist.length && <Button onClick={() => setDialog('settings')}>Open settings</Button>}
+            />
+          )}
         </div>
+      )}
+
+      {o && (
+        <>
+          <SettingsDialog open={dialog === 'settings'} onClose={() => setDialog(null)} watchlist={o.watchlist} pendingLessons={o.pendingProposals} />
+          <AskDialog open={dialog === 'ask'} onClose={() => setDialog(null)} />
+          <Dialog open={dialog === 'overview' && !!run?.overview} onClose={() => setDialog(null)}>
+            <div className="space-y-2 p-5">
+              <h2 className="pr-8 text-base font-semibold">Market overview · {run?.date}</h2>
+              <p className="text-xs text-fg-subtle">{run?.model}</p>
+              <p className="whitespace-pre-line text-sm leading-relaxed">{run?.overview}</p>
+            </div>
+          </Dialog>
+        </>
       )}
     </div>
   );
