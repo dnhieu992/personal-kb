@@ -1,7 +1,7 @@
 import { ConflictException, Inject, Injectable, Logger, OnApplicationBootstrap, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtMetrics, DtParams, DtSetup } from '@pkb/contracts';
+import type { DtMetrics, DtParams, DtPlanImport, DtSetup } from '@pkb/contracts';
 import { CronJob } from 'cron';
 import { In, IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
 import { AiGateway } from '../../platform/ai/ai.gateway';
@@ -204,9 +204,43 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
       effort: 'high',
       maxTokens: 16_000,
     });
-    const output = PlanOutput.parse(res.data);
+    await this.storeClaudePlan(run, PlanOutput.parse(res.data), res.model, res.costUsd);
+  }
 
-    // check against the price when the plan is stored: it is valid from now for 24 hours
+  /**
+   * A plan Claude made outside the server (Claude chat / Claude Code on the subscription, same prompt and
+   * tools): stored as a run of its own after the same checks, replacing earlier runs of the day.
+   */
+  async importPlan(dto: DtPlanImport) {
+    if (await this.runs.exist({ where: { status: In(['queued', 'running']) } })) throw new ConflictException('An analysis is running; import when it is done.');
+    const run = this.runs.create({
+      id: newId(),
+      date: utcDateKey(decisionTime(Date.now())),
+      status: 'running',
+      paramsVersion: null,
+      overview: null,
+      btcDowntrend: null,
+      model: null,
+      costUsd: null,
+      error: null,
+      createdAt: new Date(),
+      finishedAt: null,
+    });
+    await this.runs.insert(run);
+    try {
+      await this.storeClaudePlan(run, dto, dto.model, null);
+    } catch (e) {
+      await this.runs.update({ id: run.id }, { status: 'failed', error: msg(e).slice(0, 2000), finishedAt: new Date() });
+      throw e;
+    }
+    return toRun((await this.runs.findOneBy({ id: run.id }))!);
+  }
+
+  /** Checks Claude's plans against the price now and stores them, valid for 24 hours from now. */
+  private async storeClaudePlan(run: DtRunEntity, output: PlanOutput, model: string, costUsd: number | null) {
+    const active = await this.service.activeParams();
+    const symbols = await this.service.enabledSymbols();
+    const fee = active.params.feePct;
     const at = Date.now();
     const quotes = new Map<string, { price: number; tickSize: number }>();
     for (const s of symbols) {
@@ -220,7 +254,7 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
     const [btcD1, btcH4] = await Promise.all([this.binance.last('BTCUSDT', '1d', WINDOW.d1, at), this.binance.last('BTCUSDT', '4h', WINDOW.h4, at)]);
     const btcDown = btcDowntrend({ d1: btcD1, h4: btcH4 }, at);
     const checked = checkPlans(output, symbols, quotes, fee);
-    await this.store(run, checked, { at, paramsVersion: active.version, btcDown, overview: output.overview, model: res.model, costUsd: res.costUsd, error: null });
+    await this.store(run, checked, { at, paramsVersion: active.version, btcDown, overview: output.overview, model, costUsd, error: null });
   }
 
   /** Stores a run's plans (replacing earlier runs of the same day) and closes the run. */

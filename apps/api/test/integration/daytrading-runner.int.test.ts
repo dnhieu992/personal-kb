@@ -187,6 +187,24 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     await ds.getRepository(DtRunEntity).delete({ id });
   });
 
+  it('imports a plan Claude made outside the server: same checks, no key needed, replaces the day', async () => {
+    const { runner } = make();
+    const run = await runner.importPlan({
+      overview: 'Phân tích qua Claude Code.',
+      model: 'claude-opus-5-5 via Claude Code',
+      plans: [{ symbol: 'ethusdt', entry: 98.004, take_profit: 104, stop_loss: 96, confidence: 'medium', rationale: 'Retest vùng 98.' }],
+    });
+    expect(run).toMatchObject({ status: 'done', overview: 'Phân tích qua Claude Code.', model: 'claude-opus-5-5 via Claude Code', costUsd: null });
+    const plans = await ds.getRepository(DtPlanEntity).find({ where: { runId: run.id }, order: { symbol: 'ASC' } });
+    expect(plans.map((p) => [p.symbol, p.verdict, p.setup, p.entry])).toEqual([
+      ['ADAUSDT', 'no_trade', null, null],
+      ['ETHUSDT', 'long', 'claude', 98],
+      ['SOLUSDT', 'no_trade', null, null],
+    ]);
+    expect(calls).toBe(0);
+    await ds.getRepository(DtRunEntity).delete({ id: run.id });
+  });
+
   it('refuses a second analysis while one is open', async () => {
     const { runner } = make();
     const id = await newRun('queued');

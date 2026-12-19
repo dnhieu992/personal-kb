@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { DtBacktestInput, DtMemoryInput, DtSettingsInput, DtSymbol, DtWatchlistInput, DtWatchlistToggle } from '@pkb/contracts';
+import { DtBacktestInput, DtMemoryInput, DtPlanImport, DtSettingsInput, DtSymbol, DtWatchlistInput, DtWatchlistToggle } from '@pkb/contracts';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { DaytradingRunner } from './daytrading.runner';
 import { DaytradingService } from './daytrading.service';
@@ -45,6 +45,12 @@ export class DaytradingController {
   @Post('runs')
   run() {
     return this.runner.startAnalysis();
+  }
+
+  /** Store a plan Claude made outside the server (same checks as an API-made plan). */
+  @Post('runs/import')
+  importPlan(@Body(new ZodPipe(DtPlanImport)) dto: DtPlanImport) {
+    return this.runner.importPlan(dto);
   }
 
   @Get('runs')

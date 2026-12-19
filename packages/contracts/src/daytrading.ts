@@ -89,6 +89,30 @@ export const DtSettingsInput = z
   .object({ model: ApiModel.optional(), planner: DtPlanner.optional() })
   .refine((v) => v.model !== undefined || v.planner !== undefined, 'Nothing to change');
 
+/**
+ * A plan Claude made outside the server (Claude chat or Claude Code on the subscription, following the same
+ * planner prompt and market-data tools). Stored exactly like an API-made plan, after the same checks.
+ */
+export const DtPlanImport = z.object({
+  overview: z.string().trim().min(1).max(4000),
+  /** who made it, shown on the run, e.g. "claude-opus-5-5 via Claude Code" */
+  model: z.string().trim().min(1).max(60),
+  plans: z
+    .array(
+      z.object({
+        symbol: z.string().trim().max(20),
+        entry: z.number().positive(),
+        take_profit: z.number().positive(),
+        stop_loss: z.number().positive(),
+        confidence: z.enum(['low', 'medium', 'high']),
+        rationale: z.string().trim().min(1).max(2000),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+export type DtPlanImport = z.infer<typeof DtPlanImport>;
+
 export const DtMemoryInput = z.object({ body: z.string().max(20_000) });
 export type DtMemoryInput = z.infer<typeof DtMemoryInput>;
 export type DtSettingsInput = z.infer<typeof DtSettingsInput>;
