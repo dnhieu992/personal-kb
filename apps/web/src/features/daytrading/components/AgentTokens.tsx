@@ -7,6 +7,22 @@ import { ago, dtApi, useAgentTokens, useDtMutation } from "../api";
 
 const onError = (e: unknown) => toast(errorMessage(e), "error");
 
+/** studio-hq-kb.env: the file studio-hq's worker loads at start (KB_URL = this app, KB_AGENT_TOKEN = the new token). */
+function downloadEnv(token: string) {
+  const text = [
+    "# personal-kb Agent API for the studio-hq Day Trader. Keep it private; revoke the token in Day Trading → Setup if it leaks.",
+    `KB_URL=${window.location.origin}`,
+    `KB_AGENT_TOKEN=${token}`,
+    "",
+  ].join("\n");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "studio-hq-kb.env";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /**
  * Tokens the Day Trader agent (studio-hq) calls the Agent API with, shown once: read + write signals, and (if ticked)
  * trade: place and close real orders when you ask it to, within the same size caps.
@@ -59,8 +75,9 @@ export function AgentTokens() {
       {created && (
         <div className="rounded-lg border border-warning-text/30 bg-subtle p-3 text-sm">
           <p className="font-medium">
-            Copy it now: it is not shown again. Put it in studio-hq&apos;s
-            .env.local as KB_AGENT_TOKEN, replacing the old one.
+            Copy or download it now: it is not shown again. Put the downloaded
+            studio-hq-kb.env in the studio-hq folder (or the token in its
+            .env.local as KB_AGENT_TOKEN) and restart studio-hq.
           </p>
           <code className="mt-2 block break-all text-xs">{created.token}</code>
           <Button
@@ -74,6 +91,13 @@ export function AgentTokens() {
             }
           >
             Copy
+          </Button>
+          <Button
+            size="sm"
+            className="ml-2 mt-2"
+            onClick={() => downloadEnv(created.token)}
+          >
+            Download for studio-hq
           </Button>
         </div>
       )}
