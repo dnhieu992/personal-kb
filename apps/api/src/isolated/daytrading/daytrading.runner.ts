@@ -194,7 +194,7 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
         stats: j.overall.plans ? journalText(j) : '',
         recent: recent.map(
           (p) =>
-            `- ${p.validFrom.toISOString().slice(0, 10)} ${p.symbol}: entry ${p.entry}, TP ${p.tp}, SL ${p.sl}, confidence ${p.indicators?.confidence ?? '?'} → ${p.outcome}${p.rMultiple !== null ? ` ${p.rMultiple > 0 ? '+' : ''}${p.rMultiple}R` : ''}`,
+            `- ${p.validFrom.toISOString().slice(0, 10)} ${p.symbol}: entry ${p.entry}, TP ${p.tp}, SL ${p.sl}, confidence ${p.indicators?.confidence ?? '?'}, risk ${p.risk ?? '?'} → ${p.outcome}${p.rMultiple !== null ? ` ${p.rMultiple > 0 ? '+' : ''}${p.rMultiple}R` : ''}`,
         ),
         memory: (await this.service.memory()).body,
       }),
@@ -280,6 +280,7 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
           indicators: d.indicators,
           rationale,
           claudeDecision: claudeDecision ?? null,
+          risk: d.risk ?? null,
           paramsVersion: r.paramsVersion,
           btcDowntrend: r.btcDown,
           validFrom: new Date(r.at),

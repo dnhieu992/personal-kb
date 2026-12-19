@@ -25,6 +25,14 @@ export type DtSetup = z.infer<typeof DtSetup>;
 export const DT_NO_TRADE_REASONS = ['btc_downtrend', 'trend', 'liquidity', 'volatility', 'no_setup', 'rr', 'disabled', 'no_data', 'invalid'] as const;
 export type DtNoTradeReason = (typeof DT_NO_TRADE_REASONS)[number];
 
+/**
+ * How dangerous a Claude plan is (set by Claude, separate from its confidence in the setup). A plan is required
+ * every day, so a day with no real setup still gets one, marked `high_risk`.
+ */
+export const DT_RISKS = ['safe', 'medium', 'risk', 'high_risk'] as const;
+export const DtRisk = z.enum(DT_RISKS);
+export type DtRisk = z.infer<typeof DtRisk>;
+
 export const DT_OUTCOMES = ['tp', 'sl', 'expired', 'not_filled'] as const;
 export type DtOutcome = (typeof DT_OUTCOMES)[number];
 
@@ -105,6 +113,7 @@ export const DtPlanImport = z.object({
         take_profit: z.number().positive(),
         stop_loss: z.number().positive(),
         confidence: z.enum(['low', 'medium', 'high']),
+        risk: DtRisk,
         rationale: z.string().trim().min(1).max(2000),
       }),
     )
@@ -139,6 +148,8 @@ export interface DtPlan {
   indicators: Record<string, number>;
   rationale: string;
   claudeDecision: 'keep' | 'skip' | null;
+  /** Claude plans only; null for the rules and for no-trade rows */
+  risk: DtRisk | null;
   paramsVersion: number;
   validFrom: string;
   validTo: string;
@@ -184,6 +195,7 @@ export interface DtJournal {
   byClaude: { keep: DtMetrics; skip: DtMetrics; none: DtMetrics };
   byParamsVersion: Record<string, DtMetrics>;
   byBtc: { up: DtMetrics; down: DtMetrics };
+  byRisk: Record<string, DtMetrics>;
   recent: DtPlan[];
 }
 

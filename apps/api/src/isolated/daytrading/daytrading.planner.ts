@@ -1,4 +1,4 @@
-import { DtSymbol } from '@pkb/contracts';
+import { DT_RISKS, DtRisk, DtSymbol } from '@pkb/contracts';
 import { z } from 'zod';
 import type { ClientTool } from '../../platform/ai/ai-api-loop';
 import type { BinanceClient, Interval } from './binance.client';
@@ -90,10 +90,11 @@ export const PLAN_SCHEMA = {
           entry: { type: 'number', description: 'Limit buy price, at or below the current price.' },
           take_profit: { type: 'number' },
           stop_loss: { type: 'number' },
-          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high'], description: 'How good the setup itself is.' },
+          risk: { type: 'string', enum: [...DT_RISKS], description: 'How dangerous this order is today (see the system prompt).' },
           rationale: { type: 'string', description: 'Vietnamese, 2-4 sentences: what you see in the price and why these levels.' },
         },
-        required: ['symbol', 'entry', 'take_profit', 'stop_loss', 'confidence', 'rationale'],
+        required: ['symbol', 'entry', 'take_profit', 'stop_loss', 'confidence', 'risk', 'rationale'],
         additionalProperties: false,
       },
     },
@@ -111,6 +112,7 @@ export const PlanOutput = z.object({
       take_profit: z.number(),
       stop_loss: z.number(),
       confidence: z.enum(['low', 'medium', 'high']),
+      risk: DtRisk,
       rationale: z.string(),
     }),
   ),
@@ -123,7 +125,13 @@ For every coin in the watchlist, give exactly one limit BUY valid for the next 2
 
 Read the market yourself from raw prices with the tools: candles on several timeframes (1w, 1d, 4h, 1h, 15m), the live ticker and the order book, for each coin and for BTCUSDT, which drives the market. Do not build the plan on indicator rules (RSI, MACD or moving-average thresholds): the person has tested those many times and they did not work. Work from price action: market structure, support and resistance that price has actually respected, ranges, breakouts and failed breakouts, liquidity sweeps, the size and speed of recent moves, volume, how far price can realistically travel in 24 hours, and what BTC is doing. You may search the web a few times for events that move price today (token unlocks, listings or delistings, hacks, major macro releases).
 
-Make each plan worth taking: an entry price is likely to reach within the day if the idea is right, a stop where the idea is proven wrong, a target price can reach within the day. When the picture is poor, still give the most sensible plan and mark it confidence "low". Learn from the journal of past plans and from the notebook.
+Make each plan worth taking: an entry price is likely to reach within the day if the idea is right, a stop where the idea is proven wrong, a target price can reach within the day. When the picture is poor, still give the most sensible plan and mark it confidence "low". Learn from the journal of past plans (it is also broken down by risk level) and from the notebook.
+
+Give every plan a risk level, judged honestly. A plan is required every day, so the risk level is how the person knows which orders to skip or size down:
+- "safe": with the trend on the higher timeframes and with BTC, at a level price has clearly respected more than once, normal volatility, good liquidity, no event ahead.
+- "medium": a sound setup with one clear weakness (for example against the daily trend but with the 4h, a level tested only once, or BTC sitting just under resistance).
+- "risk": several weaknesses: against the higher-timeframe trend or BTC, after an extended move, a wide stop, thin liquidity, or an event nearby.
+- "high_risk": there is no setup worth taking today; the order exists only because one is required (falling knife, no respected level, extreme volatility, very thin liquidity, or a major event). Always use "high_risk" for such a forced plan.
 
 Write the overview and every rationale in Vietnamese. Hand in the answer with the submit tool: one plan per watchlist coin.`;
 
@@ -164,7 +172,7 @@ export function checkPlans(out: PlanOutput, symbols: string[], quotes: Map<strin
   }
   return symbols.map((symbol) => {
     const invalid = (why: string): CheckedPlan => ({
-      draft: { symbol, verdict: 'no_trade', setup: null, entry: null, tp: null, sl: null, rr: null, reason: 'invalid', indicators: {} },
+      draft: { symbol, verdict: 'no_trade', setup: null, entry: null, tp: null, sl: null, rr: null, reason: 'invalid', indicators: {}, risk: null },
       rationale: why,
     });
     const p = bySymbol.get(symbol);
@@ -189,6 +197,7 @@ export function checkPlans(out: PlanOutput, symbols: string[], quotes: Map<strin
         sl,
         rr: r4(netRR(entry, tp, sl, feePct)),
         indicators: { price: q.price, confidence: CONFIDENCE[p.confidence], entry_gap_pct: r4(((q.price - entry) / q.price) * 100) },
+        risk: p.risk,
       },
       rationale: p.rationale.trim(),
     };

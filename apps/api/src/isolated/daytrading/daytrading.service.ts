@@ -276,4 +276,5 @@ export const journalRow = (p: DtPlanEntity): JournalRow => ({
   claudeDecision: p.claudeDecision,
   paramsVersion: p.paramsVersion,
   btcDowntrend: !!p.btcDowntrend,
+  risk: p.risk ?? null,
 });

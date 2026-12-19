@@ -1,4 +1,4 @@
-import type { DtNoTradeReason, DtOutcome, DtSetup } from '@pkb/contracts';
+import type { DtNoTradeReason, DtOutcome, DtRisk, DtSetup } from '@pkb/contracts';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { decimal } from './decimal';
 
@@ -20,6 +20,7 @@ export class DtPlanEntity {
   @Column({ type: 'json' }) indicators: Record<string, number>;
   @Column({ type: 'text' }) rationale: string;
   @Column({ type: 'varchar', length: 5, nullable: true }) claudeDecision: 'keep' | 'skip' | null;
+  @Column({ type: 'varchar', length: 10, nullable: true }) risk: DtRisk | null;
   @Column({ type: 'int' }) paramsVersion: number;
   @Column({ type: 'boolean', default: false }) btcDowntrend: boolean;
   @Column({ type: 'datetime', precision: 3 }) validFrom: Date;

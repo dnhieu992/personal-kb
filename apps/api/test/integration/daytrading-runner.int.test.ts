@@ -158,8 +158,8 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     planAnswer = {
       overview: 'BTC đi ngang.',
       plans: [
-        { symbol: 'ETHUSDT', entry: 97.123, take_profit: 103.456, stop_loss: 95.009, confidence: 'high', rationale: 'Hỗ trợ 97 giữ ba lần.' },
-        { symbol: 'SOLUSDT', entry: 60, take_profit: 70, stop_loss: 55, confidence: 'low', rationale: 'Entry trên giá.' },
+        { symbol: 'ETHUSDT', entry: 97.123, take_profit: 103.456, stop_loss: 95.009, confidence: 'high', risk: 'medium', rationale: 'Hỗ trợ 97 giữ ba lần.' },
+        { symbol: 'SOLUSDT', entry: 60, take_profit: 70, stop_loss: 55, confidence: 'low', risk: 'high_risk', rationale: 'Entry trên giá.' },
       ],
     };
     const before = Date.now();
@@ -181,6 +181,8 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     expect([eth.entry, eth.tp, eth.sl]).toEqual([97.12, 103.45, 95]);
     expect(eth.rationale).toBe('Hỗ trợ 97 giữ ba lần.');
     expect(eth.indicators).toMatchObject({ price: 100, confidence: 3 });
+    expect(eth.risk).toBe('medium');
+    expect(plans[0].risk).toBeNull();
     expect(eth.validFrom.getTime()).toBeGreaterThanOrEqual(before);
     expect(eth.validTo.getTime() - eth.validFrom.getTime()).toBe(24 * 3_600_000);
     expect(plans[2].rationale).toMatch(/cao hơn giá hiện tại/);
@@ -192,14 +194,14 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     const run = await runner.importPlan({
       overview: 'Phân tích qua Claude Code.',
       model: 'claude-opus-5-5 via Claude Code',
-      plans: [{ symbol: 'ethusdt', entry: 98.004, take_profit: 104, stop_loss: 96, confidence: 'medium', rationale: 'Retest vùng 98.' }],
+      plans: [{ symbol: 'ethusdt', entry: 98.004, take_profit: 104, stop_loss: 96, confidence: 'medium', risk: 'safe', rationale: 'Retest vùng 98.' }],
     });
     expect(run).toMatchObject({ status: 'done', overview: 'Phân tích qua Claude Code.', model: 'claude-opus-5-5 via Claude Code', costUsd: null });
     const plans = await ds.getRepository(DtPlanEntity).find({ where: { runId: run.id }, order: { symbol: 'ASC' } });
-    expect(plans.map((p) => [p.symbol, p.verdict, p.setup, p.entry])).toEqual([
-      ['ADAUSDT', 'no_trade', null, null],
-      ['ETHUSDT', 'long', 'claude', 98],
-      ['SOLUSDT', 'no_trade', null, null],
+    expect(plans.map((p) => [p.symbol, p.verdict, p.setup, p.entry, p.risk])).toEqual([
+      ['ADAUSDT', 'no_trade', null, null, null],
+      ['ETHUSDT', 'long', 'claude', 98, 'safe'],
+      ['SOLUSDT', 'no_trade', null, null, null],
     ]);
     expect(calls).toBe(0);
     await ds.getRepository(DtRunEntity).delete({ id: run.id });

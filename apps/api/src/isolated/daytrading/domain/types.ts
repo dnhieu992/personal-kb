@@ -1,4 +1,4 @@
-import type { DtNoTradeReason, DtOutcome, DtSetup } from '@pkb/contracts';
+import type { DtNoTradeReason, DtOutcome, DtRisk, DtSetup } from '@pkb/contracts';
 
 /** One kline. Times are epoch ms; `closeTime` is the last ms of the candle (Binance convention). */
 export interface Candle {
@@ -34,6 +34,8 @@ export interface Draft {
   rr: number | null;
   reason: DtNoTradeReason | 'setup';
   indicators: Record<string, number>;
+  /** set on Claude plans only */
+  risk?: DtRisk | null;
 }
 
 export interface Grade {

@@ -21,6 +21,14 @@ const REASON: Record<string, string> = {
   invalid: 'Invalid plan',
 };
 
+export const RISK_LABEL: Record<string, string> = { safe: 'Safe', medium: 'Medium', risk: 'Risk', high_risk: 'High risk' };
+const RISK_TONE: Record<string, string> = { safe: 'tone-green', medium: 'tone-sky', risk: 'tone-orange', high_risk: 'tone-red' };
+
+export function RiskChip({ risk }: { risk: string | null }) {
+  if (!risk) return <span className="text-fg-subtle">—</span>;
+  return <span className={cx('chip whitespace-nowrap', RISK_TONE[risk] ?? 'tone-gray')}>{RISK_LABEL[risk] ?? risk}</span>;
+}
+
 const CONFIDENCE: Record<number, { label: string; tone: string }> = {
   1: { label: 'Low confidence', tone: 'tone-orange' },
   2: { label: 'Medium confidence', tone: 'tone-sky' },
@@ -50,6 +58,7 @@ export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boo
                 {showDate && <th className="px-4 py-2.5">Day</th>}
                 <th className="px-4 py-2.5">Coin</th>
                 <th className="px-4 py-2.5">Setup</th>
+                <th className="px-4 py-2.5">Risk</th>
                 <th className="px-4 py-2.5 text-right">Limit buy</th>
                 <th className="px-4 py-2.5 text-right">Take profit</th>
                 <th className="px-4 py-2.5 text-right">Stop loss</th>
@@ -77,6 +86,9 @@ export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boo
                     ) : (
                       (SETUP[p.setup ?? ''] ?? p.setup)
                     )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <RiskChip risk={p.risk} />
                   </td>
                   <td className="px-4 py-3 text-right font-medium tabular-nums">{formatPx(p.entry)}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-success-text">{formatPx(p.tp)}</td>

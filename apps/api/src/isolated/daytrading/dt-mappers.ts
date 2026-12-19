@@ -38,6 +38,7 @@ export const toPlan = (p: DtPlanEntity): DtPlan => ({
   indicators: p.indicators,
   rationale: p.rationale,
   claudeDecision: p.claudeDecision,
+  risk: p.risk ?? null,
   paramsVersion: p.paramsVersion,
   validFrom: p.validFrom.toISOString(),
   validTo: p.validTo.toISOString(),

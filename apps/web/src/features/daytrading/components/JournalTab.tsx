@@ -2,6 +2,7 @@ import { errorMessage } from '@/shared/http';
 import { Alert, EmptyState, Loading, Section } from '@/shared/ui/kit';
 import { useDtJournal, useDtRuns } from '../api';
 import { MetricsRow, MetricsTable } from './Metrics';
+import { RISK_LABEL } from './PlanTable';
 import { PlanTable } from './PlanTable';
 import { formatCost } from '@/features/ai-credit/api';
 
@@ -21,6 +22,7 @@ export function JournalTab() {
           <div className="grid gap-4 lg:grid-cols-2">
             <MetricsTable title="Coin" groups={j.bySymbol} />
             <MetricsTable title="Setup" groups={j.bySetup} />
+            <MetricsTable title="Risk level" groups={Object.fromEntries(Object.entries(j.byRisk ?? {}).map(([k, v]) => [RISK_LABEL[k] ?? k, v]))} />
             <MetricsTable title="Claude" groups={{ 'Kept by Claude': j.byClaude.keep, 'Skipped by Claude': j.byClaude.skip, 'Rules only': j.byClaude.none }} />
             <MetricsTable title="Params version" groups={Object.fromEntries(Object.entries(j.byParamsVersion).map(([k, v]) => [`v${k}`, v]))} />
           </div>

@@ -11,6 +11,7 @@ const row = (symbol: string, setup: 'pullback' | 'breakout_retest', outcome: 'tp
   paramsVersion: v,
   indicators: {},
   btcDowntrend: btc,
+  risk: null as string | null,
 });
 
 describe('journal', () => {
@@ -30,6 +31,14 @@ describe('journal', () => {
     expect(j.byClaude.skip).toMatchObject({ filled: 1, totalR: -1 });
     expect(j.byClaude.none).toMatchObject({ plans: 1 });
     expect(j.byParamsVersion['2']).toMatchObject({ plans: 2 });
+  });
+
+  it('groups Claude plans by risk level; plans without one are left out of that view', () => {
+    const j = journal([{ ...rows[0], risk: 'safe' }, { ...rows[1], risk: 'high_risk' }, { ...rows[2], risk: 'high_risk' }, rows[3]]);
+    expect(j.byRisk.safe).toMatchObject({ filled: 1, totalR: 2 });
+    expect(j.byRisk.high_risk).toMatchObject({ filled: 2, totalR: -2 });
+    expect(Object.keys(j.byRisk).sort()).toEqual(['high_risk', 'safe']);
+    expect(journalText(j)).toMatch(/risk high_risk: plans 2/);
   });
 
   it('renders a compact text block with counts for prompts', () => {

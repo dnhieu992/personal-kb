@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candlesCsv, checkPlans, marketTools, PLAN_SCHEMA, plannerPrompt, type PlanOutput } from './daytrading.planner';
+import { candlesCsv, checkPlans, marketTools, PLAN_SCHEMA, plannerPrompt, PLANNER_SYSTEM, type PlanOutput } from './daytrading.planner';
 import { netRR } from './domain/rules';
 import type { Candle } from './domain/types';
 
@@ -55,12 +55,20 @@ describe('checkPlans', () => {
     ['POLUSDT', { price: 0.05991, tickSize: 0.00001 }],
     ['SOLUSDT', { price: 120, tickSize: 0.01 }],
   ]);
-  const plan = (symbol: string, entry: number, take_profit: number, stop_loss: number, confidence: 'low' | 'medium' | 'high' = 'medium') => ({ symbol, entry, take_profit, stop_loss, confidence, rationale: `lý do ${symbol}` });
+  const plan = (symbol: string, entry: number, take_profit: number, stop_loss: number, confidence: 'low' | 'medium' | 'high' = 'medium', risk: 'safe' | 'medium' | 'risk' | 'high_risk' = 'risk') => ({
+    symbol,
+    entry,
+    take_profit,
+    stop_loss,
+    confidence,
+    risk,
+    rationale: `lý do ${symbol}`,
+  });
   const out = (plans: PlanOutput['plans']): PlanOutput => ({ overview: 'x', plans });
 
   it('a sound plan becomes a long draft on the tick grid with its net R:R and confidence', () => {
-    const [r] = checkPlans(out([plan('ethusdt', 1480.584, 1530.019, 1460.006, 'high')]), ['ETHUSDT'], quotes, 0.1);
-    expect(r.draft).toMatchObject({ symbol: 'ETHUSDT', verdict: 'long', setup: 'claude', reason: 'setup', entry: 1480.58, tp: 1530.01, sl: 1460 });
+    const [r] = checkPlans(out([plan('ethusdt', 1480.584, 1530.019, 1460.006, 'high', 'safe')]), ['ETHUSDT'], quotes, 0.1);
+    expect(r.draft).toMatchObject({ symbol: 'ETHUSDT', verdict: 'long', setup: 'claude', reason: 'setup', entry: 1480.58, tp: 1530.01, sl: 1460, risk: 'safe' });
     expect(r.draft.rr).toBeCloseTo(netRR(1480.58, 1530.01, 1460, 0.1), 3);
     expect(r.draft.indicators).toMatchObject({ price: 1515.79, confidence: 3 });
     expect(r.draft.indicators.entry_gap_pct).toBeCloseTo(2.32, 2);
@@ -75,7 +83,7 @@ describe('checkPlans', () => {
       0.1,
     );
     const by = Object.fromEntries(rs.map((r) => [r.draft.symbol, r]));
-    for (const s of ['ETHUSDT', 'LINKUSDT', 'POLUSDT', 'SOLUSDT']) expect(by[s].draft).toMatchObject({ verdict: 'no_trade', reason: 'invalid', entry: null });
+    for (const s of ['ETHUSDT', 'LINKUSDT', 'POLUSDT', 'SOLUSDT']) expect(by[s].draft).toMatchObject({ verdict: 'no_trade', reason: 'invalid', entry: null, risk: null });
     expect(by.ETHUSDT.rationale).toMatch(/không trả kế hoạch/);
     expect(by.LINKUSDT.rationale).toMatch(/SL < entry < TP/);
     expect(by.POLUSDT.rationale).toMatch(/cao hơn giá hiện tại/);
@@ -104,6 +112,11 @@ describe('prompt and schema', () => {
       if (s.type === 'array') check(s.items);
     };
     check(PLAN_SCHEMA);
+  });
+
+  it('the system prompt defines every risk level and ties a forced plan to high_risk', () => {
+    for (const r of ['"safe"', '"medium"', '"risk"', '"high_risk"']) expect(PLANNER_SYSTEM).toContain(r);
+    expect(PLANNER_SYSTEM).toMatch(/no setup.*high_risk/is);
   });
 
   it('the prompt names the window, the coins, the fee, past results and the notebook', () => {

@@ -49,6 +49,7 @@ Bạn đã thử nhiều bộ quy tắc chỉ báo và backtest đủ kiểu mà
 - **Claude trả về** cho mỗi coin một lệnh mua limit: entry, TP, SL, độ tin cậy (low/medium/high) và lý do tiếng Việt. Prompt cấm dựng kế hoạch bằng ngưỡng chỉ báo, yêu cầu đọc price action (cấu trúc, hỗ trợ/kháng cự, range, breakout, volume, BTC).
 - **Code chỉ kiểm tra:** SL < entry < TP; entry không cao hơn giá hiện tại quá 0,5% và không thấp hơn quá 30%; làm tròn theo `tickSize`; tính R:R sau phí. Sai thì kế hoạch thành `no_trade`, lý do `invalid`, kèm con số Claude đề xuất.
 - **Hiệu lực** 24h kể từ lúc lưu (không phải 00:00 UTC), vì Claude dùng giá tại thời điểm chạy.
+- **Mức rủi ro** (`dt_plan.risk`, thêm ngày 2026-12-19): Claude gắn cho mỗi lệnh một mức `safe` / `medium` / `risk` / `high_risk`, tách biệt với độ tin cậy vào setup. Vì ngày nào cũng phải có lệnh, ngày không có setup đáng vào vẫn có lệnh nhưng bắt buộc là `high_risk`, để bạn biết lệnh nào nên bỏ hoặc giảm khối lượng. Journal thống kê theo mức rủi ro, và Claude nhìn thấy thống kê đó ở lần lập kế hoạch sau.
 - **Học từ kết quả:** prompt gồm thống kê Journal, 30 kế hoạch Claude gần nhất đã chấm (kết quả, R) và notebook.
 - **Không backtest được:** Claude biết giá quá khứ, nên kế hoạch của Claude chỉ được đánh giá bằng Journal theo ngày thật. Tab Backtest chỉ áp dụng cho bộ quy tắc.
 - **Cần `ANTHROPIC_API_KEY`:** thiếu key hoặc hết credit thì nút Run analysis báo lỗi ngay, không tạo lượt chạy.
