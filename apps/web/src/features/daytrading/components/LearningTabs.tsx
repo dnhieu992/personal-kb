@@ -36,7 +36,7 @@ export function BacktestTab({ busy }: { busy: boolean }) {
         </Button>
         <p className="hint w-full">
           Replays the active rules day by day on Binance history (15-minute candles for grading), then tries a small grid of parameters on the first 70% and checks the best on the last 30%. A change is proposed only if it also wins
-          on that unseen 30% with at least 30 filled trades. No AI cost.
+          on that unseen 30% with at least 30 filled trades. No AI cost. It tests the indicator rules only: Claude's own plans cannot be replayed honestly (Claude knows past prices), so they are judged by the Journal as days go by.
         </p>
       </div>
       {q.isLoading ? (

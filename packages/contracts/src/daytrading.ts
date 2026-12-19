@@ -13,14 +13,16 @@ export const DtSymbol = z
   .regex(/^[A-Z0-9]{2,15}USDT$/, 'A Binance spot USDT pair, e.g. ETHUSDT');
 
 /**
+ * `claude`: a plan Claude made itself from market data it fetched with tools (planner = claude).
  * `daily_limit`: when no strict setup qualifies, a limit buy at the nearest support below price anyway,
  * so every coin has an order each day. Its plan's `reason` names the strict filter it waived.
  */
-export const DT_SETUPS = ['pullback', 'breakout_retest', 'daily_limit'] as const;
+export const DT_SETUPS = ['pullback', 'breakout_retest', 'daily_limit', 'claude'] as const;
 export const DtSetup = z.enum(DT_SETUPS);
 export type DtSetup = z.infer<typeof DtSetup>;
 
-export const DT_NO_TRADE_REASONS = ['btc_downtrend', 'trend', 'liquidity', 'volatility', 'no_setup', 'rr', 'disabled', 'no_data'] as const;
+/** `invalid`: Claude's plan for the coin was missing or failed the checks (SL < entry < TP, entry at or below the price). */
+export const DT_NO_TRADE_REASONS = ['btc_downtrend', 'trend', 'liquidity', 'volatility', 'no_setup', 'rr', 'disabled', 'no_data', 'invalid'] as const;
 export type DtNoTradeReason = (typeof DT_NO_TRADE_REASONS)[number];
 
 export const DT_OUTCOMES = ['tp', 'sl', 'expired', 'not_filled'] as const;
@@ -78,7 +80,14 @@ export type DtWatchlistToggle = z.infer<typeof DtWatchlistToggle>;
 export const DtBacktestInput = z.object({ days: z.number().int().min(30).max(365).default(180) });
 export type DtBacktestInput = z.infer<typeof DtBacktestInput>;
 
-export const DtSettingsInput = z.object({ model: ApiModel });
+/** Who makes the daily plan: Claude from raw market data (default), or the indicator rules. */
+export const DT_PLANNERS = ['claude', 'rules'] as const;
+export const DtPlanner = z.enum(DT_PLANNERS);
+export type DtPlanner = z.infer<typeof DtPlanner>;
+
+export const DtSettingsInput = z
+  .object({ model: ApiModel.optional(), planner: DtPlanner.optional() })
+  .refine((v) => v.model !== undefined || v.planner !== undefined, 'Nothing to change');
 
 export const DtMemoryInput = z.object({ body: z.string().max(20_000) });
 export type DtMemoryInput = z.infer<typeof DtMemoryInput>;
@@ -199,6 +208,7 @@ export interface DtOverview {
   pendingProposals: number;
   activeParams: DtParamsVersion;
   model: ApiModel;
+  planner: DtPlanner;
   apiKeyConfigured: boolean;
   cronEnabled: boolean;
   /** an analyze / backtest / review job that has not finished yet */

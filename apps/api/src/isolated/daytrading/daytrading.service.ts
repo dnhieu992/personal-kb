@@ -8,7 +8,9 @@ import {
   DtOverview,
   DtParams,
   DtParamsVersion,
+  DtPlanner,
   DtRunStatus,
+  DtSettingsInput,
 } from '@pkb/contracts';
 import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { AiGateway } from '../../platform/ai/ai.gateway';
@@ -56,11 +58,12 @@ export class DaytradingService {
   // ---- overview ----
 
   async overview(): Promise<DtOverview> {
-    const [watchlist, latestRun, activeParams, model, pendingProposals, review, analyzeBusy, backtestBusy] = await Promise.all([
+    const [watchlist, latestRun, activeParams, model, planner, pendingProposals, review, analyzeBusy, backtestBusy] = await Promise.all([
       this.watchlist(),
       this.runs.findOne({ where: { status: 'done' }, order: { date: 'DESC', createdAt: 'DESC' } }),
       this.activeParams(),
       this.model(),
+      this.planner(),
       this.proposals.count({ where: { status: 'pending' } }),
       this.reviewState(),
       this.runs.exist({ where: { status: In(OPEN) } }),
@@ -74,6 +77,7 @@ export class DaytradingService {
       pendingProposals,
       activeParams,
       model,
+      planner,
       apiKeyConfigured: this.ai.apiKeyConfigured(),
       cronEnabled: this.env.DAYTRADING_CRON,
       busy: { analyze: analyzeBusy, backtest: backtestBusy, review: !!review && OPEN.includes(review.status) },
@@ -236,9 +240,17 @@ export class DaytradingService {
     return parsed.success ? parsed.data : DEFAULT_MODEL;
   }
 
-  async setModel(model: ApiModel) {
-    await this.settings.upsert({ key: 'model', value: model }, ['key']);
-    return { model };
+  /** Who makes the daily plan; Claude unless switched to the rules. */
+  async planner(): Promise<DtPlanner> {
+    const row = await this.settings.findOneBy({ key: 'planner' });
+    const parsed = DtPlanner.safeParse(row?.value);
+    return parsed.success ? parsed.data : 'claude';
+  }
+
+  async saveSettings(dto: DtSettingsInput) {
+    if (dto.model) await this.settings.upsert({ key: 'model', value: dto.model }, ['key']);
+    if (dto.planner) await this.settings.upsert({ key: 'planner', value: dto.planner }, ['key']);
+    return { model: await this.model(), planner: await this.planner() };
   }
 
   async reviewState(): Promise<ReviewState | null> {

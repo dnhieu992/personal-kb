@@ -60,4 +60,17 @@ describe('BinanceClient', () => {
     expect((await client([{ status: 200, body: halted }]).symbolInfo('ETHUSDT'))?.trading).toBe(false);
     expect(await client([{ status: 400, body: { code: -1121, msg: 'Invalid symbol.' } }]).symbolInfo('NOPEUSDT')).toBeNull();
   });
+
+  it('24h ticker and order book as numbers', async () => {
+    const calls: Call[] = [];
+    const t = await client(
+      [{ status: 200, body: { symbol: 'ETHUSDT', lastPrice: '1515.79', priceChangePercent: '-1.25', highPrice: '1550', lowPrice: '1490.5', quoteVolume: '598515307.1', bidPrice: '1515.78', askPrice: '1515.8' } }],
+      calls,
+    ).ticker24h('ETHUSDT');
+    expect(t).toEqual({ symbol: 'ETHUSDT', last: 1515.79, changePct: -1.25, high: 1550, low: 1490.5, quoteVolume: 598515307.1, bid: 1515.78, ask: 1515.8 });
+    expect(calls[0].url).toBe('https://b.test/api/v3/ticker/24hr?symbol=ETHUSDT');
+    const d = await client([{ status: 200, body: { bids: [['1515.78', '2.5']], asks: [['1515.8', '1']] } }], calls).depth('ETHUSDT', 20);
+    expect(d).toEqual({ bids: [[1515.78, 2.5]], asks: [[1515.8, 1]] });
+    expect(calls[1].url).toBe('https://b.test/api/v3/depth?symbol=ETHUSDT&limit=20');
+  });
 });

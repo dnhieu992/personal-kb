@@ -35,6 +35,7 @@ function fakeBinance(rangeCandles: Candle[] = []) {
       return shift(s === 'SOLUSDT' ? breakoutH1() : pullbackH1()).map((c) => ({ ...c, quoteVolume: 5e6 }));
     },
     range: async () => rangeCandles,
+    ticker24h: async (s: string) => ({ symbol: s, last: s === 'ETHUSDT' ? 100 : 50, changePct: 0, high: 0, low: 0, quoteVolume: 0, bid: 0, ask: 0 }),
   };
 }
 
@@ -43,13 +44,17 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
   let drop: () => Promise<void>;
   let review: { decisions: { symbol: string; decision: 'keep' | 'skip'; rationale: string }[] } | null;
   let calls: number;
+  let planAnswer: unknown = null;
+  let lastAsk: any = null;
 
   const make = (binance = fakeBinance()) => {
     const ai = {
-      apiKeyConfigured: () => review !== null,
+      apiKeyConfigured: () => review !== null || planAnswer !== null,
       creditRemaining: async () => null,
-      askApi: async () => {
+      askApi: async (o: any) => {
         calls++;
+        lastAsk = o;
+        if (o.purpose === 'daily-plan') return { data: planAnswer, text: '', model: 'claude-opus-5-5', usage: {}, costUsd: 0.31 };
         return { data: { overview: 'Thị trường tích cực.', decisions: review!.decisions }, text: '', model: 'claude-opus-5-5', usage: {}, costUsd: 0.0421 };
       },
     };
@@ -68,9 +73,12 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     ({ ds, drop } = await freshDb(ENTITIES));
     for (const s of ['ETHUSDT', 'SOLUSDT', 'ADAUSDT']) await ds.getRepository(DtWatchlistEntity).insert({ symbol: s, enabled: true, addedAt: new Date() });
   });
-  beforeEach(() => {
+  beforeEach(async () => {
     review = null;
+    planAnswer = null;
     calls = 0;
+    // the rule tests below run with planner = rules; the Claude planner has its own tests
+    await make().svc.saveSettings({ planner: 'rules' });
   });
   afterAll(async () => drop?.());
 
@@ -140,6 +148,43 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     await runner.onApplicationBootstrap();
     expect(await ds.getRepository(DtRunEntity).findOneByOrFail({ id })).toMatchObject({ status: 'failed', error: expect.stringMatching(/restart/) });
     expect((await svc.reviewState())?.status).toBe('failed');
+  });
+
+  it('planner = claude: refused without a key; with one, Claude plans from tools and the code checks each plan', async () => {
+    const { runner, svc } = make();
+    await svc.saveSettings({ planner: 'claude' });
+    await expect(runner.startAnalysis()).rejects.toThrow(/ANTHROPIC_API_KEY/);
+
+    planAnswer = {
+      overview: 'BTC đi ngang.',
+      plans: [
+        { symbol: 'ETHUSDT', entry: 97.123, take_profit: 103.456, stop_loss: 95.009, confidence: 'high', rationale: 'Hỗ trợ 97 giữ ba lần.' },
+        { symbol: 'SOLUSDT', entry: 60, take_profit: 70, stop_loss: 55, confidence: 'low', rationale: 'Entry trên giá.' },
+      ],
+    };
+    const before = Date.now();
+    const id = await newRun();
+    await runner.analyzeRun(id);
+    expect(await ds.getRepository(DtRunEntity).findOneByOrFail({ id })).toMatchObject({ status: 'done', overview: 'BTC đi ngang.', model: 'claude-opus-5-5', costUsd: 0.31, error: null });
+    expect(lastAsk).toMatchObject({ purpose: 'daily-plan', effort: 'high' });
+    expect(lastAsk.tools.map((t: { name: string }) => t.name)).toEqual(['get_candles', 'get_ticker', 'get_order_book']);
+    for (const c of ['ADAUSDT', 'ETHUSDT', 'SOLUSDT']) expect(lastAsk.user).toMatch(new RegExp(`Watchlist: .*${c}`));
+    expect(await lastAsk.tools[0].run({ symbol: 'ETHUSDT', interval: '1d', limit: 50 })).toContain('ETHUSDT 1d');
+
+    const plans = await ds.getRepository(DtPlanEntity).find({ where: { runId: id }, order: { symbol: 'ASC' } });
+    expect(plans.map((p) => [p.symbol, p.verdict, p.setup, p.reason])).toEqual([
+      ['ADAUSDT', 'no_trade', null, 'invalid'],
+      ['ETHUSDT', 'long', 'claude', 'setup'],
+      ['SOLUSDT', 'no_trade', null, 'invalid'],
+    ]);
+    const eth = plans[1];
+    expect([eth.entry, eth.tp, eth.sl]).toEqual([97.12, 103.45, 95]);
+    expect(eth.rationale).toBe('Hỗ trợ 97 giữ ba lần.');
+    expect(eth.indicators).toMatchObject({ price: 100, confidence: 3 });
+    expect(eth.validFrom.getTime()).toBeGreaterThanOrEqual(before);
+    expect(eth.validTo.getTime() - eth.validFrom.getTime()).toBe(24 * 3_600_000);
+    expect(plans[2].rationale).toMatch(/cao hơn giá hiện tại/);
+    await ds.getRepository(DtRunEntity).delete({ id });
   });
 
   it('refuses a second analysis while one is open', async () => {

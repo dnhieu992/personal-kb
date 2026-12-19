@@ -21,6 +21,7 @@ import {
   ReviewOutput,
   reviewPrompt,
 } from './daytrading.prompts';
+import { checkPlans, marketTools, PLAN_SCHEMA, PlanOutput, plannerPrompt, PLANNER_SYSTEM, type CheckedPlan } from './daytrading.planner';
 import { DaytradingService, journalRow } from './daytrading.service';
 import { backtest, CoinHistory, History, metrics, tune } from './domain/backtest';
 import { gradePlan } from './domain/grading';
@@ -99,6 +100,11 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
   async startAnalysis() {
     if (await this.runs.exist({ where: { status: In(['queued', 'running']) } })) throw new ConflictException('An analysis is already running.');
     if (!(await this.service.enabledSymbols()).length) throw new ConflictException('Add at least one coin to the watchlist first.');
+    if ((await this.service.planner()) === 'claude') {
+      if (!this.ai.apiKeyConfigured()) throw new ServiceUnavailableException('Claude planning needs ANTHROPIC_API_KEY on the server. Add it, or switch the planner to Rules.');
+      const remaining = await this.ai.creditRemaining();
+      if (remaining !== null && remaining <= 0) throw new ConflictException('AI credit is used up. Add a top-up on the AI credit page, or switch the planner to Rules.');
+    }
     const run = this.runs.create({
       id: newId(),
       date: utcDateKey(decisionTime(Date.now())),
@@ -164,6 +170,106 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
   }
 
   private async plan(run: DtRunEntity) {
+    if ((await this.service.planner()) === 'claude') return this.claudePlan(run);
+    return this.rulesPlan(run);
+  }
+
+  /** Claude reads raw prices through tools and writes one limit buy per coin; the code checks and stores them. */
+  private async claudePlan(run: DtRunEntity) {
+    const active = await this.service.activeParams();
+    const symbols = await this.service.enabledSymbols();
+    const fee = active.params.feePct;
+    const started = Date.now();
+    const recent = await this.plans.find({ where: { setup: 'claude', gradedAt: Not(IsNull()) }, order: { validFrom: 'DESC' }, take: 30 });
+    const j = await this.service.journal();
+    const res = await this.ai.askApi<unknown>({
+      module: 'daytrading',
+      purpose: 'daily-plan',
+      model: await this.service.model(),
+      system: PLANNER_SYSTEM,
+      user: plannerPrompt({
+        now: started,
+        symbols,
+        feePct: fee,
+        stats: j.overall.plans ? journalText(j) : '',
+        recent: recent.map(
+          (p) =>
+            `- ${p.validFrom.toISOString().slice(0, 10)} ${p.symbol}: entry ${p.entry}, TP ${p.tp}, SL ${p.sl}, confidence ${p.indicators?.confidence ?? '?'} → ${p.outcome}${p.rMultiple !== null ? ` ${p.rMultiple > 0 ? '+' : ''}${p.rMultiple}R` : ''}`,
+        ),
+        memory: (await this.service.memory()).body,
+      }),
+      schema: PLAN_SCHEMA,
+      tools: marketTools(this.binance),
+      webSearches: 3,
+      effort: 'high',
+      maxTokens: 16_000,
+    });
+    const output = PlanOutput.parse(res.data);
+
+    // check against the price when the plan is stored: it is valid from now for 24 hours
+    const at = Date.now();
+    const quotes = new Map<string, { price: number; tickSize: number }>();
+    for (const s of symbols) {
+      try {
+        const [t, info] = await Promise.all([this.binance.ticker24h(s), this.binance.symbolInfo(s)]);
+        if (info) quotes.set(s, { price: t.last, tickSize: info.tickSize });
+      } catch (e) {
+        this.logger.warn(`${s}: no price to check the plan (${msg(e)})`);
+      }
+    }
+    const [btcD1, btcH4] = await Promise.all([this.binance.last('BTCUSDT', '1d', WINDOW.d1, at), this.binance.last('BTCUSDT', '4h', WINDOW.h4, at)]);
+    const btcDown = btcDowntrend({ d1: btcD1, h4: btcH4 }, at);
+    const checked = checkPlans(output, symbols, quotes, fee);
+    await this.store(run, checked, { at, paramsVersion: active.version, btcDown, overview: output.overview, model: res.model, costUsd: res.costUsd, error: null });
+  }
+
+  /** Stores a run's plans (replacing earlier runs of the same day) and closes the run. */
+  private async store(
+    run: DtRunEntity,
+    plans: (CheckedPlan & { claudeDecision?: 'keep' | 'skip' | null })[],
+    r: { at: number; paramsVersion: number; btcDown: boolean; overview: string; model: string | null; costUsd: number | null; error: string | null },
+  ) {
+    await this.runs.manager.transaction(async (m) => {
+      await m.delete(DtPlanEntity, { runId: run.id });
+      const rows = plans.map(({ draft: d, rationale, claudeDecision }) =>
+        m.create(DtPlanEntity, {
+          id: newId(),
+          runId: run.id,
+          symbol: d.symbol,
+          verdict: d.verdict,
+          setup: d.setup,
+          entry: d.entry,
+          tp: d.tp,
+          sl: d.sl,
+          rr: d.rr,
+          reason: d.reason,
+          indicators: d.indicators,
+          rationale,
+          claudeDecision: claudeDecision ?? null,
+          paramsVersion: r.paramsVersion,
+          btcDowntrend: r.btcDown,
+          validFrom: new Date(r.at),
+          validTo: new Date(r.at + DAY_MS),
+          outcome: null,
+          filledAt: null,
+          exitPrice: null,
+          rMultiple: null,
+          gradedAt: null,
+        }),
+      );
+      if (rows.length) await m.insert(DtPlanEntity, rows);
+      await m.update(
+        DtRunEntity,
+        { id: run.id },
+        { status: 'done', paramsVersion: r.paramsVersion, btcDowntrend: r.btcDown, overview: r.overview, model: r.model, costUsd: r.costUsd, error: r.error, finishedAt: new Date() },
+      );
+      // a new run of the same day replaces the earlier ones (their plans go with them)
+      await m.query('DELETE FROM dt_run WHERE date = ? AND id <> ? AND status IN (?, ?)', [run.date, run.id, 'done', 'failed']);
+    });
+  }
+
+  /** The indicator rules (planner = rules), with Claude's keep / skip review when there is a key. */
+  private async rulesPlan(run: DtRunEntity) {
     const at = Date.parse(`${run.date}T00:00:00Z`);
     const active = await this.service.activeParams();
     const symbols = await this.service.enabledSymbols();
@@ -183,53 +289,14 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
     const review = await this.review(run.date, btcDown, drafts);
     const decisions = review.output ? applyReview(drafts, review.output) : new Map<string, { decision: 'keep' | 'skip'; rationale: string }>();
 
-    await this.runs.manager.transaction(async (m) => {
-      await m.delete(DtPlanEntity, { runId: run.id });
-      const rows = drafts.map((d) => {
+    await this.store(
+      run,
+      drafts.map((d) => {
         const c = decisions.get(d.symbol);
-        return m.create(DtPlanEntity, {
-          id: newId(),
-          runId: run.id,
-          symbol: d.symbol,
-          verdict: d.verdict,
-          setup: d.setup,
-          entry: d.entry,
-          tp: d.tp,
-          sl: d.sl,
-          rr: d.rr,
-          reason: d.reason,
-          indicators: d.indicators,
-          rationale: c?.rationale || planText(d),
-          claudeDecision: c?.decision ?? null,
-          paramsVersion: active.version,
-          btcDowntrend: btcDown,
-          validFrom: new Date(at),
-          validTo: new Date(at + DAY_MS),
-          outcome: null,
-          filledAt: null,
-          exitPrice: null,
-          rMultiple: null,
-          gradedAt: null,
-        });
-      });
-      if (rows.length) await m.insert(DtPlanEntity, rows);
-      await m.update(
-        DtRunEntity,
-        { id: run.id },
-        {
-          status: 'done',
-          paramsVersion: active.version,
-          btcDowntrend: btcDown,
-          overview: review.overview,
-          model: review.model,
-          costUsd: review.costUsd,
-          error: review.error,
-          finishedAt: new Date(),
-        },
-      );
-      // a new run of the same day replaces the earlier ones (their plans go with them)
-      await m.query('DELETE FROM dt_run WHERE date = ? AND id <> ? AND status IN (?, ?)', [run.date, run.id, 'done', 'failed']);
-    });
+        return { draft: d, rationale: c?.rationale || planText(d), claudeDecision: c?.decision ?? null };
+      }),
+      { at, paramsVersion: active.version, btcDown, overview: review.overview, model: review.model, costUsd: review.costUsd, error: review.error },
+    );
   }
 
   /** Claude reviews the long candidates (keep / skip). Code-only when there is no key, no credit, or nothing to review. */

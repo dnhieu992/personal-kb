@@ -8,6 +8,7 @@ import { addUsage, TokenUsage, ZERO_USAGE } from '@pkb/contracts';
 import { DataSource } from 'typeorm';
 import { newId } from '../database/ids';
 import { responseCost } from './ai-api-cost';
+import { ClientTool, LoopResponse, runToolLoop } from './ai-api-loop';
 import { AiCallEntity } from './ai-call.entity';
 
 /**
@@ -58,6 +59,10 @@ export interface AskApiOptions {
   schema: Record<string, unknown>;
   /** Let Claude search the web (server tool, $10 per 1,000 searches) at most this many times. */
   webSearches?: number;
+  /** Tools that run in this process (e.g. market data). With tools, the growing conversation is prompt-cached. */
+  tools?: ClientTool[];
+  /** Model calls allowed before giving up (default 6, or 24 with tools). */
+  maxRounds?: number;
   effort?: Effort;
   maxTokens?: number;
   timeoutMs?: number;
@@ -81,6 +86,7 @@ export class AiCreditExhausted extends HttpException {
 
 const FALLBACK_MODELS = /^claude-(opus|sonnet)-5-5/;
 const MAX_API_ROUNDS = 6;
+const MAX_TOOL_ROUNDS = 24;
 
 // ESM-only package in a CommonJS build: keep it a real dynamic import.
 const importEsm = new Function('s', 'return import(s)') as (
@@ -187,8 +193,10 @@ export class AiGateway {
 
   private async runApi<T>(opts: AskApiOptions, onUsage: (u: TokenUsage, costUsd: number) => void): Promise<AskApiResult<T>> {
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: opts.timeoutMs ?? 10 * 60_000, maxRetries: 2 });
+    const clientTools = opts.tools ?? [];
     const tools: Anthropic.Beta.BetaToolUnion[] = [
       ...(opts.webSearches ? [{ type: 'web_search_20260318' as const, name: 'web_search' as const, max_uses: opts.webSearches }] : []),
+      ...clientTools.map((t) => ({ name: t.name, description: t.description, strict: true, input_schema: t.inputSchema as Anthropic.Beta.BetaTool.InputSchema })),
       {
         name: 'submit',
         description: 'Hand in your final answer. Call it exactly once, when you are done.',
@@ -197,38 +205,36 @@ export class AiGateway {
       },
     ];
     const fallback = FALLBACK_MODELS.test(opts.model);
-    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: opts.user }];
     let usage = ZERO_USAGE;
     let cost = 0;
-    let text = '';
-    let served = opts.model;
-    for (let round = 0; round < MAX_API_ROUNDS; round++) {
-      const res = await client.beta.messages.create({
-        model: opts.model,
-        max_tokens: opts.maxTokens ?? 16_000,
-        system: opts.system,
-        messages,
-        tools,
-        tool_choice: { type: 'auto' },
-        ...(opts.effort ? { output_config: { effort: opts.effort } } : {}),
-        ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-      });
-      const c = responseCost(opts.model, res.usage);
-      if (c.unpriced.length) this.logger.warn(`No price for ${c.unpriced.join(', ')}: counted as $0`);
-      usage = addUsage(usage, c.usage);
-      cost += c.costUsd;
-      onUsage(c.usage, c.costUsd);
-      served = res.model;
-      for (const b of res.content) if (b.type === 'text') text += b.text;
-      if (res.stop_reason === 'refusal') throw new Error('the model declined this request');
-      const submit = res.content.find((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use' && b.name === 'submit');
-      if (submit) return { data: submit.input as T, text, model: served, usage, costUsd: cost };
-      if (res.stop_reason === 'max_tokens') throw new Error('the answer hit max_tokens before it was submitted');
-      messages.push({ role: 'assistant', content: res.content });
-      // pause_turn: the server resumes the paused server-tool turn from the unchanged assistant message.
-      if (res.stop_reason !== 'pause_turn') messages.push({ role: 'user', content: 'Call the submit tool now with your final answer.' });
-    }
-    throw new Error(`no answer after ${MAX_API_ROUNDS} rounds`);
+    const r = await runToolLoop<T>(
+      async (messages) =>
+        (await client.beta.messages.create({
+          model: opts.model,
+          max_tokens: opts.maxTokens ?? 16_000,
+          system: opts.system,
+          messages: messages as Anthropic.Beta.BetaMessageParam[],
+          tools,
+          tool_choice: { type: 'auto' },
+          // tool loops resend the whole conversation each round: cache it (automatic breakpoint on the last block)
+          ...(clientTools.length ? { cache_control: { type: 'ephemeral' as const } } : {}),
+          ...(opts.effort ? { output_config: { effort: opts.effort } } : {}),
+          ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+        })) as unknown as LoopResponse,
+      {
+        user: opts.user,
+        maxRounds: opts.maxRounds ?? (clientTools.length ? MAX_TOOL_ROUNDS : MAX_API_ROUNDS),
+        tools: clientTools,
+        onResponse: (res) => {
+          const c = responseCost(opts.model, res.usage as Anthropic.Beta.BetaUsage);
+          if (c.unpriced.length) this.logger.warn(`No price for ${c.unpriced.join(', ')}: counted as $0`);
+          usage = addUsage(usage, c.usage);
+          cost += c.costUsd;
+          onUsage(c.usage, c.costUsd);
+        },
+      },
+    );
+    return { data: r.data, text: r.text, model: r.model, usage, costUsd: cost };
   }
 
   private acquire(): Promise<void> {

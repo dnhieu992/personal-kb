@@ -1,5 +1,6 @@
 import type {
   ApiModel,
+  DtPlanner,
   DtBacktest,
   DtJournal,
   DtMemory,
@@ -33,6 +34,7 @@ export const dtApi = {
   memory: () => http.get<DtMemory>('/daytrading/memory'),
   saveMemory: (body: string) => http.put<DtMemory>('/daytrading/memory', { body }),
   setModel: (model: ApiModel) => http.put('/daytrading/settings', { model }),
+  setPlanner: (planner: DtPlanner) => http.put('/daytrading/settings', { planner }),
 };
 
 export const dtKeys = {

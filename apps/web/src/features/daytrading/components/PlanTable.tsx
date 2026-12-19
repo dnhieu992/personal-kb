@@ -18,9 +18,16 @@ const REASON: Record<string, string> = {
   rr: 'R:R too low',
   disabled: 'Setup off',
   no_data: 'No data',
+  invalid: 'Invalid plan',
 };
 
-const SETUP: Record<string, string> = { pullback: 'Pullback', breakout_retest: 'Breakout retest', daily_limit: 'Daily limit' };
+const CONFIDENCE: Record<number, { label: string; tone: string }> = {
+  1: { label: 'Low confidence', tone: 'tone-orange' },
+  2: { label: 'Medium confidence', tone: 'tone-sky' },
+  3: { label: 'High confidence', tone: 'tone-green' },
+};
+
+const SETUP: Record<string, string> = { pullback: 'Pullback', breakout_retest: 'Breakout retest', daily_limit: 'Daily limit', claude: 'Claude plan' };
 
 export function OutcomeChip({ plan }: { plan: DtPlan }) {
   if (plan.verdict !== 'long') return null;
@@ -60,7 +67,9 @@ export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boo
                     <p className="mt-1 max-w-md text-xs text-fg-muted">{p.rationale}</p>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
-                    {p.setup === 'daily_limit' ? (
+                    {p.setup === 'claude' ? (
+                      <span className="chip tone-accent">{SETUP.claude}</span>
+                    ) : p.setup === 'daily_limit' ? (
                       <>
                         <span className="chip tone-amber">{SETUP.daily_limit}</span>
                         {REASON[p.reason] && <p className="mt-1 text-2xs text-fg-subtle">Waived: {REASON[p.reason]}</p>}
@@ -76,7 +85,10 @@ export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boo
                   <td className="px-4 py-3">
                     {p.claudeDecision === 'keep' && <span className="chip tone-green">Keep</span>}
                     {p.claudeDecision === 'skip' && <span className="chip tone-orange">Skip</span>}
-                    {p.claudeDecision === null && <span className="chip tone-gray">Rules only</span>}
+                    {p.claudeDecision === null && p.setup === 'claude' && CONFIDENCE[p.indicators.confidence] && (
+                      <span className={cx('chip whitespace-nowrap', CONFIDENCE[p.indicators.confidence].tone)}>{CONFIDENCE[p.indicators.confidence].label}</span>
+                    )}
+                    {p.claudeDecision === null && p.setup !== 'claude' && <span className="chip tone-gray">Rules only</span>}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3">
                     <OutcomeChip plan={p} />

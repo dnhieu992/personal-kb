@@ -37,6 +37,22 @@ Ngày 2026-12-18. Chuyển từ bản thiết kế viết cho studio-hq (`studio
   - trang `(app)/day-trading`, `(app)/ai-credit`;
   - hai mục mới trong nhóm Finance của sidebar.
 
+## Planner = Claude (mặc định từ 2026-12-19)
+
+Bạn đã thử nhiều bộ quy tắc chỉ báo và backtest đủ kiểu mà không hiệu quả, nên kế hoạch hằng ngày giờ do **Claude tự lập từ giá thô** (`dt_setting.planner = claude`). Bộ quy tắc bên dưới vẫn còn, chọn "Planner: indicator rules" để dùng lại.
+
+- **Tool phía client** (`daytrading.planner.ts`), chạy trong vòng lặp tool của `AiGateway.askApi`:
+  - `get_candles`: nến đã đóng 15m/1h/4h/1d/1w, 10–300 cây, CSV;
+  - `get_ticker`: giá cuối, bid/ask, 24h;
+  - `get_order_book`: sổ lệnh.
+  - Kèm web search tối đa 3 lần. Cuộc hội thoại được prompt-cache vì mỗi vòng gửi lại toàn bộ dữ liệu nến.
+- **Claude trả về** cho mỗi coin một lệnh mua limit: entry, TP, SL, độ tin cậy (low/medium/high) và lý do tiếng Việt. Prompt cấm dựng kế hoạch bằng ngưỡng chỉ báo, yêu cầu đọc price action (cấu trúc, hỗ trợ/kháng cự, range, breakout, volume, BTC).
+- **Code chỉ kiểm tra:** SL < entry < TP; entry không cao hơn giá hiện tại quá 0,5% và không thấp hơn quá 30%; làm tròn theo `tickSize`; tính R:R sau phí. Sai thì kế hoạch thành `no_trade`, lý do `invalid`, kèm con số Claude đề xuất.
+- **Hiệu lực** 24h kể từ lúc lưu (không phải 00:00 UTC), vì Claude dùng giá tại thời điểm chạy.
+- **Học từ kết quả:** prompt gồm thống kê Journal, 30 kế hoạch Claude gần nhất đã chấm (kết quả, R) và notebook.
+- **Không backtest được:** Claude biết giá quá khứ, nên kế hoạch của Claude chỉ được đánh giá bằng Journal theo ngày thật. Tab Backtest chỉ áp dụng cho bộ quy tắc.
+- **Cần `ANTHROPIC_API_KEY`:** thiếu key hoặc hết credit thì nút Run analysis báo lỗi ngay, không tạo lượt chạy.
+
 ## Phương pháp (tham số mặc định, lưu thành phiên bản trong `dt_params`)
 
 1. **BTC giảm thì cả watchlist No trade.** BTC coi là giảm khi giá đóng ngày < EMA50 ngày và EMA20 4h < EMA50 4h.
@@ -102,3 +118,5 @@ Ngày 2026-12-18. Chuyển từ bản thiết kế viết cho studio-hq (`studio
 - **Claude bỏ sót một ứng viên** thì ứng viên đó được tính là "Rules only" (giữ lệnh).
 - **Bài học và đề xuất tắt setup** chỉ giữ khi nhóm tương ứng trong nhật ký có ít nhất 20 lệnh khớp (tự đếm lại, không tin số Claude ghi).
 - **Lệnh hằng ngày không qua Claude duyệt** và hiện "Rules only". Lý do: bạn yêu cầu ngày nào cũng có lệnh; nếu Claude được bỏ thì yêu cầu đó không còn đảm bảo. Journal tách riêng setup `daily_limit` để so với các setup đạt chuẩn. Nếu sai: những ngày xấu (như khi BTC giảm) vẫn có lệnh mà không ai chặn.
+- **Planner Claude: entry nhích trên giá tối đa 0,5% vẫn nhận** (giá có thể đã giảm trong vài phút Claude phân tích; lệnh đó khớp ngay). Xa hơn thì loại. Nếu sai: vài lệnh thực chất là mua ngay.
+- **Planner Claude: effort high, tối đa 24 vòng gọi model, nến tối đa 300 cây mỗi lần gọi tool.** Nếu sai: tốn hơn hoặc thiếu dữ liệu; chỉnh trong `daytrading.runner.ts` / `daytrading.planner.ts`.

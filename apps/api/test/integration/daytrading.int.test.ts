@@ -146,9 +146,12 @@ describe.skipIf(!IT_URL)('day trading on MySQL 8', () => {
     expect(await ai.creditRemaining()).toBeCloseTo(48.25, 4);
   });
 
-  it('settings: model defaults to Opus 5.5 and can be changed', async () => {
+  it('settings: model defaults to Opus 5.5, planner to Claude; each can be changed alone', async () => {
     expect(await svc.model()).toBe('claude-opus-5-5');
-    await svc.setModel('claude-sonnet-5-5');
-    expect(await svc.model()).toBe('claude-sonnet-5-5');
+    expect(await svc.planner()).toBe('claude');
+    expect(await svc.saveSettings({ model: 'claude-sonnet-5-5' })).toEqual({ model: 'claude-sonnet-5-5', planner: 'claude' });
+    expect(await svc.saveSettings({ planner: 'rules' })).toEqual({ model: 'claude-sonnet-5-5', planner: 'rules' });
+    expect((await svc.overview()).planner).toBe('rules');
+    await svc.saveSettings({ planner: 'claude' });
   });
 });

@@ -118,6 +118,6 @@ export class DaytradingController {
 
   @Put('settings')
   settings(@Body(new ZodPipe(DtSettingsInput)) dto: DtSettingsInput) {
-    return this.service.setModel(dto.model);
+    return this.service.saveSettings(dto);
   }
 }

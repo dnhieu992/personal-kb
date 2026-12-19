@@ -1,6 +1,6 @@
 'use client';
 
-import { API_MODELS, type ApiModel } from '@pkb/contracts';
+import { API_MODELS, type ApiModel, type DtPlanner } from '@pkb/contracts';
 import Link from 'next/link';
 import { useState } from 'react';
 import { formatCost } from '@/features/ai-credit/api';
@@ -15,18 +15,27 @@ import { Button, cx, Select } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toast';
 
 /**
- * Finance → Day Trading: a daily dry-run plan of limit buys for the watchlist (rules + Claude review),
- * graded the next day. Nothing here places an order.
+ * Finance → Day Trading: a daily dry-run plan of limit buys for the watchlist, made by Claude from raw
+ * prices (or by the indicator rules), graded on what the market did. Nothing here places an order.
  */
 
 type Tab = 'today' | 'watchlist' | 'journal' | 'backtest' | 'proposals' | 'memory';
 const MODEL_LABEL: Record<ApiModel, string> = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
+
+const VN = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+/** "19/12 10:24 → 20/12 10:24 (Vietnam time)" */
+function validity(from?: string, to?: string): string | null {
+  if (!from || !to) return null;
+  return `${VN.format(new Date(from))} → ${VN.format(new Date(to))} (Vietnam time)`;
+}
 
 export default function DayTradingPage() {
   const q = useDtOverview();
   const [tab, setTab] = useState<Tab>('today');
   const run = useDtMutation(dtApi.run);
   const setModel = useDtMutation(dtApi.setModel);
+  const setPlanner = useDtMutation(dtApi.setPlanner);
   const o = q.data;
 
   const tabs: [Tab, string][] = [
@@ -46,10 +55,14 @@ export default function DayTradingPage() {
             Day Trading <span className="chip tone-amber">Dry run · not financial advice</span>
           </span>
         }
-        description="A daily plan of limit buys for your watchlist, made by fixed rules and reviewed by Claude, then graded on what the market actually did. No exchange keys, no orders."
+        description="A daily plan of limit buys for your watchlist: Claude reads the raw prices itself and sets entry, take profit and stop loss; every plan is graded on what the market actually did. No exchange keys, no orders."
         actions={
           o && (
             <>
+              <Select value={o.planner} onChange={(e) => setPlanner.mutate(e.target.value as DtPlanner, { onError: (err) => toast(errorMessage(err), 'error') })} aria-label="Who makes the plan">
+                <option value="claude">Planner: Claude</option>
+                <option value="rules">Planner: indicator rules</option>
+              </Select>
               <Select value={o.model} onChange={(e) => setModel.mutate(e.target.value as ApiModel, { onError: (err) => toast(errorMessage(err), 'error') })} aria-label="Claude model">
                 {API_MODELS.map((m) => (
                   <option key={m} value={m}>
@@ -76,7 +89,9 @@ export default function DayTradingPage() {
       ) : (
         <div className="space-y-6">
           <div className="flex flex-wrap gap-2 text-xs">
-            <span className={cx('chip', o.apiKeyConfigured ? 'tone-green' : 'tone-orange')}>{o.apiKeyConfigured ? 'API key set' : 'No API key: rules only'}</span>
+            <span className={cx('chip', o.apiKeyConfigured ? 'tone-green' : 'tone-orange')}>
+              {o.apiKeyConfigured ? 'API key set' : o.planner === 'claude' ? 'No API key: Claude cannot plan yet' : 'No API key: rules only'}
+            </span>
             <span className="chip tone-gray">{o.cronEnabled ? 'Daily run on (07:05)' : 'Daily run off: manual'}</span>
             <span className="chip tone-gray">Params v{o.activeParams.version}</span>
             <Link href="/ai-credit" className="chip tone-accent hover:opacity-80">
@@ -106,7 +121,9 @@ export default function DayTradingPage() {
               <div className="space-y-4">
                 <div className="card p-4">
                   <p className="text-[13px] text-fg-muted">
-                    Plan for {o.latestRun.date} (00:00–24:00 UTC, 07:00 → 07:00 Vietnam) · params v{o.latestRun.paramsVersion} · {o.latestRun.model ? `${o.latestRun.model}, ${formatCost(o.latestRun.costUsd)}` : 'rules only'}
+                    Plan valid {validity(o.plans[0]?.validFrom, o.plans[0]?.validTo) ?? o.latestRun.date} ·{' '}
+                    {o.plans.some((p) => p.setup === 'claude') ? 'made by Claude' : `rules, params v${o.latestRun.paramsVersion}`} ·{' '}
+                    {o.latestRun.model ? `${o.latestRun.model}, ${formatCost(o.latestRun.costUsd)}` : 'no Claude call'}
                   </p>
                   {o.latestRun.overview && <p className="mt-2 text-sm">{o.latestRun.overview}</p>}
                   {o.latestRun.error && <p className="mt-2 text-xs text-warning-text">{o.latestRun.error}</p>}

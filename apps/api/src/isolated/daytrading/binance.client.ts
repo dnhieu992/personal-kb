@@ -1,8 +1,8 @@
 import type { Candle } from './domain/types';
 
-export type Interval = '1m' | '15m' | '1h' | '4h' | '1d';
+export type Interval = '1m' | '15m' | '1h' | '4h' | '1d' | '1w';
 
-const INTERVAL_MS: Record<Interval, number> = { '1m': 60_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000 };
+const INTERVAL_MS: Record<Interval, number> = { '1m': 60_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000, '1w': 604_800_000 };
 const PAGE = 1000;
 const WAITS = [500, 1500];
 
@@ -88,6 +88,28 @@ export class BinanceClient {
       start = page[page.length - 1].openTime + INTERVAL_MS[interval];
     }
     return out;
+  }
+
+  /** 24h rolling stats with the best bid / ask. */
+  async ticker24h(symbol: string): Promise<{ symbol: string; last: number; changePct: number; high: number; low: number; quoteVolume: number; bid: number; ask: number }> {
+    const t = await this.get<Record<string, string>>(`/api/v3/ticker/24hr?symbol=${encodeURIComponent(symbol)}`, symbol);
+    return {
+      symbol,
+      last: Number(t.lastPrice),
+      changePct: Number(t.priceChangePercent),
+      high: Number(t.highPrice),
+      low: Number(t.lowPrice),
+      quoteVolume: Number(t.quoteVolume),
+      bid: Number(t.bidPrice),
+      ask: Number(t.askPrice),
+    };
+  }
+
+  /** Order book: the best `limit` levels per side, [price, quantity]. */
+  async depth(symbol: string, limit: number): Promise<{ bids: [number, number][]; asks: [number, number][] }> {
+    const d = await this.get<{ bids: string[][]; asks: string[][] }>(`/api/v3/depth?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, symbol);
+    const num = (rows: string[][]) => rows.map(([p, q]) => [Number(p), Number(q)] as [number, number]);
+    return { bids: num(d.bids), asks: num(d.asks) };
   }
 
   /** Price tick size and trading status; null when Binance does not know the symbol. */
