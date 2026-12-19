@@ -212,6 +212,13 @@ export function PlaceOrderDialog({
             The exchange is not connected: set BINGX_API_KEY and
             BINGX_API_SECRET on the server.
           </Alert>
+        ) : cap != null && cap > 0 && left != null && left <= 0 ? (
+          <Alert>
+            No room for another order: &ldquo;Most USDT in open orders&rdquo; is{" "}
+            {usdt(setup.data?.global.maxOpenUsdt ?? 0)} and{" "}
+            {usdt(exchange.data?.openUsdt ?? 0)} is already in open orders.
+            Raise it in Setup &rarr; Order size &middot; global.
+          </Alert>
         ) : cap === 0 ? (
           <Alert>
             Orders are off for {RISK[signal.risk].label.toLowerCase()} signals

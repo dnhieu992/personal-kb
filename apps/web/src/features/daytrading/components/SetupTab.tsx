@@ -126,6 +126,12 @@ function GlobalSizes() {
               onChange={(e) => setMax(e.target.value)}
               className="w-40 text-right tabular-nums"
             />
+            {maxN === 0 && gRow && LEVELS.some((k) => gRow[k] > 0) && (
+              <span className="block text-xs text-danger-text">
+                0 blocks every order: set the total USDT you allow in open
+                orders.
+              </span>
+            )}
           </label>
           <Button
             variant="primary"
