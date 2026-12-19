@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DtAgentSignals } from '@pkb/contracts';
-import { BinanceError, type ExOrder, type ExOrderList } from '../../src/isolated/daytrading/binance-trade.client';
+import { ExchangeError as BinanceError, type ExOrder, type ExOrderList } from '../../src/isolated/daytrading/exchange';
 import type { BinanceClient } from '../../src/isolated/daytrading/binance.client';
 import { DtNoteEntity } from '../../src/isolated/daytrading/dt-note.entity';
 import { DtOrderEntity } from '../../src/isolated/daytrading/dt-order.entity';
@@ -18,11 +18,21 @@ import { freshDb, IT_URL } from './db';
 
 const T = 1_800_000;
 
+/** Undoes migrations, newest first, down to and including `name`. */
+async function undoThrough(ds: { query: (q: string) => Promise<unknown>; undoLastMigration: (o: { transaction: 'each' }) => Promise<void> }, name: string) {
+  for (;;) {
+    const [last] = (await ds.query('SELECT name FROM schema_migrations ORDER BY timestamp DESC, id DESC LIMIT 1')) as { name: string }[];
+    await ds.undoLastMigration({ transaction: 'each' });
+    if (!last || last.name === name) return;
+  }
+}
+
 /** A tiny in-memory Binance spot: limit buys rest until `fill`, the OCO until `hit`. */
 class FakeExchange {
   testnet = true;
-  orders = new Map<number, ExOrder & { clientId?: string; symbol: string }>();
-  lists = new Map<number, ExOrderList & { qty: number; tp: number; stopLimit: number }>();
+  name = 'binance' as const;
+  orders = new Map<string, ExOrder & { clientId?: string; symbol: string }>();
+  lists = new Map<string, ExOrderList & { qty: number; tp: number; stopLimit: number }>();
   coin = 0;
   next = 1;
   failBuy: BinanceError | null = null;
@@ -37,26 +47,26 @@ class FakeExchange {
   async limitBuy(symbol: string, qty: number, price: number, clientId: string) {
     this.calls.push(`buy ${qty}@${price}`);
     if (this.failBuy) throw this.failBuy;
-    const o = { orderId: this.next++, status: 'NEW' as const, type: 'LIMIT', price, executedQty: 0, quoteQty: 0, updateTime: 1, clientId, symbol, qty };
+    const o = { orderId: String(this.next++), status: 'NEW' as const, type: 'LIMIT', price, executedQty: 0, quoteQty: 0, updateTime: 1, clientId, symbol, qty };
     this.orders.set(o.orderId, o);
     return o;
   }
-  fill(orderId: number) {
+  fill(orderId: string) {
     const o = this.orders.get(orderId)! as ExOrder & { qty: number };
     Object.assign(o, { status: 'FILLED', executedQty: o.qty, quoteQty: o.qty * o.price, updateTime: Date.now() });
     this.coin += o.qty - o.qty * 0.001; // fee in the coin
   }
-  async order(_s: string, id: number) {
+  async order(_s: string, id: string) {
     const o = this.orders.get(id);
-    if (!o) throw new BinanceError('unknown', 400, -2013);
+    if (!o) throw new BinanceError('unknown', 400, -2013, true);
     return { ...o };
   }
   async orderByClientId(_s: string, clientId: string) {
     const o = [...this.orders.values()].find((x) => x.clientId === clientId);
-    if (!o) throw new BinanceError('unknown', 400, -2013);
+    if (!o) throw new BinanceError('unknown', 400, -2013, true);
     return { ...o };
   }
-  async cancel(_s: string, id: number) {
+  async cancel(_s: string, id: string) {
     this.calls.push(`cancel ${id}`);
     const o = this.orders.get(id)!;
     if (o.status === 'NEW') o.status = 'CANCELED';
@@ -64,15 +74,15 @@ class FakeExchange {
   }
   async ocoSell(symbol: string, qty: number, tp: number, stop: number, stopLimit: number) {
     this.calls.push(`oco ${qty} tp ${tp} stop ${stop}/${stopLimit}`);
-    const a = { orderId: this.next++, status: 'NEW' as const, type: 'LIMIT_MAKER', price: tp, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
-    const b = { orderId: this.next++, status: 'NEW' as const, type: 'STOP_LOSS_LIMIT', price: stopLimit, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
+    const a = { orderId: String(this.next++), status: 'NEW' as const, type: 'LIMIT_MAKER', price: tp, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
+    const b = { orderId: String(this.next++), status: 'NEW' as const, type: 'STOP_LOSS_LIMIT', price: stopLimit, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
     this.orders.set(a.orderId, a);
     this.orders.set(b.orderId, b);
-    const l = { orderListId: this.next++, listOrderStatus: 'EXECUTING' as const, orderIds: [a.orderId, b.orderId], qty, tp, stopLimit };
+    const l = { orderListId: String(this.next++), listOrderStatus: 'EXECUTING' as const, orderIds: [a.orderId, b.orderId], qty, tp, stopLimit };
     this.lists.set(l.orderListId, l);
     return { orderListId: l.orderListId, listOrderStatus: l.listOrderStatus, orderIds: l.orderIds };
   }
-  hit(listId: number, leg: 'tp' | 'sl') {
+  hit(listId: string, leg: 'tp' | 'sl') {
     const l = this.lists.get(listId)!;
     const [a, b] = l.orderIds.map((id) => this.orders.get(id)!);
     const won = leg === 'tp' ? a : b;
@@ -81,11 +91,11 @@ class FakeExchange {
     l.listOrderStatus = 'ALL_DONE';
     this.coin -= l.qty;
   }
-  async orderList(id: number) {
+  async orderList(_s: string, id: string) {
     const l = this.lists.get(id)!;
     return { orderListId: l.orderListId, listOrderStatus: l.listOrderStatus, orderIds: l.orderIds };
   }
-  async cancelOrderList(_s: string, id: number) {
+  async cancelOrderList(_s: string, id: string) {
     this.calls.push(`cancel oco ${id}`);
     const l = this.lists.get(id)!;
     l.listOrderStatus = 'ALL_DONE';
@@ -94,11 +104,11 @@ class FakeExchange {
   async marketSell(symbol: string, qty: number) {
     this.calls.push(`sell ${qty}`);
     this.coin -= qty;
-    const o = { orderId: this.next++, status: 'FILLED' as const, type: 'MARKET', price: 0, executedQty: qty, quoteQty: qty * 99, updateTime: Date.now(), symbol };
+    const o = { orderId: String(this.next++), status: 'FILLED' as const, type: 'MARKET', price: 0, executedQty: qty, quoteQty: qty * 99, updateTime: Date.now(), symbol };
     this.orders.set(o.orderId, o);
     return o;
   }
-  async fees(_s: string, id: number) {
+  async fees(_s: string, id: string) {
     const o = this.orders.get(id)!;
     return o.type === 'LIMIT' ? { base: o.executedQty * 0.001, quote: 0 } : { base: 0, quote: o.quoteQty * 0.001 };
   }
@@ -206,12 +216,12 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     const o = await orders.place({ signalId: s.id });
     expect(o).toMatchObject({ status: 'pending', price: 100, qty: 0.5, exchangeOrderId: '1' });
     expect(await orders.sync()).toBe(0);
-    ex.fill(1);
+    ex.fill('1');
     await orders.sync();
     let row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
     expect(row).toMatchObject({ status: 'open', filledQty: 0.5, filledPrice: 100, sellQty: 0.4995 });
     expect(ex.calls).toContain('oco 0.4995 tp 104 stop 98/97.51');
-    ex.hit(Number(row.ocoListId), 'tp');
+    ex.hit(row.ocoListId!, 'tp');
     await orders.sync();
     row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
     expect(row).toMatchObject({ status: 'closed', closeReason: 'tp', exitPrice: 104 });
@@ -228,7 +238,7 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     const a = await orders.place({ signalId: s.id });
     expect(await orders.close(a.id)).toMatchObject({ status: 'closed', closeReason: 'cancelled' });
     const b = await orders.place({ signalId: s.id });
-    ex.fill(Number(b.exchangeOrderId));
+    ex.fill(b.exchangeOrderId!);
     await orders.sync();
     const closed = await orders.close(b.id);
     expect(closed).toMatchObject({ status: 'closed', closeReason: 'manual', exitPrice: 99 });
@@ -307,7 +317,7 @@ describe.skipIf(!IT_URL)('day trading v3 migration', () => {
   it('clears results written before a signal ended (an old grader bug), keeps the rest', async () => {
     const db = await freshDb([]);
     try {
-      await db.ds.undoLastMigration({ transaction: 'each' });
+      await undoThrough(db.ds, 'ResetPrematureGrades1765700000000');
       const sig = (id: string, graded: string) =>
         db.ds.query(
           'INSERT INTO dt_signal (id, source, symbol, entry, tp, sl, rr, risk, rationale, analysis, chart, chartCandles, validFrom, validTo, outcome, gradedAt, createdAt) ' +
@@ -329,8 +339,7 @@ describe.skipIf(!IT_URL)('day trading v3 migration', () => {
   it('copies the newest v2 notebook into dt_note as one lesson', async () => {
     const db = await freshDb([]);
     try {
-      await db.ds.undoLastMigration({ transaction: 'each' }); // ResetPrematureGrades
-      await db.ds.undoLastMigration({ transaction: 'each' }); // DtWatchlistNotes
+      await undoThrough(db.ds, 'DtWatchlistNotes1765600000000');
       await db.ds.query(
         "INSERT INTO dt_memory (id, body, createdAt) VALUES ('01900000-0000-7000-8000-00000000000a', 'old', NOW(3) - INTERVAL 1 DAY), " +
           "('01900000-0000-7000-8000-00000000000b', 'newest notebook', NOW(3))",
@@ -347,9 +356,7 @@ describe.skipIf(!IT_URL)('day trading v3 migration', () => {
   it("copies the agent's long plans (confidence 1–3 → low/medium/high) into dt_signal and starts sizes at 0", async () => {
     const db = await freshDb([]);
     try {
-      await db.ds.undoLastMigration({ transaction: 'each' }); // ResetPrematureGrades
-      await db.ds.undoLastMigration({ transaction: 'each' }); // DtWatchlistNotes
-      await db.ds.undoLastMigration({ transaction: 'each' }); // DayTradingV3
+      await undoThrough(db.ds, 'DayTradingV31765500000000');
       await db.ds.query("INSERT INTO dt_run (id, date, status, createdAt) VALUES ('r1', '2026-12-19', 'done', NOW(3))");
       const plan = (id: string, setup: string, verdict: string, conf: number, risk: string | null) =>
         db.ds.query(

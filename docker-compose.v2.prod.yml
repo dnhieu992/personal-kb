@@ -3,7 +3,8 @@
 # Secrets ONLY on the VPS: /opt/personal-kb-v2/api.env (DATABASE_URL → personal_kb_v2 on host MySQL,
 # AUTH_PASSWORD_HASH, SESSION_SECRET, COOKIE_SECURE, STORAGE_DRIVER=r2, R2_*, BACKUP_BUCKET,
 # CLAUDE_CODE_OAUTH_TOKEN, TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID, QDRANT_URL/QDRANT_API_KEY,
-# BINANCE_API_KEY/BINANCE_API_SECRET (optional, Day Trading real orders; BINANCE_TRADE_URL for the testnet)).
+# BINGX_API_KEY/BINGX_API_SECRET or BINANCE_API_KEY/BINANCE_API_SECRET (optional, one exchange, Day Trading real
+# orders; BINGX_TRADE_URL / BINANCE_TRADE_URL for simulated trading / the testnet)).
 name: personal-kb-v2
 
 services:

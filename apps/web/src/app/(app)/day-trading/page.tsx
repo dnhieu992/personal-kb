@@ -56,10 +56,11 @@ function ExchangeChip() {
         Exchange error
       </span>
     );
+  const name = s.exchange === "bingx" ? "BingX" : "Binance";
   return s.testnet ? (
-    <span className="chip tone-amber">Testnet</span>
+    <span className="chip tone-amber">{name} · Testnet</span>
   ) : (
-    <span className="chip tone-green">Live</span>
+    <span className="chip tone-green">{name} · Live</span>
   );
 }
 

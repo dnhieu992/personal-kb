@@ -262,8 +262,9 @@ export interface DtSizeSetup {
 }
 
 export interface DtExchangeStatus {
-  /** BINANCE_API_KEY and BINANCE_API_SECRET are set on the server */
+  /** an exchange's keys are set on the server (BINGX_API_KEY / _SECRET, or BINANCE_API_KEY / _SECRET) */
   configured: boolean;
+  exchange: 'binance' | 'bingx' | null;
   testnet: boolean;
   ok: boolean;
   usdtFree: number | null;

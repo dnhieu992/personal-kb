@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtPlaceOrder, Page } from '@pkb/contracts';
 import { DataSource, In, LessThan, Repository, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
-import { BinanceError, BinanceTradeClient, type ExOrder, UNKNOWN_ORDER } from './binance-trade.client';
+import { ExchangeError, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { buyPlan, capFor, checkSize, exitPlan, type Filters, realisedPnl, sellableQty } from './domain/orders';
 import { toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
@@ -20,7 +20,7 @@ const ORDER_STATUS = { open: In([...LIVE]), closed: 'closed' as const };
 const base = (symbol: string) => symbol.replace(/USDT$/, '');
 
 /**
- * Real Binance spot orders. A limit buy for a signal (size capped by its risk level), then, once filled, an OCO with
+ * Real spot orders on the exchange set in env (BingX or Binance). A limit buy for a signal (size capped by its risk level), then, once filled, an OCO with
  * the signal's TP and SL; a minute sync follows the exchange. Every write runs one at a time (sync, place, close),
  * so a size check, a fill and a close never interleave.
  */
@@ -35,7 +35,7 @@ export class OrdersService {
     @InjectRepository(DtOrderEntity) private readonly orders: Repository<DtOrderEntity>,
     private readonly signals: SignalsService,
     private readonly sizes: SizeSetupService,
-    @Inject(DT_TRADE) private readonly ex: BinanceTradeClient | null,
+    @Inject(DT_TRADE) private readonly ex: TradeExchange | null,
   ) {}
 
   get configured(): boolean {
@@ -48,8 +48,8 @@ export class OrdersService {
     return run;
   }
 
-  private client(): BinanceTradeClient {
-    if (!this.ex) throw new ServiceUnavailableException('The exchange is not connected: set BINANCE_API_KEY and BINANCE_API_SECRET on the server.');
+  private client(): TradeExchange {
+    if (!this.ex) throw new ServiceUnavailableException('The exchange is not connected: set BINGX_API_KEY and BINGX_API_SECRET (or the BINANCE_ ones) on the server.');
     return this.ex;
   }
 
@@ -76,12 +76,12 @@ export class OrdersService {
 
   async status(): Promise<DtExchangeStatus> {
     const openUsdt = await this.openUsdt();
-    if (!this.ex) return { configured: false, testnet: false, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: null };
+    if (!this.ex) return { configured: false, exchange: null, testnet: false, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: null };
     try {
       const b = await this.ex.balances();
-      return { configured: true, testnet: this.ex.testnet, ok: true, usdtFree: b.USDT?.free ?? 0, usdtLocked: b.USDT?.locked ?? 0, openUsdt, error: null };
+      return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: true, usdtFree: b.USDT?.free ?? 0, usdtLocked: b.USDT?.locked ?? 0, openUsdt, error: null };
     } catch (e) {
-      return { configured: true, testnet: this.ex.testnet, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: msg(e) };
+      return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: msg(e) };
     }
   }
 
@@ -148,7 +148,7 @@ export class OrdersService {
         await this.orders.update({ id }, { exchangeOrderId: String(sent.orderId) });
         this.logger.log(`placed ${row.symbol} buy ${row.qty} @ ${row.price} (${row.sizeUsdt} USDT, ${row.risk})`);
       } catch (e) {
-        if (e instanceof BinanceError && e.status >= 400 && e.status < 500) {
+        if (e instanceof ExchangeError && e.status >= 400 && e.status < 500) {
           await this.orders.update({ id }, { status: 'closed', closeReason: 'rejected', closedAt: new Date(), error: e.message });
           throw new BadRequestException(e.message);
         }
@@ -211,16 +211,16 @@ export class OrdersService {
 
   // ---- steps ----
 
-  private async lookup(ex: BinanceTradeClient, o: DtOrderEntity): Promise<ExOrder | null> {
+  private async lookup(ex: TradeExchange, o: DtOrderEntity): Promise<ExOrder | null> {
     try {
-      return o.exchangeOrderId ? await ex.order(o.symbol, Number(o.exchangeOrderId)) : await ex.orderByClientId(o.symbol, o.id);
+      return o.exchangeOrderId ? await ex.order(o.symbol, o.exchangeOrderId) : await ex.orderByClientId(o.symbol, o.id);
     } catch (e) {
-      if (e instanceof BinanceError && e.code !== null && UNKNOWN_ORDER.has(e.code)) return null;
+      if (isUnknownOrder(e)) return null;
       throw e;
     }
   }
 
-  private async syncPending(ex: BinanceTradeClient, o: DtOrderEntity, now: number) {
+  private async syncPending(ex: TradeExchange, o: DtOrderEntity, now: number) {
     let buy = await this.lookup(ex, o);
     if (!buy) return this.finish(o, { closeReason: 'rejected', error: 'The exchange has no such order.' });
     if (!o.exchangeOrderId) await this.orders.update({ id: o.id }, { exchangeOrderId: String(buy.orderId), error: null });
@@ -237,27 +237,27 @@ export class OrdersService {
     if (buy.status === 'REJECTED') return this.finish(o, { closeReason: 'rejected', error: 'Rejected by the exchange.' });
   }
 
-  private async syncOpen(ex: BinanceTradeClient, o: DtOrderEntity) {
+  private async syncOpen(ex: TradeExchange, o: DtOrderEntity) {
     if (o.ocoListId === null) return this.protect(ex, o);
-    const list = await ex.orderList(o.ocoListId);
+    const list = await ex.orderList(o.symbol, o.ocoListId);
     if (list.listOrderStatus !== 'ALL_DONE') return;
     const legs = await Promise.all(list.orderIds.map((id) => ex.order(o.symbol, id)));
     const hit = legs.find((l) => l.executedQty > 0);
     if (!hit) return this.finish(o, { closeReason: 'manual', error: 'TP / SL were cancelled outside the app; the coins are still in the account.' });
-    await this.finishWithSale(ex, o, hit, hit.type === 'LIMIT_MAKER' ? 'tp' : 'sl');
+    await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
   }
 
-  private async cancelBuy(ex: BinanceTradeClient, o: DtOrderEntity): Promise<ExOrder | null> {
+  private async cancelBuy(ex: TradeExchange, o: DtOrderEntity): Promise<ExOrder | null> {
     if (!o.exchangeOrderId) {
       const found = await this.lookup(ex, o);
       if (!found) return null;
       o.exchangeOrderId = String(found.orderId);
     }
-    await this.ignoreUnknown(() => ex.cancel(o.symbol, Number(o.exchangeOrderId)));
+    await this.ignoreUnknown(() => ex.cancel(o.symbol, o.exchangeOrderId!));
     return this.lookup(ex, o);
   }
 
-  private async recordFill(ex: BinanceTradeClient, o: DtOrderEntity, buy: ExOrder) {
+  private async recordFill(ex: TradeExchange, o: DtOrderEntity, buy: ExOrder) {
     const fees = await ex.fees(o.symbol, buy.orderId);
     const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
     const f = await this.filters(o.symbol);
@@ -284,12 +284,12 @@ export class OrdersService {
   }
 
   /** Places the OCO for a filled buy; a position too small to protect is flagged for a manual close. */
-  private async protect(ex: BinanceTradeClient, o: DtOrderEntity) {
+  private async protect(ex: TradeExchange, o: DtOrderEntity) {
     const f = await this.filters(o.symbol);
     const qty = o.sellQty ?? 0;
     const p = exitPlan(o.tp, o.sl, f);
     if (qty < f.minQty || qty * p.stopLimit < f.minNotional) {
-      await this.orders.update({ id: o.id }, { error: `Filled ${qty}: too small for a TP/SL order on Binance; close it by hand.` });
+      await this.orders.update({ id: o.id }, { error: `Filled ${qty}: too small for a TP/SL order on the exchange; close it by hand.` });
       return;
     }
     const list = await ex.ocoSell(o.symbol, qty, p.tp, p.stop, p.stopLimit);
@@ -297,7 +297,7 @@ export class OrdersService {
     await this.orders.update({ id: o.id }, { ocoListId: list.orderListId, error: null });
   }
 
-  private async sellAtMarket(ex: BinanceTradeClient, o: DtOrderEntity) {
+  private async sellAtMarket(ex: TradeExchange, o: DtOrderEntity) {
     const f = await this.filters(o.symbol);
     const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
     const qty = Math.min(o.sellQty ?? 0, Math.floor(free / f.stepSize) * f.stepSize);
@@ -306,7 +306,7 @@ export class OrdersService {
     await this.finishWithSale(ex, o, sale, 'manual');
   }
 
-  private async finishWithSale(ex: BinanceTradeClient, o: DtOrderEntity, sale: ExOrder, reason: 'tp' | 'sl' | 'manual') {
+  private async finishWithSale(ex: TradeExchange, o: DtOrderEntity, sale: ExOrder, reason: 'tp' | 'sl' | 'manual') {
     const sellFees = await ex.fees(o.symbol, sale.orderId);
     const filled = o.filledQty ?? 0;
     const pnl = realisedPnl({
@@ -332,7 +332,7 @@ export class OrdersService {
     try {
       await fn();
     } catch (e) {
-      if (!(e instanceof BinanceError && e.code !== null && UNKNOWN_ORDER.has(e.code))) throw e;
+      if (!isUnknownOrder(e)) throw e;
     }
   }
 }

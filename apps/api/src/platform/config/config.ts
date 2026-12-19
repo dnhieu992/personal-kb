@@ -41,8 +41,12 @@ export const Env = z
     TTS_CACHE_DIR: z.string().optional(),
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID: z.string().optional(),
-    // Finance → Day Trading (analysis is the studio-hq agent's): real Binance spot orders with these keys (both or
-    // neither; never in git). BINANCE_TRADE_URL=https://testnet.binance.vision for the spot testnet.
+    // Finance → Day Trading (analysis is the studio-hq agent's): real spot orders on ONE exchange, picked by which keys
+    // are set (a key and its secret together; never in git). BingX: BINGX_TRADE_URL=https://open-api-vst.bingx.com
+    // for simulated trading. Binance: BINANCE_TRADE_URL=https://testnet.binance.vision for the spot testnet.
+    BINGX_API_KEY: z.string().optional(),
+    BINGX_API_SECRET: z.string().optional(),
+    BINGX_TRADE_URL: z.string().url().default('https://open-api.bingx.com'),
     BINANCE_API_KEY: z.string().optional(),
     BINANCE_API_SECRET: z.string().optional(),
     BINANCE_TRADE_URL: z.string().url().default('https://api.binance.com'),
@@ -57,6 +61,12 @@ export const Env = z
     }
     if (!!e.BINANCE_API_KEY !== !!e.BINANCE_API_SECRET) {
       ctx.addIssue({ code: 'custom', path: ['BINANCE_API_SECRET'], message: 'set BINANCE_API_KEY and BINANCE_API_SECRET together' });
+    }
+    if (!!e.BINGX_API_KEY !== !!e.BINGX_API_SECRET) {
+      ctx.addIssue({ code: 'custom', path: ['BINGX_API_SECRET'], message: 'set BINGX_API_KEY and BINGX_API_SECRET together' });
+    }
+    if (e.BINGX_API_KEY && e.BINANCE_API_KEY) {
+      ctx.addIssue({ code: 'custom', path: ['BINGX_API_KEY'], message: 'orders go to one exchange: set either the BINGX_ or the BINANCE_ keys, not both' });
     }
   });
 export type Env = z.infer<typeof Env>;

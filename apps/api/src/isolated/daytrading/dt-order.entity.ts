@@ -30,7 +30,7 @@ export class DtOrderEntity {
   @Column({ type: 'datetime', precision: 3, nullable: true }) filledAt: Date | null;
   /** coins the OCO sells (bought, less a fee charged in the coin) */
   @Column({ ...num, nullable: true }) sellQty: number | null;
-  @Column({ type: 'bigint', nullable: true, transformer: decimal }) ocoListId: number | null;
+  @Column({ type: 'varchar', length: 64, nullable: true }) ocoListId: string | null;
   @Column({ ...num, nullable: true }) exitPrice: number | null;
   @Column({ type: 'datetime', precision: 3, nullable: true }) closedAt: Date | null;
   @Column({ type: 'varchar', length: 10, nullable: true }) closeReason: DtOrderCloseReason | null;

@@ -75,11 +75,12 @@ app runs; AI endpoints answer 503.
   `POST orders/:id/close` (trade)). Its watchlist (`dt_watchlist`) and notebook (`dt_note`: your notes and its lessons)
   are edited on the page. This app **never analyses**: it stores signals
   (`dt_signal`, with the agent's analysis JSON and a 30m chart `[t,o,h,l,c,v][]`; `dt_run` keeps each run's market
-  overview), lets you make a setup by hand (it fetches public 30m candles for the chart), and places **real Binance
-  spot orders** (`dt_order`): a GTC limit buy, then an OCO with TP (limit maker) and SL (stop-limit) for the coins
+  overview), lets you make a setup by hand (it fetches public 30m candles for the chart), and places **real spot orders
+  on BingX or Binance** (`dt_order`, one exchange: whichever keys are set; `exchange.ts` is the shared interface): a GTC limit buy, then an OCO with TP (limit maker) and SL (stop-limit) for the coins
   received after fees; `DAYTRADING_SYNC_CRON` (every minute) follows fills, TP/SL and expiry at the signal's
-  `validTo`; closing cancels a waiting buy or sells a held position at market. Keys only in env (`BINANCE_API_KEY`,
-  `BINANCE_API_SECRET`, `BINANCE_TRADE_URL` for the testnet), never in the DB. **Size caps** (`dt_size_setup`): a global
+  `validTo`; closing cancels a waiting buy or sells a held position at market. Keys only in env (`BINGX_API_KEY` /
+  `BINGX_API_SECRET` + `BINGX_TRADE_URL` for simulated trading, or `BINANCE_API_KEY` / `BINANCE_API_SECRET` +
+  `BINANCE_TRADE_URL` for the testnet; not both), never in the DB. **Size caps** (`dt_size_setup`): a global
   row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole
   row per coin that overrides it; every order (page or agent) is checked under a lock on the global row. Order math is
   pure (`domain/orders.ts`). Page tabs: **Signals**, **Order history** (keyset-paged on the UUID v7 id), **Notebook**, **Setup** (exchange,

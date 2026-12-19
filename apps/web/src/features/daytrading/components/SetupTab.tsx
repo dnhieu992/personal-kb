@@ -30,11 +30,13 @@ function Exchange() {
     <Section title="Exchange">
       {!s.configured ? (
         <p className="text-sm text-fg-muted">
-          Not connected. Put <code>BINANCE_API_KEY</code> and{" "}
-          <code>BINANCE_API_SECRET</code> (spot trading only, no withdrawals,
+          Not connected. Put <code>BINGX_API_KEY</code> and{" "}
+          <code>BINGX_API_SECRET</code> (spot trading only, no withdrawals,
           IP-restricted to the server) in the server&apos;s api.env and restart
-          the API. For the testnet add{" "}
-          <code>BINANCE_TRADE_URL=https://testnet.binance.vision</code>.
+          the API; for BingX&apos;s simulated trading add{" "}
+          <code>BINGX_TRADE_URL=https://open-api-vst.bingx.com</code>. Binance
+          works the same way with the <code>BINANCE_</code> keys; set only one
+          exchange.
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -45,7 +47,8 @@ function Exchange() {
                 s.ok ? "bg-success-text" : "bg-danger-text",
               )}
             />
-            {s.ok ? "Connected" : "Error"} · Binance{" "}
+            {s.ok ? "Connected" : "Error"} ·{" "}
+            {s.exchange === "bingx" ? "BingX" : "Binance"}{" "}
             {s.testnet ? "testnet" : "live"}
           </span>
           <span>

@@ -57,7 +57,10 @@ kb bỏ: `dt_request` và nút "Ask agent", `GET context`, duyệt bài học, J
 
 ## 4. Lệnh thật (kb)
 
-- **Sàn:** Binance spot. Key trong `/opt/personal-kb-v2/api.env`: `BINANCE_API_KEY`, `BINANCE_API_SECRET`, tuỳ chọn `BINANCE_TRADE_URL` (testnet `https://testnet.binance.vision`). Không nhập key qua form (đang chạy HTTP).
+- **Sàn:** BingX spot hoặc Binance spot, một sàn, chọn theo key có trong `/opt/personal-kb-v2/api.env` (đặt cả hai thì API không khởi động):
+  - BingX: `BINGX_API_KEY`, `BINGX_API_SECRET`, tuỳ chọn `BINGX_TRADE_URL=https://open-api-vst.bingx.com` (giao dịch giả lập). OCO: lệnh limit chốt lời + lệnh trigger-limit cắt lỗ. ID lệnh giữ dạng chuỗi (lớn hơn 2^53), client order id = UUID bỏ dấu `-`.
+  - Binance: `BINANCE_API_KEY`, `BINANCE_API_SECRET`, tuỳ chọn `BINANCE_TRADE_URL` (testnet `https://testnet.binance.vision`).
+  - Chart vẫn lấy nến 30m công khai của Binance. Không nhập key qua form (đang chạy HTTP).
 - **Đặt lệnh từ signal:** khối lượng = setup của coin (hoặc setup chung) theo mức rủi ro của signal; bạn có thể nhập ít hơn, không nhiều hơn. Mức 0 = không cho đặt. Tổng tiền các lệnh đang chờ/đang mở không vượt mức tối đa chung.
   - Gửi lệnh LIMIT BUY GTC, làm tròn giá theo tick size, khối lượng theo step size, kiểm tra min notional.
 - **Đồng bộ mỗi phút:**

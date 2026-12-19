@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ENV, Env } from '../../platform/config/config';
 import { BinanceTradeClient } from './binance-trade.client';
 import { BinanceClient } from './binance.client';
+import { BingxTradeClient } from './bingx-trade.client';
 import { DaytradingAgentController } from './daytrading-agent.controller';
 import { DaytradingSyncService } from './daytrading-sync.service';
 import { DaytradingController } from './daytrading.controller';
@@ -12,6 +13,7 @@ import { DtRunEntity } from './dt-run.entity';
 import { DtSignalEntity } from './dt-signal.entity';
 import { DtSizeSetupEntity } from './dt-size-setup.entity';
 import { DtWatchlistEntity } from './dt-watchlist.entity';
+import type { TradeExchange } from './exchange';
 import { DT_TRADE, OrdersService } from './orders.service';
 import { NotesService } from './notes.service';
 import { SignalsService } from './signals.service';
@@ -22,7 +24,7 @@ import { WatchlistService } from './watchlist.service';
  * ISOLATED: Finance → Day Trading (tables dt_*), v3. The Day Trader agent (studio-hq) analyses and writes signals
  * through the Agent API (/agent/daytrading/*) and keeps nothing of its own: its watchlist and notebook live here
  * too. This app shows the signals, holds the exchange connection (keys in env),
- * places and follows real orders, and caps their size by risk level. No analysis and no model calls here.
+ * places and follows real orders on BingX or Binance (whichever keys are set), and caps their size by risk level. No analysis and no model calls here.
  */
 @Module({
   imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtWatchlistEntity, DtNoteEntity])],
@@ -38,10 +40,11 @@ import { WatchlistService } from './watchlist.service';
     {
       provide: DT_TRADE,
       inject: [ENV],
-      useFactory: (env: Env) =>
-        env.BINANCE_API_KEY && env.BINANCE_API_SECRET
-          ? new BinanceTradeClient({ apiKey: env.BINANCE_API_KEY, apiSecret: env.BINANCE_API_SECRET, baseUrl: env.BINANCE_TRADE_URL })
-          : null,
+      useFactory: (env: Env): TradeExchange | null => {
+        if (env.BINGX_API_KEY && env.BINGX_API_SECRET) return new BingxTradeClient({ apiKey: env.BINGX_API_KEY, apiSecret: env.BINGX_API_SECRET, baseUrl: env.BINGX_TRADE_URL });
+        if (env.BINANCE_API_KEY && env.BINANCE_API_SECRET) return new BinanceTradeClient({ apiKey: env.BINANCE_API_KEY, apiSecret: env.BINANCE_API_SECRET, baseUrl: env.BINANCE_TRADE_URL });
+        return null;
+      },
     },
   ],
 })

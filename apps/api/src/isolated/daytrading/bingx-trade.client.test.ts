@@ -1,0 +1,98 @@
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { BingxTradeClient, parseBig } from './bingx-trade.client';
+import { ExchangeError, isUnknownOrder } from './exchange';
+
+type Call = { method: string; url: URL; key: string | null; body: string | null; type: string | null };
+const BIG = '1736012449498123456';
+
+function client(respond: (c: Call) => { status?: number; body: string }, calls: Call[] = []) {
+  const fetchFn = (async (url: string, init: RequestInit = {}) => {
+    const h = new Headers(init.headers);
+    const c = { method: init.method ?? 'GET', url: new URL(url), key: h.get('x-bx-apikey'), body: (init.body as string) ?? null, type: h.get('content-type') };
+    calls.push(c);
+    const r = respond(c);
+    return new Response(r.body, { status: r.status ?? 200 });
+  }) as typeof fetch;
+  return new BingxTradeClient({ apiKey: 'K', apiSecret: 'S', baseUrl: 'https://open-api-vst.bingx.com', fetch: fetchFn, now: () => 1_700_000_000_000 });
+}
+const ok = (data: string) => ({ body: `{"code":0,"msg":"","data":${data}}` });
+const signedOk = (canonical: string) => {
+  const [rest, sig] = canonical.split('&signature=');
+  return sig === createHmac('sha256', 'S').update(rest).digest('hex');
+};
+
+describe('BingxTradeClient', () => {
+  it('posts a form body signed over the sorted params, maps the symbol and client id, keeps the big order id as text', async () => {
+    const calls: Call[] = [];
+    const c = client(() => ok(`{"orderId":${BIG},"status":"PENDING","type":"LIMIT","price":"1541.23","executedQty":"0","cummulativeQuoteQty":"0","transactTime":1}`), calls);
+    const o = await c.limitBuy('ETHUSDT', 0.0648, 1541.23, '01900000-0000-7000-8000-000000000001');
+    expect(o).toMatchObject({ orderId: BIG, status: 'NEW', executedQty: 0 });
+    const { method, url, key, body, type } = calls[0];
+    expect([method, url.pathname, key, type]).toEqual(['POST', '/openApi/spot/v1/trade/order', 'K', 'application/x-www-form-urlencoded']);
+    expect(body).toBe(
+      'newClientOrderId=01900000000070008000000000000001&price=1541.23&quantity=0.0648&recvWindow=5000&side=BUY&symbol=ETH-USDT&timeInForce=GTC&timestamp=1700000000000&type=LIMIT' +
+        `&signature=${createHmac('sha256', 'S').update('newClientOrderId=01900000000070008000000000000001&price=1541.23&quantity=0.0648&recvWindow=5000&side=BUY&symbol=ETH-USDT&timeInForce=GTC&timestamp=1700000000000&type=LIMIT').digest('hex')}`,
+    );
+    expect(c.testnet).toBe(true);
+    expect(c.name).toBe('bingx');
+  });
+
+  it('signs GET queries too; an unknown order is flagged, other refusals are 4xx, busy is 5xx', async () => {
+    const calls: Call[] = [];
+    let answer = '{"code":100404,"msg":"Order does not exist."}';
+    const c = client(() => ({ body: answer }), calls);
+    const err = await c.order('ETHUSDT', BIG).catch((e) => e);
+    expect(signedOk(calls[0].url.search.slice(1))).toBe(true);
+    expect(calls[0].url.searchParams.get('orderId')).toBe(BIG);
+    expect(err).toBeInstanceOf(ExchangeError);
+    expect(isUnknownOrder(err)).toBe(true);
+    answer = '{"code":100202,"msg":"Account balance is insufficient."}';
+    expect(await c.limitBuy('ETHUSDT', 1, 1, 'x').catch((e) => e)).toMatchObject({ status: 400, code: 100202, unknownOrder: false });
+    answer = '{"code":100500,"msg":"busy"}';
+    expect(await c.limitBuy('ETHUSDT', 1, 1, 'x').catch((e) => e)).toMatchObject({ status: 503 });
+    answer = '{"code":100400,"msg":"order already filled or cancelled"}';
+    expect(isUnknownOrder(await c.cancel('ETHUSDT', BIG).catch((e) => e))).toBe(true);
+    expect(isUnknownOrder(await c.order('ETHUSDT', BIG).catch((e) => e))).toBe(false);
+  });
+
+  it('OCO: places TP limit / stop trigger / stop limit, reads the list status from its legs, cancels through a leg', async () => {
+    const calls: Call[] = [];
+    const legs: Record<string, string> = { '1736012449498000001': 'NEW', '1736012449498000002': 'NEW' };
+    const c = client((call) => {
+      const p = call.url.pathname;
+      if (p === '/openApi/spot/v1/oco/order' || p === '/openApi/spot/v1/oco/orderList')
+        return ok(`{"orderListId":${BIG},"listOrderStatus":"EXECUTING","orders":[{"orderId":1736012449498000001},{"orderId":1736012449498000002}]}`);
+      if (p === '/openApi/spot/v1/trade/query') {
+        const id = call.url.searchParams.get('orderId')!;
+        return ok(`{"orderId":${id},"status":"${legs[id]}","type":"${id.endsWith('1') ? 'LIMIT' : 'TRIGGER_LIMIT'}","executedQty":"0","cummulativeQuoteQty":"0"}`);
+      }
+      return ok('{}');
+    }, calls);
+    expect(await c.ocoSell('ETHUSDT', 0.0647, 1608.01, 1509, 1501.45)).toEqual({ orderListId: BIG, listOrderStatus: 'EXECUTING', orderIds: ['1736012449498000001', '1736012449498000002'] });
+    expect(Object.fromEntries(new URLSearchParams(calls[0].body!))).toMatchObject({ symbol: 'ETH-USDT', side: 'SELL', quantity: '0.0647', limitPrice: '1608.01', triggerPrice: '1509', orderPrice: '1501.45' });
+    expect((await c.orderList('ETHUSDT', BIG)).listOrderStatus).toBe('EXECUTING');
+    legs['1736012449498000002'] = 'FILLED';
+    expect((await c.orderList('ETHUSDT', BIG)).listOrderStatus).toBe('ALL_DONE');
+    calls.length = 0;
+    await c.cancelOrderList('ETHUSDT', BIG);
+    const cancel = calls.find((x) => x.url.pathname === '/openApi/spot/v1/oco/cancel')!;
+    expect(new URLSearchParams(cancel.body!).get('orderId')).toBe('1736012449498000001');
+  });
+
+  it('reads filters, balances and fees (BingX may sign fees negative)', async () => {
+    const c = client((call) => {
+      const p = call.url.pathname;
+      if (p === '/openApi/spot/v1/common/symbols') return ok('{"symbols":[{"symbol":"ETH-USDT","tickSize":0.01,"stepSize":0.0001,"minQty":0.0001,"minNotional":5,"status":1}]}');
+      if (p === '/openApi/spot/v1/account/balance') return ok('{"balances":[{"asset":"USDT","free":"120.5","locked":"30"}]}');
+      return ok('{"fills":[{"commission":"-0.0000648","commissionAsset":"ETH"},{"commission":"0.1","commissionAsset":"USDT"},{"commission":"0.01","commissionAsset":"BNB"}]}');
+    });
+    expect(await c.filters('ETHUSDT')).toEqual({ tickSize: 0.01, stepSize: 0.0001, minQty: 0.0001, minNotional: 5 });
+    expect(await c.balances()).toEqual({ USDT: { free: 120.5, locked: 30 } });
+    expect(await c.fees('ETHUSDT', BIG)).toEqual({ base: 0.0000648, quote: 0.1 });
+  });
+
+  it('keeps only integers of 16+ digits as text', () => {
+    expect(parseBig(`{"a":${BIG},"b":[${BIG}, 12],"c":1.5,"d":"x"}`)).toEqual({ a: BIG, b: [BIG, 12], c: 1.5, d: 'x' });
+  });
+});

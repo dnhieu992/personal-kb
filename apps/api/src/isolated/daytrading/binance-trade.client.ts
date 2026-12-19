@@ -1,9 +1,10 @@
 import { createHmac } from 'node:crypto';
 import type { Filters } from './domain/orders';
 import { fmt } from './domain/orders';
+import { ExchangeError, type ExOrder, type ExOrderList, type TradeExchange } from './exchange';
 
 /**
- * Signed Binance spot REST (orders, OCO, balances) with the keys from env. Nothing is retried: a failed write is
+ * Signed Binance spot REST (orders, OCO, balances) with the keys from env (BINANCE_API_KEY / BINANCE_API_SECRET). Nothing is retried: a failed write is
  * reported, never sent twice; the minute sync reads the exchange's own state and carries on from there.
  */
 
@@ -15,43 +16,15 @@ export interface TradeDeps {
   now?: () => number;
 }
 
-export class BinanceError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code: number | null,
-  ) {
-    super(message);
-  }
-}
-
 /** Binance's "unknown order" codes: the order is not (or no longer) on the exchange. */
-export const UNKNOWN_ORDER = new Set([-2011, -2013]);
+const UNKNOWN_ORDER = new Set([-2011, -2013]);
 
-export type OrderStatus = 'NEW' | 'PARTIALLY_FILLED' | 'FILLED' | 'CANCELED' | 'PENDING_CANCEL' | 'REJECTED' | 'EXPIRED' | 'EXPIRED_IN_MATCH';
-
-export interface ExOrder {
-  orderId: number;
-  status: OrderStatus;
-  type: string;
-  price: number;
-  executedQty: number;
-  /** USDT spent or received so far */
-  quoteQty: number;
-  updateTime: number;
-}
-
-export interface ExOrderList {
-  orderListId: number;
-  /** EXECUTING while either leg works; ALL_DONE when one filled (or both cancelled) */
-  listOrderStatus: 'EXECUTING' | 'ALL_DONE' | 'REJECT';
-  orderIds: number[];
-}
+type OrderStatus = ExOrder['status'];
 
 type Params = Record<string, string | number | undefined>;
 
 const toOrder = (o: Record<string, string | number>): ExOrder => ({
-  orderId: Number(o.orderId),
+  orderId: String(o.orderId),
   status: o.status as OrderStatus,
   type: String(o.type),
   price: Number(o.price),
@@ -60,7 +33,8 @@ const toOrder = (o: Record<string, string | number>): ExOrder => ({
   updateTime: Number(o.updateTime ?? o.transactTime ?? 0),
 });
 
-export class BinanceTradeClient {
+export class BinanceTradeClient implements TradeExchange {
+  readonly name = 'binance' as const;
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
 
@@ -85,7 +59,7 @@ export class BinanceTradeClient {
     try {
       res = await this.fetchFn(`${this.deps.baseUrl}${path}?${q}`, { method, headers: { 'X-MBX-APIKEY': this.deps.apiKey } });
     } catch (e) {
-      throw new BinanceError(`Binance unreachable (${e instanceof Error ? e.message : String(e)})`, 0, null);
+      throw new ExchangeError(`Binance unreachable (${e instanceof Error ? e.message : String(e)})`, 0, null);
     }
     const text = await res.text();
     if (!res.ok) {
@@ -98,7 +72,7 @@ export class BinanceTradeClient {
       } catch {
         // not JSON
       }
-      throw new BinanceError(`Binance ${res.status}${code !== null ? ` (${code})` : ''}: ${msg}`, res.status, code);
+      throw new ExchangeError(`Binance ${res.status}${code !== null ? ` (${code})` : ''}: ${msg}`, res.status, code, code !== null && UNKNOWN_ORDER.has(code));
     }
     return JSON.parse(text) as T;
   }
@@ -107,7 +81,7 @@ export class BinanceTradeClient {
   async filters(symbol: string): Promise<Filters> {
     const info = await this.call<{ symbols: { symbol: string; filters: Record<string, string>[] }[] }>('GET', '/api/v3/exchangeInfo', { symbol }, false);
     const s = info.symbols.find((x) => x.symbol === symbol);
-    if (!s) throw new BinanceError(`Binance does not list ${symbol}`, 400, null);
+    if (!s) throw new ExchangeError(`Binance does not list ${symbol}`, 400, null);
     const f = (type: string) => s.filters.find((x) => x.filterType === type) ?? {};
     return {
       tickSize: Number(f('PRICE_FILTER').tickSize ?? 0),
@@ -141,20 +115,18 @@ export class BinanceTradeClient {
     return toOrder(await this.call('POST', '/api/v3/order', { symbol, side: 'SELL', type: 'MARKET', quantity: fmt(qty), newOrderRespType: 'RESULT' }));
   }
 
-  async order(symbol: string, orderId: number): Promise<ExOrder> {
+  async order(symbol: string, orderId: string): Promise<ExOrder> {
     return toOrder(await this.call('GET', '/api/v3/order', { symbol, orderId }));
   }
 
-  /** The order sent with our id as its client order id (when the reply to the send was lost). */
   async orderByClientId(symbol: string, clientOrderId: string): Promise<ExOrder> {
     return toOrder(await this.call('GET', '/api/v3/order', { symbol, origClientOrderId: clientOrderId }));
   }
 
-  async cancel(symbol: string, orderId: number): Promise<ExOrder> {
+  async cancel(symbol: string, orderId: string): Promise<ExOrder> {
     return toOrder(await this.call('DELETE', '/api/v3/order', { symbol, orderId }));
   }
 
-  /** Sell `qty` with a take profit (limit maker) above and a stop-limit below; one filling cancels the other. */
   async ocoSell(symbol: string, qty: number, tp: number, stop: number, stopLimit: number): Promise<ExOrderList> {
     const r = await this.call<{ orderListId: number; listOrderStatus: ExOrderList['listOrderStatus']; orders: { orderId: number }[] }>('POST', '/api/v3/orderList/oco', {
       symbol,
@@ -167,20 +139,19 @@ export class BinanceTradeClient {
       belowPrice: fmt(stopLimit),
       belowTimeInForce: 'GTC',
     });
-    return { orderListId: r.orderListId, listOrderStatus: r.listOrderStatus, orderIds: r.orders.map((o) => o.orderId) };
+    return { orderListId: String(r.orderListId), listOrderStatus: r.listOrderStatus, orderIds: r.orders.map((o) => String(o.orderId)) };
   }
 
-  async orderList(orderListId: number): Promise<ExOrderList> {
+  async orderList(_symbol: string, orderListId: string): Promise<ExOrderList> {
     const r = await this.call<{ orderListId: number; listOrderStatus: ExOrderList['listOrderStatus']; orders: { orderId: number }[] }>('GET', '/api/v3/orderList', { orderListId });
-    return { orderListId: r.orderListId, listOrderStatus: r.listOrderStatus, orderIds: r.orders.map((o) => o.orderId) };
+    return { orderListId: String(r.orderListId), listOrderStatus: r.listOrderStatus, orderIds: r.orders.map((o) => String(o.orderId)) };
   }
 
-  async cancelOrderList(symbol: string, orderListId: number): Promise<void> {
+  async cancelOrderList(symbol: string, orderListId: string): Promise<void> {
     await this.call('DELETE', '/api/v3/orderList', { symbol, orderListId });
   }
 
-  /** Fees of an order's fills: in the coin (`base`), in USDT (`quote`); fees in other assets (BNB) are left out. */
-  async fees(symbol: string, orderId: number): Promise<{ base: number; quote: number }> {
+  async fees(symbol: string, orderId: string): Promise<{ base: number; quote: number }> {
     const trades = await this.call<{ commission: string; commissionAsset: string }[]>('GET', '/api/v3/myTrades', { symbol, orderId });
     const baseAsset = symbol.replace(/USDT$/, '');
     let base = 0;

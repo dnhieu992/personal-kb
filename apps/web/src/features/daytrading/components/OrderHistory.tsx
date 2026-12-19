@@ -70,7 +70,7 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
         </h2>
         <p className="text-sm text-fg-muted">
           {o.status === "pending"
-            ? `The limit buy at ${formatPx(o.price)} is cancelled on Binance (anything already filled is sold at market).`
+            ? `The limit buy at ${formatPx(o.price)} is cancelled on the exchange (anything already filled is sold at market).`
             : `TP/SL are cancelled and ${formatPx(o.filledQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
         </p>
         <div className="flex justify-end gap-2">
@@ -182,7 +182,7 @@ export function OrderHistory({
                 ? "No open orders"
                 : "No closed orders"
           }
-          description="Place one with Order on a signal (or ask the agent to); it shows up here and syncs with Binance every minute."
+          description="Place one with Order on a signal (or ask the agent to); it shows up here and syncs with the exchange every minute."
         />
       ) : (
         <>

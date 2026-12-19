@@ -232,9 +232,11 @@ export function PlaceOrderDialog({
           </label>
         )}
         <p className="text-xs text-fg-subtle">
-          A GTC limit buy on Binance{exchange.data?.testnet ? " (testnet)" : ""}
-          ; once filled, TP and SL go on as one OCO order. Unfilled by{" "}
-          {vnTime(signal.validTo)}, it is cancelled.
+          A GTC limit buy on{" "}
+          {exchange.data?.exchange === "bingx" ? "BingX" : "Binance"}
+          {exchange.data?.testnet ? " (testnet)" : ""}; once filled, TP and SL
+          go on as one OCO order. Unfilled by {vnTime(signal.validTo)}, it is
+          cancelled.
         </p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
