@@ -1,27 +1,41 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ENV, Env } from '../../platform/config/config';
+import { BinanceTradeClient } from './binance-trade.client';
 import { BinanceClient } from './binance.client';
 import { DaytradingAgentController } from './daytrading-agent.controller';
-import { DaytradingHistoryService } from './daytrading-history.service';
+import { DaytradingSyncService } from './daytrading-sync.service';
 import { DaytradingController } from './daytrading.controller';
-import { DaytradingGrader } from './daytrading.grader';
-import { DaytradingService } from './daytrading.service';
-import { DtMemoryEntity } from './dt-memory.entity';
 import { DtOrderEntity } from './dt-order.entity';
-import { DtPlanEntity } from './dt-plan.entity';
-import { DtProposalEntity } from './dt-proposal.entity';
-import { DtRequestEntity } from './dt-request.entity';
 import { DtRunEntity } from './dt-run.entity';
-import { DtWatchlistEntity } from './dt-watchlist.entity';
+import { DtSignalEntity } from './dt-signal.entity';
+import { DtSizeSetupEntity } from './dt-size-setup.entity';
+import { DT_TRADE, OrdersService } from './orders.service';
+import { SignalsService } from './signals.service';
+import { SizeSetupService } from './size-setup.service';
 
 /**
- * ISOLATED: Finance → Day Trading (tables dt_*). This app manages; the Day Trader agent in studio-hq analyses and
- * talks to it through the Agent API (/agent/daytrading/*). Public Binance market data only: no exchange keys,
- * real orders only once exchange keys exist (phase 3). No model calls here.
+ * ISOLATED: Finance → Day Trading (tables dt_*), v3. The Day Trader agent (studio-hq) analyses and writes signals
+ * through the Agent API (/agent/daytrading/*); this app shows them, holds the exchange connection (keys in env),
+ * places and follows real orders, and caps their size by risk level. No analysis and no model calls here.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([DtWatchlistEntity, DtRunEntity, DtPlanEntity, DtProposalEntity, DtMemoryEntity, DtRequestEntity, DtOrderEntity])],
+  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity])],
   controllers: [DaytradingController, DaytradingAgentController],
-  providers: [DaytradingService, DaytradingHistoryService, DaytradingGrader, { provide: BinanceClient, useFactory: () => new BinanceClient() }],
+  providers: [
+    SignalsService,
+    SizeSetupService,
+    OrdersService,
+    DaytradingSyncService,
+    { provide: BinanceClient, useFactory: () => new BinanceClient() },
+    {
+      provide: DT_TRADE,
+      inject: [ENV],
+      useFactory: (env: Env) =>
+        env.BINANCE_API_KEY && env.BINANCE_API_SECRET
+          ? new BinanceTradeClient({ apiKey: env.BINANCE_API_KEY, apiSecret: env.BINANCE_API_SECRET, baseUrl: env.BINANCE_TRADE_URL })
+          : null,
+    },
+  ],
 })
 export class DaytradingModule {}

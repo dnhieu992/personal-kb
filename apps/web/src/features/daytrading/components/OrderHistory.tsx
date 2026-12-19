@@ -1,16 +1,25 @@
 import type { DtOrder } from "@pkb/contracts";
+import { useState } from "react";
 import { errorMessage } from "@/shared/http";
+import { Dialog } from "@/shared/ui/dialog";
+import { Icon } from "@/shared/ui/icons";
 import { Alert, EmptyState, Loading } from "@/shared/ui/kit";
-import { cx } from "@/shared/ui/primitives";
+import { Button, cx } from "@/shared/ui/primitives";
+import { toast } from "@/shared/ui/toast";
 import {
+  coin,
+  dtApi,
   formatPx,
   type OrderFilter,
   useCursorPager,
+  useDtMutation,
   useDtOrders,
+  usdt,
   vnTime,
 } from "../api";
 import { Chip } from "./Chip";
 import { Pager } from "./Pager";
+import { ChartDialog, RISK } from "./SignalDialogs";
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   pending: { label: "Waiting fill", tone: "tone-sky" },
@@ -23,6 +32,7 @@ const REASON: Record<string, string> = {
   manual: "Closed by hand",
   cancelled: "Cancelled",
   expired: "Expired",
+  rejected: "Rejected",
 };
 const FILTERS: [OrderFilter, string][] = [
   ["all", "All"],
@@ -30,7 +40,6 @@ const FILTERS: [OrderFilter, string][] = [
   ["closed", "Closed"],
 ];
 
-const coin = (s: string) => s.replace(/USDT$/, "");
 const pnl = (v: number | null) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)} USDT`;
 
@@ -41,7 +50,55 @@ function StatusCell({ o }: { o: DtOrder }) {
       {o.closeReason && (
         <span className="text-xs text-fg-muted">{REASON[o.closeReason]}</span>
       )}
+      {o.error && (
+        <span className="text-danger-text" title={o.error} aria-label={o.error}>
+          <Icon name="alert" className="h-3.5 w-3.5" />
+        </span>
+      )}
     </span>
+  );
+}
+
+/** Asks before closing: a waiting buy is cancelled, a held position sells at market. */
+function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
+  const close = useDtMutation(dtApi.close);
+  return (
+    <Dialog open onClose={onClose}>
+      <div className="space-y-3 p-5">
+        <h2 className="pr-8 text-base font-semibold">
+          {o.status === "pending" ? "Cancel" : "Close"} {coin(o.symbol)} order?
+        </h2>
+        <p className="text-sm text-fg-muted">
+          {o.status === "pending"
+            ? `The limit buy at ${formatPx(o.price)} is cancelled on Binance (anything already filled is sold at market).`
+            : `TP/SL are cancelled and ${formatPx(o.filledQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Keep it
+          </Button>
+          <Button
+            variant="danger"
+            disabled={close.isPending}
+            onClick={() =>
+              close.mutate(o.id, {
+                onSuccess: (r) => {
+                  toast(
+                    r.closeReason === "cancelled"
+                      ? "Order cancelled"
+                      : `Closed: ${r.pnlUsdt != null ? usdt(r.pnlUsdt) : "done"}`,
+                  );
+                  onClose();
+                },
+                onError: (e) => toast(errorMessage(e), "error"),
+              })
+            }
+          >
+            {o.status === "pending" ? "Cancel order" : "Sell at market"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -55,6 +112,30 @@ export function OrderHistory({
 }) {
   const pager = useCursorPager();
   const q = useDtOrders(filter, pager.cursor);
+  const [open, setOpen] = useState<{
+    kind: "chart" | "close";
+    o: DtOrder;
+  } | null>(null);
+  const actions = (o: DtOrder) => (
+    <span className="inline-flex items-center gap-1">
+      {o.signalId && (
+        <button
+          type="button"
+          onClick={() => setOpen({ kind: "chart", o })}
+          className="rounded p-1.5 text-fg-subtle hover:bg-muted hover:text-fg"
+          aria-label={`Chart of ${coin(o.symbol)}`}
+          title="Chart"
+        >
+          <Icon name="chart" className="h-4 w-4" />
+        </button>
+      )}
+      {o.status !== "closed" && (
+        <Button size="sm" onClick={() => setOpen({ kind: "close", o })}>
+          {o.status === "pending" ? "Cancel" : "Close"}
+        </Button>
+      )}
+    </span>
+  );
   const rows = q.data?.items ?? [];
   const th = "px-4 py-2.5";
   const num = "px-4 py-3 text-right tabular-nums";
@@ -101,7 +182,7 @@ export function OrderHistory({
                 ? "No open orders"
                 : "No closed orders"
           }
-          description="Orders show up here once exchange keys are connected (phase 3); you place them from Signals."
+          description="Place one with Order on a signal (or ask the agent to); it shows up here and syncs with Binance every minute."
         />
       ) : (
         <>
@@ -113,6 +194,7 @@ export function OrderHistory({
                   <span className="text-xs text-fg-subtle">
                     {vnTime(o.createdAt)}
                   </span>
+                  <Chip map={RISK} k={o.risk} />
                   <span className="flex-1" />
                   <StatusCell o={o} />
                 </div>
@@ -122,8 +204,8 @@ export function OrderHistory({
                     <dd className="tabular-nums">{formatPx(o.price)}</dd>
                   </div>
                   <div>
-                    <dt className="text-fg-subtle">Qty</dt>
-                    <dd className="tabular-nums">{formatPx(o.qty)}</dd>
+                    <dt className="text-fg-subtle">Size</dt>
+                    <dd className="tabular-nums">{usdt(o.sizeUsdt)}</dd>
                   </div>
                   <div>
                     <dt className="text-fg-subtle">Filled</dt>
@@ -133,7 +215,7 @@ export function OrderHistory({
                     <dt className="text-fg-subtle">Exit</dt>
                     <dd className="tabular-nums">{formatPx(o.exitPrice)}</dd>
                   </div>
-                  <div className="col-span-2">
+                  <div>
                     <dt className="text-fg-subtle">P&amp;L</dt>
                     <dd
                       className={cx(
@@ -146,7 +228,13 @@ export function OrderHistory({
                       {pnl(o.pnlUsdt)}
                     </dd>
                   </div>
+                  <div className="flex items-end justify-end">{actions(o)}</div>
                 </dl>
+                {o.error && (
+                  <p className="mt-2 break-words text-xs text-danger-text">
+                    {o.error}
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -158,11 +246,15 @@ export function OrderHistory({
                   <th className={th}>Coin</th>
                   <th className={th}>Status</th>
                   <th className={cx(th, "text-right")}>Limit</th>
-                  <th className={cx(th, "text-right")}>Qty</th>
+                  <th className={th}>Risk</th>
+                  <th className={cx(th, "text-right")}>Size</th>
                   <th className={cx(th, "text-right")}>Filled</th>
                   <th className={cx(th, "text-right")}>TP / SL</th>
                   <th className={cx(th, "text-right")}>Exit</th>
                   <th className={cx(th, "text-right")}>P&amp;L</th>
+                  <th className={th}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -178,7 +270,15 @@ export function OrderHistory({
                       <StatusCell o={o} />
                     </td>
                     <td className={num}>{formatPx(o.price)}</td>
-                    <td className={num}>{formatPx(o.qty)}</td>
+                    <td className="px-4 py-3">
+                      <Chip map={RISK} k={o.risk} />
+                    </td>
+                    <td
+                      className={cx(num, "whitespace-nowrap")}
+                      title={`${formatPx(o.qty)} ${coin(o.symbol)}`}
+                    >
+                      {usdt(o.sizeUsdt)}
+                    </td>
                     <td className={num}>{formatPx(o.filledPrice)}</td>
                     <td className={cx(num, "whitespace-nowrap")}>
                       <span className="text-success-text">
@@ -198,6 +298,9 @@ export function OrderHistory({
                     >
                       {pnl(o.pnlUsdt)}
                     </td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right">
+                      {actions(o)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -213,6 +316,16 @@ export function OrderHistory({
         onNext={() => q.data?.nextCursor && pager.next(q.data.nextCursor)}
         busy={q.isFetching}
       />
+      {open?.kind === "chart" && open.o.signalId && (
+        <ChartDialog
+          signalId={open.o.signalId}
+          order={open.o}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.kind === "close" && (
+        <CloseDialog o={open.o} onClose={() => setOpen(null)} />
+      )}
     </div>
   );
 }

@@ -1,26 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { DtAgentPlans, DtOrderQuery, DtPageQuery, DtSymbol } from './daytrading';
 import { AgentTokenInput } from './agent';
+import { DtAgentSignals, DtManualSignal, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol } from './daytrading';
 
-const plan = { symbol: 'ETHUSDT', entry: 1541, take_profit: 1608, stop_loss: 1509, confidence: 'medium', risk: 'risk', rationale: 'retest' };
+const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
 describe('day trading contracts', () => {
-  it('normalises a Binance USDT pair', () => {
+  it('symbols are Binance spot USDT pairs, upper-cased', () => {
     expect(DtSymbol.parse(' ethusdt ')).toBe('ETHUSDT');
     expect(DtSymbol.safeParse('ETHBTC').success).toBe(false);
   });
 
-  it('an agent plan needs a risk level and a known confidence', () => {
-    expect(DtAgentPlans.safeParse({ overview: 'x', model: 'm', plans: [plan] }).success).toBe(true);
-    expect(DtAgentPlans.safeParse({ overview: 'x', model: 'm', plans: [{ ...plan, risk: undefined }] }).success).toBe(false);
-    expect(DtAgentPlans.safeParse({ overview: 'x', model: 'm', plans: [{ ...plan, risk: 'extreme' }] }).success).toBe(false);
-    expect(DtAgentPlans.safeParse({ overview: 'x', model: 'm', requestId: 'nope', plans: [plan] }).success).toBe(false);
+  it('an agent signal is a long (SL < entry < TP) with a risk level; chart, analysis and validity default', () => {
+    const p = DtAgentSignals.parse({ overview: 'o', model: 'm', signals: [signal] });
+    expect(p.signals[0]).toMatchObject({ symbol: 'ETHUSDT', chart: [], analysis: {}, validHours: 24 });
+    expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [{ ...signal, stop_loss: 101 }] }).success).toBe(false);
+    expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [{ ...signal, risk: undefined }] }).success).toBe(false);
+    expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [{ ...signal, chart: [[1, 2, 3]] }] }).success).toBe(false);
   });
 
-  it('agent token scopes are de-duplicated and must be known', () => {
-    expect(AgentTokenInput.parse({ name: 'studio', scopes: ['daytrading:read', 'daytrading:read'] }).scopes).toEqual(['daytrading:read']);
-    expect(AgentTokenInput.safeParse({ name: 'studio', scopes: ['admin'] }).success).toBe(false);
-    expect(AgentTokenInput.safeParse({ name: 'studio', scopes: [] }).success).toBe(false);
+  it('a result names its outcome; a manual setup needs a risk level and a long shape', () => {
+    expect(DtSignalResult.parse({ outcome: 'tp' })).toMatchObject({ filledAt: null, chart: [] });
+    expect(DtSignalResult.safeParse({ outcome: 'won' }).success).toBe(false);
+    expect(DtManualSignal.safeParse({ symbol: 'SOLUSDT', entry: 10, take_profit: 12, stop_loss: 9 }).success).toBe(false);
+    expect(DtManualSignal.parse({ symbol: 'SOLUSDT', entry: 10, take_profit: 12, stop_loss: 9, risk: 'risk' }).rationale).toBe('');
+  });
+
+  it('a size row has a non-negative USDT cap per risk level', () => {
+    expect(DtSizeRow.safeParse({ safe: 100, medium: 50, risk: 20, high_risk: 0 }).success).toBe(true);
+    expect(DtSizeRow.safeParse({ safe: -1, medium: 50, risk: 20, high_risk: 0 }).success).toBe(false);
+    expect(DtSizeRow.safeParse({ safe: 100, medium: 50, risk: 20 }).success).toBe(false);
   });
 
   it('pages default to 20 rows, cap at 100, and take a UUID cursor; orders filter on open / closed / all', () => {
@@ -29,7 +37,11 @@ describe('day trading contracts', () => {
     expect(DtPageQuery.safeParse({ limit: 500 }).success).toBe(false);
     expect(DtPageQuery.safeParse({ cursor: 'x; DROP TABLE' }).success).toBe(false);
     expect(DtOrderQuery.parse({}).status).toBe('all');
-    expect(DtOrderQuery.parse({ status: 'open' }).status).toBe('open');
     expect(DtOrderQuery.safeParse({ status: 'pending' }).success).toBe(false);
+  });
+
+  it('agent token scopes are de-duplicated and must be known', () => {
+    expect(AgentTokenInput.parse({ name: 'studio', scopes: ['daytrading:read', 'daytrading:read'] }).scopes).toEqual(['daytrading:read']);
+    expect(AgentTokenInput.safeParse({ name: 'studio', scopes: ['admin'] }).success).toBe(false);
   });
 });

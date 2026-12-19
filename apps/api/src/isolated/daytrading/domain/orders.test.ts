@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { buyPlan, capFor, checkSize, exitPlan, floorToStep, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
+
+const row = (safe: number, medium: number, risk: number, high_risk: number) => ({ safe, medium, risk, high_risk });
+const setup = { global: { row: row(100, 60, 30, 0), maxOpenUsdt: 300 }, coins: [{ symbol: 'ETHUSDT', row: row(150, 100, 50, 10) }] };
+const F = { tickSize: 0.01, stepSize: 0.0001, minQty: 0.0001, minNotional: 5 };
+
+describe('order math', () => {
+  it('rounds prices to the tick and quantities down to the step, decimal-safe', () => {
+    expect(roundToTick(1541.237, 0.01)).toBe(1541.24);
+    expect(roundToTick(1541.237, 0.01, 'floor')).toBe(1541.23);
+    expect(roundToTick(0.060051, 0.00001, 'ceil')).toBe(0.06006);
+    expect(floorToStep(0.064879, 0.0001)).toBe(0.0648);
+    expect(floorToStep(12.999999999, 1)).toBe(13);
+    expect(fmt(0.0648)).toBe('0.0648');
+    expect(fmt(1e-7)).toBe('0.0000001');
+  });
+
+  it("uses the coin's own row when it has one, the global row otherwise", () => {
+    expect(capFor(setup, 'ETHUSDT', 'medium')).toBe(100);
+    expect(capFor(setup, 'SOLUSDT', 'medium')).toBe(60);
+    expect(capFor(setup, 'SOLUSDT', 'high_risk')).toBe(0);
+  });
+
+  it('caps the size by risk level and the open total; 0 turns a level off', () => {
+    const base = { risk: 'medium' as const, symbol: 'SOLUSDT', openUsdt: 0, maxOpenUsdt: 300 };
+    expect(checkSize({ ...base, cap: 60 })).toEqual({ ok: true, sizeUsdt: 60 });
+    expect(checkSize({ ...base, cap: 60, requested: 25 })).toEqual({ ok: true, sizeUsdt: 25 });
+    expect(checkSize({ ...base, cap: 60, requested: 61 })).toMatchObject({ ok: false, reason: expect.stringContaining('above the 60 USDT cap') });
+    expect(checkSize({ ...base, cap: 0 })).toMatchObject({ ok: false, reason: expect.stringContaining('off') });
+    expect(checkSize({ ...base, cap: 60, openUsdt: 250 })).toMatchObject({ ok: false, reason: expect.stringContaining('300 USDT maximum') });
+  });
+
+  it('plans a buy the exchange accepts, and refuses one under its minimums', () => {
+    expect(buyPlan(1541.237, 100, F)).toEqual({ ok: true, price: 1541.23, qty: 0.0648 });
+    expect(buyPlan(1541, 4, F)).toMatchObject({ ok: false, reason: expect.stringContaining('minimum') });
+  });
+
+  it('protects a fill with TP above (rounded up) and a stop-limit just under the stop', () => {
+    expect(exitPlan(1608.004, 1509.006, F)).toEqual({ tp: 1608.01, stop: 1509, stopLimit: 1501.45 });
+  });
+
+  it('sells what was bought less a fee in the coin, never more than is free', () => {
+    expect(sellableQty(0.0648, 0.0000648, 1, 0.0001)).toBe(0.0647);
+    expect(sellableQty(0.0648, 0, 0.05, 0.0001)).toBe(0.05);
+  });
+
+  it('profit is sale minus cost of the sold coins minus USDT fees; net R:R includes fees', () => {
+    expect(realisedPnl({ buyQuote: 100, buyQty: 1, soldQty: 1, sellQuote: 104, quoteFees: 0.2 })).toBe(3.8);
+    expect(realisedPnl({ buyQuote: 100, buyQty: 1, soldQty: 0.5, sellQuote: 49, quoteFees: 0 })).toBe(-1);
+    expect(netRR(100, 104, 98, 0.1)).toBeCloseTo(1.727, 3);
+  });
+});

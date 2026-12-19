@@ -41,15 +41,22 @@ export const Env = z
     TTS_CACHE_DIR: z.string().optional(),
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID: z.string().optional(),
-    // Finance → Day Trading: grade plans whose 24 hours are over (hourly at :10 in APP_TZ; empty = off).
-    // The analysis itself is the Day Trader agent's (studio-hq), through the Agent API.
-    DAYTRADING_GRADE_CRON: z.string().default('0 10 * * * *'),
+    // Finance → Day Trading (analysis is the studio-hq agent's): real Binance spot orders with these keys (both or
+    // neither; never in git). BINANCE_TRADE_URL=https://testnet.binance.vision for the spot testnet.
+    BINANCE_API_KEY: z.string().optional(),
+    BINANCE_API_SECRET: z.string().optional(),
+    BINANCE_TRADE_URL: z.string().url().default('https://api.binance.com'),
+    // Sync real orders with the exchange (fills, TP/SL, expiry): every minute at :15; empty = off.
+    DAYTRADING_SYNC_CRON: z.string().default('15 * * * * *'),
   })
   .superRefine((e, ctx) => {
     if (e.STORAGE_DRIVER === 'r2') {
       for (const k of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'] as const) {
         if (!e[k]) ctx.addIssue({ code: 'custom', path: [k], message: 'required when STORAGE_DRIVER=r2' });
       }
+    }
+    if (!!e.BINANCE_API_KEY !== !!e.BINANCE_API_SECRET) {
+      ctx.addIssue({ code: 'custom', path: ['BINANCE_API_SECRET'], message: 'set BINANCE_API_KEY and BINANCE_API_SECRET together' });
     }
   });
 export type Env = z.infer<typeof Env>;

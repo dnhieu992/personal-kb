@@ -1,173 +1,271 @@
-import { DataSource } from 'typeorm';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DaytradingGrader } from '../../src/isolated/daytrading/daytrading.grader';
-import { CLAIM_TIMEOUT_MS, DaytradingService } from '../../src/isolated/daytrading/daytrading.service';
-import type { Candle } from '../../src/isolated/daytrading/domain/types';
-import { DtMemoryEntity } from '../../src/isolated/daytrading/dt-memory.entity';
-import { DtPlanEntity } from '../../src/isolated/daytrading/dt-plan.entity';
-import { DtProposalEntity } from '../../src/isolated/daytrading/dt-proposal.entity';
-import { DtRequestEntity } from '../../src/isolated/daytrading/dt-request.entity';
+import type { DtAgentSignals } from '@pkb/contracts';
+import { BinanceError, type ExOrder, type ExOrderList } from '../../src/isolated/daytrading/binance-trade.client';
+import type { BinanceClient } from '../../src/isolated/daytrading/binance.client';
+import { DtOrderEntity } from '../../src/isolated/daytrading/dt-order.entity';
 import { DtRunEntity } from '../../src/isolated/daytrading/dt-run.entity';
-import { DtWatchlistEntity } from '../../src/isolated/daytrading/dt-watchlist.entity';
-import { newId } from '../../src/platform/database/ids';
+import { DtSignalEntity } from '../../src/isolated/daytrading/dt-signal.entity';
+import { DtSizeSetupEntity } from '../../src/isolated/daytrading/dt-size-setup.entity';
+import { OrdersService } from '../../src/isolated/daytrading/orders.service';
+import { SignalsService } from '../../src/isolated/daytrading/signals.service';
+import { SizeSetupService } from '../../src/isolated/daytrading/size-setup.service';
 import { freshDb, IT_URL } from './db';
 
-const ENTITIES = [DtWatchlistEntity, DtRunEntity, DtPlanEntity, DtProposalEntity, DtMemoryEntity, DtRequestEntity];
+const T = 1_800_000;
 
-const PRICE: Record<string, number> = { ETHUSDT: 100, SOLUSDT: 50, ADAUSDT: 0.5 };
+/** A tiny in-memory Binance spot: limit buys rest until `fill`, the OCO until `hit`. */
+class FakeExchange {
+  testnet = true;
+  orders = new Map<number, ExOrder & { clientId?: string; symbol: string }>();
+  lists = new Map<number, ExOrderList & { qty: number; tp: number; stopLimit: number }>();
+  coin = 0;
+  next = 1;
+  failBuy: BinanceError | null = null;
+  calls: string[] = [];
 
-function fakeBinance(rangeCandles: Candle[] = []) {
-  return {
-    symbolInfo: async (s: string) => (s === 'NOPEUSDT' ? null : { symbol: s, tickSize: s === 'ADAUSDT' ? 0.0001 : 0.01, trading: s !== 'HALTUSDT' }),
-    ticker24h: async (s: string) => ({ symbol: s, last: PRICE[s] ?? 1, changePct: 0, high: 0, low: 0, quoteVolume: 0, bid: 0, ask: 0 }),
-    range: async () => rangeCandles,
-  };
+  async filters() {
+    return { tickSize: 0.01, stepSize: 0.0001, minQty: 0.0001, minNotional: 5 };
+  }
+  async balances() {
+    return { USDT: { free: 1000, locked: 0 }, ETH: { free: this.coin, locked: 0 } };
+  }
+  async limitBuy(symbol: string, qty: number, price: number, clientId: string) {
+    this.calls.push(`buy ${qty}@${price}`);
+    if (this.failBuy) throw this.failBuy;
+    const o = { orderId: this.next++, status: 'NEW' as const, type: 'LIMIT', price, executedQty: 0, quoteQty: 0, updateTime: 1, clientId, symbol, qty };
+    this.orders.set(o.orderId, o);
+    return o;
+  }
+  fill(orderId: number) {
+    const o = this.orders.get(orderId)! as ExOrder & { qty: number };
+    Object.assign(o, { status: 'FILLED', executedQty: o.qty, quoteQty: o.qty * o.price, updateTime: Date.now() });
+    this.coin += o.qty - o.qty * 0.001; // fee in the coin
+  }
+  async order(_s: string, id: number) {
+    const o = this.orders.get(id);
+    if (!o) throw new BinanceError('unknown', 400, -2013);
+    return { ...o };
+  }
+  async orderByClientId(_s: string, clientId: string) {
+    const o = [...this.orders.values()].find((x) => x.clientId === clientId);
+    if (!o) throw new BinanceError('unknown', 400, -2013);
+    return { ...o };
+  }
+  async cancel(_s: string, id: number) {
+    this.calls.push(`cancel ${id}`);
+    const o = this.orders.get(id)!;
+    if (o.status === 'NEW') o.status = 'CANCELED';
+    return { ...o };
+  }
+  async ocoSell(symbol: string, qty: number, tp: number, stop: number, stopLimit: number) {
+    this.calls.push(`oco ${qty} tp ${tp} stop ${stop}/${stopLimit}`);
+    const a = { orderId: this.next++, status: 'NEW' as const, type: 'LIMIT_MAKER', price: tp, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
+    const b = { orderId: this.next++, status: 'NEW' as const, type: 'STOP_LOSS_LIMIT', price: stopLimit, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
+    this.orders.set(a.orderId, a);
+    this.orders.set(b.orderId, b);
+    const l = { orderListId: this.next++, listOrderStatus: 'EXECUTING' as const, orderIds: [a.orderId, b.orderId], qty, tp, stopLimit };
+    this.lists.set(l.orderListId, l);
+    return { orderListId: l.orderListId, listOrderStatus: l.listOrderStatus, orderIds: l.orderIds };
+  }
+  hit(listId: number, leg: 'tp' | 'sl') {
+    const l = this.lists.get(listId)!;
+    const [a, b] = l.orderIds.map((id) => this.orders.get(id)!);
+    const won = leg === 'tp' ? a : b;
+    Object.assign(won, { status: 'FILLED', executedQty: l.qty, quoteQty: l.qty * won.price, updateTime: Date.now() });
+    (leg === 'tp' ? b : a).status = 'EXPIRED';
+    l.listOrderStatus = 'ALL_DONE';
+    this.coin -= l.qty;
+  }
+  async orderList(id: number) {
+    const l = this.lists.get(id)!;
+    return { orderListId: l.orderListId, listOrderStatus: l.listOrderStatus, orderIds: l.orderIds };
+  }
+  async cancelOrderList(_s: string, id: number) {
+    this.calls.push(`cancel oco ${id}`);
+    const l = this.lists.get(id)!;
+    l.listOrderStatus = 'ALL_DONE';
+    for (const oid of l.orderIds) this.orders.get(oid)!.status = 'CANCELED';
+  }
+  async marketSell(symbol: string, qty: number) {
+    this.calls.push(`sell ${qty}`);
+    this.coin -= qty;
+    const o = { orderId: this.next++, status: 'FILLED' as const, type: 'MARKET', price: 0, executedQty: qty, quoteQty: qty * 99, updateTime: Date.now(), symbol };
+    this.orders.set(o.orderId, o);
+    return o;
+  }
+  async fees(_s: string, id: number) {
+    const o = this.orders.get(id)!;
+    return o.type === 'LIMIT' ? { base: o.executedQty * 0.001, quote: 0 } : { base: 0, quote: o.quoteQty * 0.001 };
+  }
 }
 
-const plan = (symbol: string, entry: number, take_profit: number, stop_loss: number, risk: 'safe' | 'medium' | 'risk' | 'high_risk' = 'medium') => ({
-  symbol,
-  entry,
-  take_profit,
-  stop_loss,
-  confidence: 'medium' as const,
-  risk,
-  rationale: `lý do ${symbol}`,
+const market = {
+  last: async () => [0, 1, 2].map((i) => ({ openTime: i * T, open: 100, high: 101, low: 99, close: 100, volume: 5, quoteVolume: 500, closeTime: (i + 1) * T - 1 })),
+  range: async (_s: string, _i: string, from: number) => [{ openTime: from, open: 100, high: 105, low: 99, close: 104, volume: 9, quoteVolume: 900, closeTime: from + T - 1 }],
+} as unknown as BinanceClient;
+
+const agentSignals = (o: Partial<DtAgentSignals['signals'][number]> = {}): DtAgentSignals => ({
+  overview: 'BTC holding the 4h range',
+  model: 'test',
+  signals: [
+    {
+      symbol: 'ETHUSDT',
+      entry: 100,
+      take_profit: 104,
+      stop_loss: 98,
+      confidence: 'medium',
+      risk: 'medium',
+      rationale: 'bounce at the 4h zone',
+      analysis: { rvol: 1.4 },
+      chart: [
+        [2 * T, 100, 101, 99, 100, 5],
+        [T, 100, 101, 99, 100, 5],
+      ],
+      validHours: 24,
+      ...o,
+    },
+  ],
 });
 
-describe.skipIf(!IT_URL)('day trading (agent API side) on MySQL 8', () => {
-  let ds: DataSource;
-  let drop: () => Promise<void>;
-  let svc: DaytradingService;
-  const r = <T extends object>(e: new () => T) => ds.getRepository(e);
-  const make = (binance = fakeBinance()) =>
-    new DaytradingService(ds, r(DtWatchlistEntity), r(DtRunEntity), r(DtPlanEntity), r(DtProposalEntity), r(DtMemoryEntity), r(DtRequestEntity), binance as never);
+describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders against a fake exchange)', () => {
+  let db: Awaited<ReturnType<typeof freshDb>>;
+  let ex: FakeExchange;
+  let signals: SignalsService;
+  let sizes: SizeSetupService;
+  let orders: OrdersService;
 
   beforeAll(async () => {
-    ({ ds, drop } = await freshDb(ENTITIES));
-    svc = make();
+    db = await freshDb([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity]);
   });
-  afterAll(async () => drop?.());
+  afterAll(async () => db?.drop());
+
   beforeEach(async () => {
-    await ds.query('DELETE FROM dt_run');
-    await ds.query('DELETE FROM dt_request');
+    await db.ds.query('DELETE FROM dt_order');
+    await db.ds.query('DELETE FROM dt_signal');
+    await db.ds.query("DELETE FROM dt_size_setup WHERE symbol <> '*'");
+    ex = new FakeExchange();
+    signals = new SignalsService(db.ds, db.ds.getRepository(DtSignalEntity), db.ds.getRepository(DtRunEntity), market);
+    sizes = new SizeSetupService(db.ds.getRepository(DtSizeSetupEntity));
+    orders = new OrdersService(db.ds, db.ds.getRepository(DtOrderEntity), signals, sizes, ex as never);
+    await sizes.putGlobal({ row: { safe: 100, medium: 50, risk: 20, high_risk: 0 }, maxOpenUsdt: 120 });
   });
 
-  it('watchlist: validates against Binance, is idempotent, toggles and removes', async () => {
-    await expect(svc.addSymbol('NOPEUSDT')).rejects.toThrow(/no spot pair/);
-    await expect(svc.addSymbol('HALTUSDT')).rejects.toThrow(/not trading/);
-    await svc.addSymbol('ETHUSDT');
-    await svc.addSymbol('ETHUSDT');
-    await svc.addSymbol('SOLUSDT');
-    await svc.addSymbol('XRPUSDT');
-    await svc.toggleSymbol('XRPUSDT', false);
-    expect(await svc.enabledSymbols()).toEqual(['ETHUSDT', 'SOLUSDT']);
-    await svc.removeSymbol('XRPUSDT');
-    await expect(svc.removeSymbol('XRPUSDT')).rejects.toThrow(/not on the watchlist/);
+  it('stores agent signals with their run, net R:R, sorted chart and analysis; the list leaves the chart out', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    expect(s).toMatchObject({ source: 'agent', risk: 'medium', confidence: 'medium', chartCandles: 2, rr: expect.closeTo(1.727, 3) });
+    const page = await signals.list({ limit: 20 });
+    expect(page.items.map((x) => x.id)).toEqual([s.id]);
+    expect(page.items[0]).not.toHaveProperty('chart');
+    const d = await signals.detail(s.id);
+    expect(d.chart.map((c) => c[0])).toEqual([T, 2 * T]);
+    expect(d.analysis).toEqual({ rvol: 1.4 });
+    expect((await signals.latestRun())?.overview).toBe('BTC holding the 4h range');
   });
 
-  it('submitted plans are checked per coin, stored with risk, valid 24h, and replace the day; a missing coin is no trade', async () => {
-    const before = Date.now();
-    const first = await svc.submitPlans({ overview: 'lần 1', model: 'm', plans: [plan('ETHUSDT', 98, 104, 96)] });
-    expect(first.plans).toHaveLength(2);
-    const res = await svc.submitPlans({
-      overview: 'Thị trường hồi.',
-      model: 'claude-opus-5-5 via studio-hq',
-      plans: [plan('ethusdt', 97.123, 103.456, 95.009, 'safe'), plan('SOLUSDT', 60, 70, 55, 'high_risk'), plan('XRPUSDT', 1, 2, 0.5)],
-    });
-    const by = Object.fromEntries(res.plans.map((p) => [p.symbol, p]));
-    expect(by.ETHUSDT).toMatchObject({ verdict: 'long', setup: 'claude', entry: 97.12, tp: 103.45, sl: 95, risk: 'safe' });
-    expect(by.ETHUSDT.indicators).toMatchObject({ price: 100, confidence: 2 });
-    expect(by.SOLUSDT).toMatchObject({ verdict: 'no_trade', reason: 'invalid', risk: null });
-    expect(by.SOLUSDT.rationale).toMatch(/cao hơn giá hiện tại/);
-    expect(Date.parse(by.ETHUSDT.validTo) - Date.parse(by.ETHUSDT.validFrom)).toBe(86_400_000);
-    expect(Date.parse(by.ETHUSDT.validFrom)).toBeGreaterThanOrEqual(before);
-    expect(await r(DtRunEntity).count()).toBe(1);
-    const o = await svc.overview(null);
-    expect(o.latestRun).toMatchObject({ overview: 'Thị trường hồi.', model: 'claude-opus-5-5 via studio-hq', status: 'done' });
-    expect(o.plans.map((p) => p.symbol).sort()).toEqual(['ETHUSDT', 'SOLUSDT']);
+  it('a result appends only newer candles; a manual setup gets public candles and no confidence', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    const r = await signals.result(s.id, { outcome: 'tp', filledAt: null, exitPrice: 104, rMultiple: 1.9, chart: [[2 * T, 1, 1, 1, 1, 1], [3 * T, 100, 105, 99, 104, 9]] });
+    expect(r).toMatchObject({ outcome: 'tp', chartCandles: 3 });
+    const m = await signals.manual({ symbol: 'ETHUSDT', entry: 100, take_profit: 110, stop_loss: 95, risk: 'safe', rationale: '', validHours: 12 });
+    expect(m).toMatchObject({ source: 'manual', confidence: null, runId: null, chartCandles: 3 });
   });
 
-  it('refuses a plan when the watchlist is empty', async () => {
-    await ds.query('UPDATE dt_watchlist SET enabled = 0');
-    await expect(svc.submitPlans({ overview: 'x', model: 'm', plans: [plan('ETHUSDT', 98, 104, 96)] })).rejects.toThrow(/watchlist is empty/);
-    await ds.query('UPDATE dt_watchlist SET enabled = 1');
+  it('a coin row overrides the global row whole; removing it falls back', async () => {
+    await sizes.putCoin('ETHUSDT', { safe: 10, medium: 0, risk: 0, high_risk: 0 });
+    expect((await sizes.get()).coins).toEqual([{ symbol: 'ETHUSDT', row: { safe: 10, medium: 0, risk: 0, high_risk: 0 } }]);
+    const { signals: [s] } = await signals.submit(agentSignals());
+    await expect(orders.place({ signalId: s.id })).rejects.toThrow(/off for medium/);
+    await sizes.removeCoin('ETHUSDT');
+    await expect(orders.place({ signalId: s.id })).resolves.toMatchObject({ sizeUsdt: 50 });
+    await expect(sizes.removeCoin('*')).rejects.toThrow();
   });
 
-  it('requests: one open at a time, claimed by one agent only, a stale claim can be taken again, and a plan closes it', async () => {
-    const a = await svc.createRequest('xem lại SOL');
-    expect(await svc.createRequest('lần nữa')).toMatchObject({ id: a.id });
-    expect((await svc.agentContext()).requests.map((x) => x.id)).toEqual([a.id]);
-    const claims = await Promise.allSettled([svc.claimRequest(a.id), svc.claimRequest(a.id)]);
-    expect(claims.filter((c) => c.status === 'fulfilled')).toHaveLength(1);
-    expect((await svc.agentContext()).requests).toEqual([]);
-    await ds.query('UPDATE dt_request SET claimedAt = ? WHERE id = ?', [new Date(Date.now() - CLAIM_TIMEOUT_MS - 1000), a.id]);
-    expect((await svc.agentContext()).requests.map((x) => x.id)).toEqual([a.id]);
-    await svc.claimRequest(a.id);
-    await svc.submitPlans({ overview: 'x', model: 'm', requestId: a.id, plans: [plan('ETHUSDT', 98, 104, 96)] });
-    const done = (await svc.listRequests())[0];
-    expect(done).toMatchObject({ id: a.id, status: 'done', message: 'Đã nộp kế hoạch: 1/2 lệnh hợp lệ.' });
-    await expect(svc.claimRequest(a.id)).rejects.toThrow(/already done/);
-    await expect(svc.finishRequest(a.id, { ok: false, message: '' })).rejects.toThrow(/already done/);
-    const b = await svc.createRequest('');
-    expect(b.id).not.toBe(a.id);
-    await svc.claimRequest(b.id);
-    expect(await svc.finishRequest(b.id, { ok: false, message: 'Binance lỗi' })).toMatchObject({ status: 'failed', message: 'Binance lỗi' });
-    expect((await svc.overview(null)).lastRequest).toMatchObject({ id: b.id, status: 'failed' });
+  it('caps each order by risk level and all open orders by the maximum, even placed at the same time', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    await expect(orders.place({ signalId: s.id, sizeUsdt: 60 })).rejects.toBeInstanceOf(BadRequestException);
+    const both = await Promise.allSettled([orders.place({ signalId: s.id }), orders.place({ signalId: s.id }), orders.place({ signalId: s.id })]);
+    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+    expect(await orders.openUsdt()).toBeCloseTo(100, 0);
+    expect(ex.calls.filter((c) => c.startsWith('buy'))).toEqual(['buy 0.5@100', 'buy 0.5@100']);
   });
 
-  it('the context carries the watchlist, today, journal by risk, recent graded plans and the notebook', async () => {
-    const res = await svc.submitPlans({ overview: 'x', model: 'm', plans: [plan('ETHUSDT', 98, 104, 96, 'high_risk'), plan('SOLUSDT', 49, 52, 48)] });
-    const eth = res.plans.find((p) => p.symbol === 'ETHUSDT')!;
-    await ds.query("UPDATE dt_plan SET outcome = 'sl', rMultiple = -1, gradedAt = NOW(3) WHERE id = ?", [eth.id]);
-    await svc.saveMemory('- ghi chú');
-    const c = await svc.agentContext();
-    expect(c).toMatchObject({ feePct: 0.1, symbols: ['ETHUSDT', 'SOLUSDT'], notebook: '- ghi chú', rules: { entryAboveTolerancePct: 0.5, entryMaxGapPct: 30, validHours: 24 } });
-    expect(c.today?.plans).toHaveLength(2);
-    expect(c.journal.byRisk.high_risk).toMatchObject({ filled: 1, totalR: -1 });
-    expect(c.journalText).toMatch(/risk high_risk: plans 1/);
-    expect(c.recent).toEqual([expect.stringMatching(/ETHUSDT: entry 98, TP 104, SL 96, confidence medium, risk high_risk → sl -1R$/)]);
+  it('full flow: limit buy → fill → OCO for the coins left after the fee → TP closes it with profit, and draws the chart on', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    const o = await orders.place({ signalId: s.id });
+    expect(o).toMatchObject({ status: 'pending', price: 100, qty: 0.5, exchangeOrderId: '1' });
+    expect(await orders.sync()).toBe(0);
+    ex.fill(1);
+    await orders.sync();
+    let row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
+    expect(row).toMatchObject({ status: 'open', filledQty: 0.5, filledPrice: 100, sellQty: 0.4995 });
+    expect(ex.calls).toContain('oco 0.4995 tp 104 stop 98/97.51');
+    ex.hit(Number(row.ocoListId), 'tp');
+    await orders.sync();
+    row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
+    expect(row).toMatchObject({ status: 'closed', closeReason: 'tp', exitPrice: 104 });
+    // 0.4995 × 104 = 51.948 for 0.4995 of the 0.5 bought for 50 (49.95), less 0.051948 sell fee
+    expect(row.pnlUsdt).toBeCloseTo(51.948 - 49.95 - 0.051948, 6);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await signals.detail(s.id)).chartCandles).toBe(3);
+    expect((await orders.list({ limit: 20, status: 'closed' })).items).toHaveLength(1);
+    expect((await orders.list({ limit: 20, status: 'open' })).items).toHaveLength(0);
   });
 
-  it('a lesson waits for approval (not suggested twice), approving appends it to the notebook; an old params proposal cannot be applied', async () => {
-    await svc.saveMemory('- bài học cũ');
-    const p = await svc.proposeLesson({ text: 'Lệnh high_risk thua nhiều, nên bỏ.', evidence: 'high_risk: 9 filled, -0.6R' });
-    expect(await svc.proposeLesson({ text: 'Lệnh high_risk thua nhiều, nên bỏ.', evidence: '' })).toMatchObject({ id: p.id });
-    expect(p).toMatchObject({ kind: 'lesson', status: 'pending', evidence: 'high_risk: 9 filled, -0.6R' });
-    await svc.approve(p.id);
-    expect((await svc.memory()).body).toMatch(/^- bài học cũ\n- \(\d{4}-\d{2}-\d{2}\) Lệnh high_risk thua nhiều, nên bỏ\.$/);
-    await expect(svc.approve(p.id)).rejects.toThrow(/already approved/);
-    const old = newId();
-    await r(DtProposalEntity).insert({ id: old, kind: 'params', summary: 'minRR', evidence: null, baseVersion: 1, after: {}, metrics: {}, status: 'pending', createdAt: new Date(), decidedAt: null });
-    await expect(svc.approve(old)).rejects.toThrow(/old indicator planner/);
-    expect(await svc.reject(old)).toMatchObject({ status: 'rejected' });
+  it('closing: a waiting buy is cancelled; a held position has its OCO cancelled and sells at market', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    const a = await orders.place({ signalId: s.id });
+    expect(await orders.close(a.id)).toMatchObject({ status: 'closed', closeReason: 'cancelled' });
+    const b = await orders.place({ signalId: s.id });
+    ex.fill(Number(b.exchangeOrderId));
+    await orders.sync();
+    const closed = await orders.close(b.id);
+    expect(closed).toMatchObject({ status: 'closed', closeReason: 'manual', exitPrice: 99 });
+    expect(ex.calls.slice(-2)).toEqual([expect.stringMatching(/^cancel oco/), 'sell 0.4995']);
+    await expect(orders.close(b.id)).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('the grader grades a finished long plan on 1-minute candles, once', async () => {
-    const runId = newId();
-    await r(DtRunEntity).insert({ id: runId, date: '2026-01-01', status: 'done', createdAt: new Date() });
-    const planId = newId();
-    await r(DtPlanEntity).insert({
-      id: planId, runId, symbol: 'ETHUSDT', verdict: 'long', setup: 'claude', entry: 100, tp: 110, sl: 95, rr: 1.88, reason: 'setup',
-      indicators: {}, rationale: 'x', claudeDecision: null, risk: 'medium', paramsVersion: 0, btcDowntrend: false,
-      validFrom: new Date('2026-01-01T00:00:00Z'), validTo: new Date('2026-01-02T00:00:00Z'),
-    });
-    const t = Date.parse('2026-01-01T01:00:00Z');
-    const m1 = (i: number, low: number, high: number): Candle => ({ openTime: t + i * 60_000, open: 101, high, low, close: 101, volume: 1, quoteVolume: 1, closeTime: t + (i + 1) * 60_000 - 1 });
-    const grader = new DaytradingGrader(fakeBinance([m1(0, 99.5, 101), m1(1, 100.5, 111)]) as never, {} as never, { DAYTRADING_GRADE_CRON: '' } as never, r(DtPlanEntity), r(DtRunEntity));
-    expect(await grader.gradeDue()).toBe(1);
-    const p = await r(DtPlanEntity).findOneByOrFail({ id: planId });
-    expect(p.outcome).toBe('tp');
-    expect(p.rMultiple).toBeCloseTo(1.8845, 3);
-    expect(await grader.gradeDue()).toBe(0);
-    const j = await svc.journal();
-    expect(j.byRisk.medium).toMatchObject({ filled: 1 });
+  it('a buy past the signal validity is cancelled as expired; an exchange refusal closes it as rejected', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals({ validHours: 1 }));
+    const a = await orders.place({ signalId: s.id });
+    await orders.sync(Date.now() + 2 * 3_600_000);
+    expect((await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: a.id })).closeReason).toBe('expired');
+    ex.failBuy = new BinanceError('Binance 400 (-2010): insufficient balance', 400, -2010);
+    await expect(orders.place({ signalId: s.id })).rejects.toThrow(/insufficient/);
+    expect(await orders.openUsdt()).toBe(0);
   });
 
-  it('closes runs of the old planner left open by a restart', async () => {
-    const id = newId();
-    await r(DtRunEntity).insert({ id, date: '2026-01-05', status: 'running', createdAt: new Date() });
-    const grader = new DaytradingGrader(fakeBinance() as never, {} as never, { DAYTRADING_GRADE_CRON: '' } as never, r(DtPlanEntity), r(DtRunEntity));
-    await grader.onApplicationBootstrap();
-    expect(await r(DtRunEntity).findOneByOrFail({ id })).toMatchObject({ status: 'failed' });
+  it('an expired signal cannot be ordered', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    await db.ds.query('UPDATE dt_signal SET validTo = NOW(3) - INTERVAL 1 MINUTE');
+    await expect(orders.place({ signalId: s.id })).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe.skipIf(!IT_URL)('day trading v3 migration', () => {
+  it("copies the agent's long plans (confidence 1–3 → low/medium/high) into dt_signal and starts sizes at 0", async () => {
+    const db = await freshDb([]);
+    try {
+      await db.ds.undoLastMigration({ transaction: 'each' });
+      await db.ds.query("INSERT INTO dt_run (id, date, status, createdAt) VALUES ('r1', '2026-12-19', 'done', NOW(3))");
+      const plan = (id: string, setup: string, verdict: string, conf: number, risk: string | null) =>
+        db.ds.query(
+          'INSERT INTO dt_plan (id, runId, symbol, verdict, setup, entry, tp, sl, rr, reason, indicators, rationale, paramsVersion, risk, validFrom, validTo) ' +
+            "VALUES (?, 'r1', 'ETHUSDT', ?, ?, 100, 104, 98, 1.7, 'setup', ?, 'why', 1, ?, NOW(3), NOW(3) + INTERVAL 1 DAY)",
+          [id, verdict, setup, JSON.stringify({ confidence: conf }), risk],
+        );
+      await plan('01900000-0000-7000-8000-000000000001', 'claude', 'long', 3, 'safe');
+      await plan('01900000-0000-7000-8000-000000000002', 'claude', 'long', 1, null);
+      await plan('01900000-0000-7000-8000-000000000003', 'pullback', 'long', 2, null);
+      await db.ds.runMigrations({ transaction: 'each' });
+      const rows = (await db.ds.query('SELECT id, source, risk, confidence, chartCandles FROM dt_signal ORDER BY id')) as Record<string, unknown>[];
+      expect(rows).toEqual([
+        { id: '01900000-0000-7000-8000-000000000001', source: 'agent', risk: 'safe', confidence: 'high', chartCandles: 0 },
+        { id: '01900000-0000-7000-8000-000000000002', source: 'agent', risk: 'high_risk', confidence: 'low', chartCandles: 0 },
+      ]);
+      expect(await db.ds.query('SELECT symbol, safe, maxOpenUsdt FROM dt_size_setup')).toEqual([{ symbol: '*', safe: '0.00', maxOpenUsdt: '0.00' }]);
+    } finally {
+      await db.drop();
+    }
   });
 });

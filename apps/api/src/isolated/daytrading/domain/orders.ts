@@ -1,0 +1,99 @@
+import type { DtRisk, DtSizeRow } from '@pkb/contracts';
+
+/**
+ * Pure order math for real Binance spot orders: exchange rounding, the size cap by risk level, profit.
+ * Every amount the exchange sees goes through here.
+ */
+
+const decimalsOf = (step: number) => Math.max(0, Math.min(12, Math.ceil(-Math.log10(step) - 1e-9)));
+
+/** Rounds a price to the tick size (decimal-safe). `floor` keeps a stop or a buy conservative. */
+export function roundToTick(price: number, tick: number, mode: 'nearest' | 'floor' | 'ceil' = 'nearest'): number {
+  if (!(tick > 0)) return price;
+  const steps = price / tick;
+  const n = mode === 'floor' ? Math.floor(steps + 1e-9) : mode === 'ceil' ? Math.ceil(steps - 1e-9) : Math.round(steps);
+  return Number((n * tick).toFixed(decimalsOf(tick)));
+}
+
+/** Quantities always round down to the lot step: never more than the money or the coins there are. */
+export function floorToStep(qty: number, step: number): number {
+  if (!(step > 0)) return qty;
+  return Number((Math.floor(qty / step + 1e-9) * step).toFixed(decimalsOf(step)));
+}
+
+/** Plain decimal string for the exchange (no exponent). */
+export function fmt(n: number): string {
+  return n.toFixed(12).replace(/\.?0+$/, '');
+}
+
+/** Reward:risk of a long after `feePct` % on each side. */
+export function netRR(entry: number, tp: number, sl: number, feePct: number): number {
+  const f = feePct / 100;
+  return (tp * (1 - f) - entry * (1 + f)) / (entry * (1 + f) - sl * (1 - f));
+}
+
+export interface SizeSetup {
+  global: { row: DtSizeRow; maxOpenUsdt: number };
+  coins: { symbol: string; row: DtSizeRow }[];
+}
+
+/** The coin's own row if it has one, the global row otherwise (a whole row, never mixed). */
+export function capFor(setup: SizeSetup, symbol: string, risk: DtRisk): number {
+  const row = setup.coins.find((c) => c.symbol === symbol)?.row ?? setup.global.row;
+  return row[risk];
+}
+
+export type SizeCheck = { ok: true; sizeUsdt: number } | { ok: false; reason: string };
+
+/**
+ * The USDT an order may use: the requested amount (or the cap when none is asked for), never above the cap for the
+ * signal's risk level, and keeping all pending + open orders within the global maximum.
+ */
+export function checkSize(a: { requested?: number; cap: number; risk: DtRisk; symbol: string; openUsdt: number; maxOpenUsdt: number }): SizeCheck {
+  if (a.cap <= 0) return { ok: false, reason: `Orders are off for ${a.risk} signals on ${a.symbol} (size setup is 0).` };
+  const size = a.requested ?? a.cap;
+  if (size > a.cap + 1e-9) return { ok: false, reason: `${size} USDT is above the ${a.cap} USDT cap for ${a.risk} signals on ${a.symbol}.` };
+  if (a.openUsdt + size > a.maxOpenUsdt + 1e-9) {
+    return { ok: false, reason: `${size} USDT would bring open orders to ${a.openUsdt + size} USDT, above the ${a.maxOpenUsdt} USDT maximum.` };
+  }
+  return { ok: true, sizeUsdt: size };
+}
+
+export interface Filters {
+  tickSize: number;
+  stepSize: number;
+  minQty: number;
+  minNotional: number;
+}
+
+export type BuyPlan = { ok: true; price: number; qty: number } | { ok: false; reason: string };
+
+/** The limit buy the exchange accepts for `sizeUsdt` at `entry`: price on the tick, quantity down to the step. */
+export function buyPlan(entry: number, sizeUsdt: number, f: Filters): BuyPlan {
+  const price = roundToTick(entry, f.tickSize, 'floor');
+  const qty = floorToStep(sizeUsdt / price, f.stepSize);
+  if (qty < f.minQty || qty <= 0) return { ok: false, reason: `${sizeUsdt} USDT buys less than the minimum quantity (${f.minQty}).` };
+  if (qty * price < f.minNotional) return { ok: false, reason: `${(qty * price).toFixed(2)} USDT is under the exchange minimum of ${f.minNotional} USDT.` };
+  return { ok: true, price, qty };
+}
+
+/** The OCO that protects a filled buy: TP as a limit maker, SL as a stop-limit a little below the stop. */
+export function exitPlan(tp: number, sl: number, f: Filters): { tp: number; stop: number; stopLimit: number } {
+  const stop = roundToTick(sl, f.tickSize, 'floor');
+  return { tp: roundToTick(tp, f.tickSize, 'ceil'), stop, stopLimit: roundToTick(stop * 0.995, f.tickSize, 'floor') };
+}
+
+/** Coins left to sell after a buy: what was bought, less a fee charged in the coin, never above the free balance. */
+export function sellableQty(bought: number, baseFee: number, free: number, step: number): number {
+  return floorToStep(Math.min(bought - baseFee, free), step);
+}
+
+/**
+ * Realised profit of a closed position in USDT: what the sale brought minus what the sold coins cost, each side less
+ * fees paid in USDT. Fees paid in the coin are already out of the sold quantity.
+ */
+export function realisedPnl(a: { buyQuote: number; buyQty: number; soldQty: number; sellQuote: number; quoteFees: number }): number {
+  if (a.buyQty <= 0) return 0;
+  const cost = (a.buyQuote * a.soldQty) / a.buyQty;
+  return Number((a.sellQuote - cost - a.quoteFees).toFixed(8));
+}

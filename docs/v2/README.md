@@ -68,22 +68,23 @@ app runs; AI endpoints answer 503.
   UI) and `finance_asset_transaction` (DEPOSIT / WITHDRAW / TRANSFER, balances summed, never stored). Nothing came over
   from market-analysis: migration 1765000000000 opened the book with one Spot deposit = all non-transfer buys.
   One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
-- `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading-agent.md`): this app
-  **manages** a dry-run daily plan of limit buys for a watchlist of Binance spot USDT pairs (public market data, no
-  exchange keys, no orders); the **Day Trader agent in studio-hq analyses** and talks to it only through the Agent API
-  (`/api/agent/daytrading/*`: `GET context`, `POST plans`, `POST requests/:id/claim|done`, `POST lessons`). A submitted
-  plan is checked (`domain/check-plans.ts`: SL < entry < TP, entry ≤ price + 0.5 %, ≤ 30 % below, tick grid), stored
-  with its risk level (safe / medium / risk / high_risk) and graded hourly on 1m candles once its 24 h are over
-  (`DAYTRADING_GRADE_CRON`). The journal groups results by coin, setup, risk, confidence. "Ask agent to analyse" on the
-  page queues a `dt_request` the agent picks up on its next check. Lessons the agent suggests wait for approval before
-  they go into the notebook. The page has two tabs, both keyset-paged on the UUID v7 id (`GET daytrading/signals`,
-  `GET daytrading/orders?status=all|open|closed`, `cursor` + `limit` ≤ 100): **Signals** (the agent's limit buys) and
-  **Order history** (real exchange orders in `dt_order`: pending / open / closed; empty until exchange keys, phase 3).
-  No model calls in this app for it. Tables `dt_watchlist`, `dt_run`, `dt_plan`,
-  `dt_proposal`, `dt_memory`, `dt_request`, `dt_order`; `dt_params`, `dt_backtest`, `dt_setting` and `ai_credit_topup` are left
-  from the removed indicator planner / API-key path (unused, no data dropped).
+- `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading-v3.md`). One way
+  only: the **Day Trader agent in studio-hq analyses** (watchlist, rules, grading, lessons live there) and writes here
+  through the Agent API (`/api/agent/daytrading/*`: `POST signals`, `PATCH signals/:id` (write) · `GET signals|orders|setup`
+  (read) · `POST orders`, `POST orders/:id/close` (trade)). This app **never analyses**: it stores signals
+  (`dt_signal`, with the agent's analysis JSON and a 30m chart `[t,o,h,l,c,v][]`; `dt_run` keeps each run's market
+  overview), lets you make a setup by hand (it fetches public 30m candles for the chart), and places **real Binance
+  spot orders** (`dt_order`): a GTC limit buy, then an OCO with TP (limit maker) and SL (stop-limit) for the coins
+  received after fees; `DAYTRADING_SYNC_CRON` (every minute) follows fills, TP/SL and expiry at the signal's
+  `validTo`; closing cancels a waiting buy or sells a held position at market. Keys only in env (`BINANCE_API_KEY`,
+  `BINANCE_API_SECRET`, `BINANCE_TRADE_URL` for the testnet), never in the DB. **Size caps** (`dt_size_setup`): a global
+  row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole
+  row per coin that overrides it; every order (page or agent) is checked under a lock on the global row. Order math is
+  pure (`domain/orders.ts`). Page tabs: **Signals**, **Order history** (keyset-paged on the UUID v7 id), **Setup**. No
+  model calls here. `dt_plan`, `dt_watchlist`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
+  `dt_setting` and `ai_credit_topup` are left from earlier versions (unused, no data dropped).
 - **Agent API** (`platform/auth`): routes marked `@AgentRoute(scope)` take `Authorization: Bearer pkb_agt_…` (never the
-  session); tokens are created in Day Trading → Settings (shown once, sha256 stored, revocable, scopes
+  session); tokens are created in Day Trading → Setup (shown once, sha256 stored, revocable, scopes
   `daytrading:read|write|trade`), and every call is logged in `agent_call`.
 - `platform/` config · database · auth (+ agent tokens) · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway) · vector · backup
 

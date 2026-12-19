@@ -1,15 +1,14 @@
-import type { DtRunStatus } from '@pkb/contracts';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { decimal } from './decimal';
 
-/** One daily plan from the agent (its plans are in dt_plan); a newer run of the same UTC day replaces it. */
+/** One analysis run of the agent: its market overview and model; its signals point to it (dt_signal.runId). */
 @Entity('dt_run')
 @Index('idx_dt_run_date', ['date'])
 export class DtRunEntity {
   @PrimaryColumn({ type: 'char', length: 36 }) id: string;
   /** UTC day the plans are for (YYYY-MM-DD) */
   @Column({ type: 'char', length: 10 }) date: string;
-  @Column({ type: 'varchar', length: 10 }) status: DtRunStatus;
+  @Column({ type: 'varchar', length: 10 }) status: 'queued' | 'running' | 'done' | 'failed';
   /** old indicator planner only */
   @Column({ type: 'int', nullable: true }) paramsVersion: number | null;
   @Column({ type: 'text', nullable: true }) overview: string | null;

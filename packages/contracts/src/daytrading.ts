@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 /**
- * Finance → Day Trading (isolated/daytrading). The app manages everything (watchlist, plans, grading, journal,
- * notebook); the Day Trader agent in studio-hq does the analysis and talks to it through the Agent API
- * (`/agent/daytrading/*`). Dry run: no exchange keys, no orders yet.
+ * Finance → Day Trading (isolated/daytrading), v3 (docs/v2/day-trading-v3.md). One way only: the Day Trader agent in
+ * studio-hq analyses and writes signals here through the Agent API (`/agent/daytrading/*`); this app shows signals
+ * and orders, holds the exchange connection, opens and closes real orders (by you, or by the agent when you ask),
+ * and caps their size by risk level.
  */
 
 export const DtSymbol = z
@@ -12,216 +13,96 @@ export const DtSymbol = z
   .toUpperCase()
   .regex(/^[A-Z0-9]{2,15}USDT$/, 'A Binance spot USDT pair, e.g. ETHUSDT');
 
-/** `claude`: a plan the agent made from raw prices. The others are from the old indicator rules (history only). */
-export const DT_SETUPS = ['pullback', 'breakout_retest', 'daily_limit', 'claude'] as const;
-export const DtSetup = z.enum(DT_SETUPS);
-export type DtSetup = z.infer<typeof DtSetup>;
-
-/** `invalid`: Claude's plan for the coin was missing or failed the checks (SL < entry < TP, entry at or below the price). */
-export const DT_NO_TRADE_REASONS = ['btc_downtrend', 'trend', 'liquidity', 'volatility', 'no_setup', 'rr', 'disabled', 'no_data', 'invalid'] as const;
-export type DtNoTradeReason = (typeof DT_NO_TRADE_REASONS)[number];
-
-/**
- * How dangerous a Claude plan is (set by Claude, separate from its confidence in the setup). A plan is required
- * every day, so a day with no real setup still gets one, marked `high_risk`.
- */
+/** How dangerous a signal is: the agent's checklist sets a floor, the agent may only raise it. */
 export const DT_RISKS = ['safe', 'medium', 'risk', 'high_risk'] as const;
 export const DtRisk = z.enum(DT_RISKS);
 export type DtRisk = z.infer<typeof DtRisk>;
 
-export const DT_OUTCOMES = ['tp', 'sl', 'expired', 'not_filled'] as const;
-export type DtOutcome = (typeof DT_OUTCOMES)[number];
-
-/** Taker/maker fee per side used for net R:R and grading (Binance spot 0.1%). */
-export const DT_FEE_PCT = 0.1;
-/** A plan's entry may sit at most this far above the price when it is submitted (%), and at most MAX_GAP below. */
-export const DT_ENTRY_ABOVE_TOLERANCE_PCT = 0.5;
-export const DT_ENTRY_MAX_GAP_PCT = 30;
-
-// ---- inputs ----
-
-export const DtWatchlistInput = z.object({ symbol: DtSymbol });
-export type DtWatchlistInput = z.infer<typeof DtWatchlistInput>;
-
-export const DtWatchlistToggle = z.object({ enabled: z.boolean() });
-export type DtWatchlistToggle = z.infer<typeof DtWatchlistToggle>;
-
 export const DT_CONFIDENCES = ['low', 'medium', 'high'] as const;
+export const DtConfidence = z.enum(DT_CONFIDENCES);
+export type DtConfidence = z.infer<typeof DtConfidence>;
 
-/**
- * The agent's daily plan (POST /agent/daytrading/plans): one limit buy per watchlist coin, checked against the
- * price on arrival and stored as the day's run (replacing earlier runs of the same day).
- */
-export const DtAgentPlans = z.object({
-  overview: z.string().trim().min(1).max(4000),
-  /** who made it, shown on the run, e.g. "claude-opus-5-5 via studio-hq" */
+/** Taker/maker fee per side used for net R:R (Binance spot 0.1%). */
+export const DT_FEE_PCT = 0.1;
+
+export const DT_SIGNAL_OUTCOMES = ['tp', 'sl', 'expired', 'not_filled'] as const;
+export const DtSignalOutcome = z.enum(DT_SIGNAL_OUTCOMES);
+export type DtSignalOutcome = z.infer<typeof DtSignalOutcome>;
+
+export const DT_SIGNAL_SOURCES = ['agent', 'manual'] as const;
+export type DtSignalSource = (typeof DT_SIGNAL_SOURCES)[number];
+
+/** One 30-minute candle: [open time (ms), open, high, low, close, base volume]. */
+export const DtCandle = z.tuple([
+  z.number().int().nonnegative(),
+  z.number().nonnegative(),
+  z.number().nonnegative(),
+  z.number().nonnegative(),
+  z.number().nonnegative(),
+  z.number().nonnegative(),
+]);
+export type DtCandle = z.infer<typeof DtCandle>;
+export const DtCandles = z.array(DtCandle).max(2000);
+
+const price = z.number().positive().finite();
+const isLong = (v: { entry: number; take_profit: number; stop_loss: number }) => v.stop_loss < v.entry && v.entry < v.take_profit;
+const LONG_MSG = { message: 'A long needs stop loss < entry < take profit', path: ['entry'] };
+
+// ---- agent writes ----
+
+export const DtAgentSignal = z
+  .object({
+    symbol: DtSymbol,
+    entry: price,
+    take_profit: price,
+    stop_loss: price,
+    confidence: DtConfidence,
+    risk: DtRisk,
+    rationale: z.string().trim().min(1).max(4000),
+    /** what the agent's analysis saw (trend, zones, volume, candles, RSI, checklist), kept for later study */
+    analysis: z.record(z.unknown()).default({}),
+    /** 30m candles up to the signal, oldest first */
+    chart: DtCandles.default([]),
+    validHours: z.number().int().min(1).max(168).default(24),
+  })
+  .refine(isLong, LONG_MSG);
+export type DtAgentSignal = z.infer<typeof DtAgentSignal>;
+
+/** POST /agent/daytrading/signals: one analysis run (stored with its market overview) and its signals. */
+export const DtAgentSignals = z.object({
+  overview: z.string().trim().min(1).max(8000),
+  /** who made it, e.g. "claude-opus-5-5 · studio-hq Day Trader" */
   model: z.string().trim().min(1).max(60),
-  /** the "analyse now" request this plan answers, if any (it is closed as done) */
-  requestId: z.string().uuid().optional(),
-  plans: z
-    .array(
-      z.object({
-        symbol: z.string().trim().max(20),
-        entry: z.number().positive(),
-        take_profit: z.number().positive(),
-        stop_loss: z.number().positive(),
-        confidence: z.enum(DT_CONFIDENCES),
-        risk: DtRisk,
-        rationale: z.string().trim().min(1).max(2000),
-      }),
-    )
-    .min(1)
-    .max(50),
+  signals: z.array(DtAgentSignal).min(1).max(50),
 });
-export type DtAgentPlans = z.infer<typeof DtAgentPlans>;
+export type DtAgentSignals = z.infer<typeof DtAgentSignals>;
 
-/** A lesson the agent suggests for its notebook; it is written only when the user approves it. */
-export const DtLessonInput = z.object({
-  text: z.string().trim().min(1).max(1000),
-  /** what in the journal supports it, e.g. "high_risk: 9 filled, -0.6R" */
-  evidence: z.string().trim().max(1000).default(''),
+/** PATCH /agent/daytrading/signals/:id: how the signal played out (graded by the agent), and more chart. */
+export const DtSignalResult = z.object({
+  outcome: DtSignalOutcome,
+  filledAt: z.string().datetime().nullable().default(null),
+  exitPrice: price.nullable().default(null),
+  rMultiple: z.number().finite().nullable().default(null),
+  /** 30m candles after the last stored one, up to the close; appended to the chart */
+  chart: DtCandles.default([]),
 });
-export type DtLessonInput = z.infer<typeof DtLessonInput>;
+export type DtSignalResult = z.infer<typeof DtSignalResult>;
 
-/** "Ask the agent to analyse now", from the page; the agent picks it up on its next check (every few minutes). */
-export const DtRequestInput = z.object({ note: z.string().trim().max(500).default('') });
-export type DtRequestInput = z.infer<typeof DtRequestInput>;
+/** A setup you make by hand on the page (this app fetches its 30m chart from Binance's public data). */
+export const DtManualSignal = z
+  .object({
+    symbol: DtSymbol,
+    entry: price,
+    take_profit: price,
+    stop_loss: price,
+    risk: DtRisk,
+    rationale: z.string().trim().max(4000).default(''),
+    validHours: z.number().int().min(1).max(168).default(24),
+  })
+  .refine(isLong, LONG_MSG);
+export type DtManualSignal = z.infer<typeof DtManualSignal>;
 
-export const DtRequestDone = z.object({ ok: z.boolean(), message: z.string().trim().max(2000).default('') });
-export type DtRequestDone = z.infer<typeof DtRequestDone>;
-
-export const DtMemoryInput = z.object({ body: z.string().max(20_000) });
-export type DtMemoryInput = z.infer<typeof DtMemoryInput>;
-
-// ---- outputs ----
-
-export interface DtWatchlistItem {
-  symbol: string;
-  enabled: boolean;
-  addedAt: string;
-}
-
-export interface DtPlan {
-  id: string;
-  runId: string;
-  symbol: string;
-  verdict: 'long' | 'no_trade';
-  setup: DtSetup | null;
-  entry: number | null;
-  tp: number | null;
-  sl: number | null;
-  rr: number | null;
-  reason: DtNoTradeReason | 'setup';
-  indicators: Record<string, number>;
-  rationale: string;
-  /** old rule plans only: Claude's keep / skip review */
-  claudeDecision: 'keep' | 'skip' | null;
-  /** agent plans only; null for old rule plans and no-trade rows */
-  risk: DtRisk | null;
-  validFrom: string;
-  validTo: string;
-  outcome: DtOutcome | null;
-  filledAt: string | null;
-  exitPrice: number | null;
-  rMultiple: number | null;
-  gradedAt: string | null;
-}
-
-export type DtRunStatus = 'queued' | 'running' | 'done' | 'failed';
-
-export interface DtRun {
-  id: string;
-  date: string;
-  status: DtRunStatus;
-  overview: string | null;
-  btcDowntrend: boolean | null;
-  model: string | null;
-  costUsd: number | null;
-  error: string | null;
-  createdAt: string;
-  finishedAt: string | null;
-}
-
-export interface DtMetrics {
-  plans: number;
-  filled: number;
-  fillRate: number;
-  wins: number;
-  winRate: number;
-  expectancyR: number;
-  totalR: number;
-  maxLosingStreak: number;
-  maxDrawdownR: number;
-}
-
-export interface DtJournal {
-  overall: DtMetrics;
-  bySymbol: Record<string, DtMetrics>;
-  bySetup: Record<string, DtMetrics>;
-  byRisk: Record<string, DtMetrics>;
-  byConfidence: Record<string, DtMetrics>;
-  recent: DtPlan[];
-}
-
-export type DtProposalStatus = 'pending' | 'approved' | 'rejected';
-
-/** A notebook lesson suggested by the agent (old rows may be params / disable_setup proposals: history only). */
-export interface DtProposal {
-  id: string;
-  kind: string;
-  summary: string;
-  evidence: string | null;
-  status: DtProposalStatus;
-  createdAt: string;
-  decidedAt: string | null;
-}
-
-export type DtRequestStatus = 'pending' | 'claimed' | 'done' | 'failed';
-
-export interface DtRequest {
-  id: string;
-  note: string;
-  status: DtRequestStatus;
-  message: string | null;
-  createdAt: string;
-  claimedAt: string | null;
-  doneAt: string | null;
-}
-
-export interface DtOverview {
-  watchlist: DtWatchlistItem[];
-  latestRun: DtRun | null;
-  plans: DtPlan[];
-  pendingProposals: number;
-  /** the newest "analyse now" request (open or finished) */
-  lastRequest: DtRequest | null;
-  /** when the agent last called the Agent API (null: never) */
-  agentSeenAt: string | null;
-}
-
-/**
- * Everything the agent needs for a plan, in one call (GET /agent/daytrading/context).
- * `journalText` and `recent` are prompt-ready text.
- */
-export interface DtAgentContext {
-  now: string;
-  feePct: number;
-  rules: { entryAboveTolerancePct: number; entryMaxGapPct: number; validHours: number };
-  symbols: string[];
-  today: { run: DtRun; plans: DtPlan[] } | null;
-  journal: Omit<DtJournal, 'recent'>;
-  journalText: string;
-  recent: string[];
-  notebook: string;
-  requests: DtRequest[];
-}
-
-export interface DtMemory {
-  body: string;
-  updatedAt: string | null;
-}
-
-// ---- signals and orders (paged) ----
+// ---- paging ----
 
 /** Newest first, keyset-paged on the row id (UUID v7, so time-ordered): pass the last page's nextCursor. */
 export const DtPageQuery = z.object({
@@ -230,37 +111,126 @@ export const DtPageQuery = z.object({
 });
 export type DtPageQuery = z.infer<typeof DtPageQuery>;
 
-/**
- * A real exchange order (phase 3: placed by personal-kb with its own keys after you approve a signal).
- * pending = limit order waiting on the book · open = filled, position held · closed = done (see closeReason).
- */
+// ---- orders ----
+
+/** pending = limit buy on the book · open = filled, TP/SL (OCO) working · closed = done (see closeReason). */
 export const DT_ORDER_STATUSES = ['pending', 'open', 'closed'] as const;
 export type DtOrderStatus = (typeof DT_ORDER_STATUSES)[number];
-export const DT_ORDER_CLOSE_REASONS = ['tp', 'sl', 'manual', 'cancelled', 'expired'] as const;
+export const DT_ORDER_CLOSE_REASONS = ['tp', 'sl', 'manual', 'cancelled', 'expired', 'rejected'] as const;
 export type DtOrderCloseReason = (typeof DT_ORDER_CLOSE_REASONS)[number];
 
 /** open = pending or open (still live on the exchange) · closed · all */
 export const DtOrderQuery = DtPageQuery.extend({ status: z.enum(['all', 'open', 'closed']).default('all') });
 export type DtOrderQuery = z.infer<typeof DtOrderQuery>;
 
+/** Place a real limit buy for a signal; size defaults to the cap for its risk level and may not exceed it. */
+export const DtPlaceOrder = z.object({
+  signalId: z.string().uuid(),
+  sizeUsdt: z.number().positive().finite().optional(),
+});
+export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
+
+// ---- size setup ----
+
+const usdt = z.number().min(0).max(1_000_000).finite();
+/** Most USDT one order may use, per risk level; 0 = no orders at that level. */
+export const DtSizeRow = z.object({ safe: usdt, medium: usdt, risk: usdt, high_risk: usdt });
+export type DtSizeRow = z.infer<typeof DtSizeRow>;
+
+export const DtGlobalSizeInput = z.object({ row: DtSizeRow, maxOpenUsdt: usdt });
+export type DtGlobalSizeInput = z.infer<typeof DtGlobalSizeInput>;
+
+export const DtCoinSizeInput = z.object({ row: DtSizeRow });
+export type DtCoinSizeInput = z.infer<typeof DtCoinSizeInput>;
+
+// ---- outputs ----
+
+export interface DtRun {
+  id: string;
+  date: string;
+  overview: string | null;
+  model: string | null;
+  createdAt: string;
+}
+
+export interface DtSignal {
+  id: string;
+  runId: string | null;
+  source: DtSignalSource;
+  symbol: string;
+  entry: number;
+  tp: number;
+  sl: number;
+  /** reward:risk after fees */
+  rr: number;
+  risk: DtRisk;
+  confidence: DtConfidence | null;
+  rationale: string;
+  validFrom: string;
+  validTo: string;
+  outcome: DtSignalOutcome | null;
+  filledAt: string | null;
+  exitPrice: number | null;
+  rMultiple: number | null;
+  gradedAt: string | null;
+  createdAt: string;
+  /** how many 30m candles the chart holds */
+  chartCandles: number;
+}
+
+/** A signal with its 30m chart and what the agent's analysis saw. */
+export interface DtSignalDetail extends DtSignal {
+  analysis: Record<string, unknown>;
+  chart: DtCandle[];
+}
+
 export interface DtOrder {
   id: string;
-  /** the signal it came from */
-  planId: string | null;
+  signalId: string | null;
   symbol: string;
   status: DtOrderStatus;
+  risk: DtRisk;
+  /** USDT committed to the limit buy */
+  sizeUsdt: number;
   /** limit price */
   price: number;
   qty: number;
-  tp: number | null;
-  sl: number | null;
+  tp: number;
+  sl: number;
+  filledQty: number | null;
   filledPrice: number | null;
   filledAt: string | null;
   exitPrice: number | null;
   closedAt: string | null;
   closeReason: DtOrderCloseReason | null;
-  /** realised profit in USDT after fees, once closed */
+  /** realised profit in USDT after fees paid in USDT or the coin, once closed */
   pnlUsdt: number | null;
   exchangeOrderId: string | null;
+  /** the last problem syncing with the exchange (retried every minute) */
+  error: string | null;
+  validTo: string;
   createdAt: string;
+}
+
+export interface DtSizeSetup {
+  global: { row: DtSizeRow; maxOpenUsdt: number };
+  coins: { symbol: string; row: DtSizeRow }[];
+}
+
+export interface DtExchangeStatus {
+  /** BINANCE_API_KEY and BINANCE_API_SECRET are set on the server */
+  configured: boolean;
+  testnet: boolean;
+  ok: boolean;
+  usdtFree: number | null;
+  usdtLocked: number | null;
+  /** USDT in pending and open orders */
+  openUsdt: number;
+  error: string | null;
+}
+
+export interface DtOverview {
+  latestRun: DtRun | null;
+  agentSeenAt: string | null;
+  exchangeConfigured: boolean;
 }

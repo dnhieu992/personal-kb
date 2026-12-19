@@ -14,7 +14,7 @@ export function SignalsTab({ empty }: { empty: React.ReactNode }) {
   if (!q.data?.items.length && pager.page === 1) return <>{empty}</>;
   return (
     <div className="space-y-4">
-      <SignalsTable plans={q.data?.items ?? []} />
+      <SignalsTable signals={q.data?.items ?? []} />
       <Pager
         page={pager.page}
         hasPrev={pager.hasPrev}

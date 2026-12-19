@@ -1,6 +1,6 @@
 # Day Trading agent: studio-hq phân tích, personal-kb quản lý (kế hoạch 2026-12-19)
 
-> **Trạng thái:** Giai đoạn 1 (kb) và Giai đoạn 2 (agent trong studio-hq) đã làm ngày 2026-12-19. Giai đoạn 3 (lệnh thật) chờ HTTPS và key sàn.
+> **Đã thay thế (2026-12-19)** bằng `docs/v2/day-trading-v3.md`: kb không còn gọi ngược agent (bỏ context, request, lesson), agent tự giữ dữ liệu phân tích, kb đặt lệnh thật và giới hạn khối lượng theo rủi ro. Giữ tài liệu này để tra cứu.
 
 > Thay cho `docs/v2/day-trading.md` (bộ quy tắc chỉ báo, Claude API trong kb) và
 > `studio-hq/docs/superpowers/specs/2026-12-18-day-trading-design.md` (agent tự giữ dữ liệu trong `invest.db`).

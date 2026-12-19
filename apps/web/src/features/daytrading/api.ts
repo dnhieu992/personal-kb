@@ -2,12 +2,15 @@ import type {
   AgentScope,
   AgentToken,
   AgentTokenCreated,
+  DtExchangeStatus,
+  DtManualSignal,
   DtOrder,
   DtOverview,
-  DtPlan,
-  DtProposal,
-  DtRequest,
-  DtWatchlistItem,
+  DtPlaceOrder,
+  DtSignal,
+  DtSignalDetail,
+  DtSizeRow,
+  DtSizeSetup,
   Page,
 } from "@pkb/contracts";
 import {
@@ -24,31 +27,29 @@ export type OrderFilter = "all" | "open" | "closed";
 
 export const dtApi = {
   overview: () => http.get<DtOverview>("/daytrading/overview"),
-  addSymbol: (symbol: string) =>
-    http.post<DtWatchlistItem>("/daytrading/watchlist", { symbol }),
-  toggleSymbol: (v: { symbol: string; enabled: boolean }) =>
-    http.patch<DtWatchlistItem>(`/daytrading/watchlist/${v.symbol}`, {
-      enabled: v.enabled,
-    }),
-  removeSymbol: (symbol: string) => http.del(`/daytrading/watchlist/${symbol}`),
   signals: (cursor?: string) =>
-    http.get<Page<DtPlan>>("/daytrading/signals", {
+    http.get<Page<DtSignal>>("/daytrading/signals", {
       limit: PAGE_SIZE,
       ...(cursor ? { cursor } : {}),
     }),
+  signal: (id: string) => http.get<DtSignalDetail>(`/daytrading/signals/${id}`),
+  manual: (v: DtManualSignal) => http.post<DtSignal>("/daytrading/signals", v),
   orders: (status: OrderFilter, cursor?: string) =>
     http.get<Page<DtOrder>>("/daytrading/orders", {
       status,
       limit: PAGE_SIZE,
       ...(cursor ? { cursor } : {}),
     }),
-  request: (note: string) =>
-    http.post<DtRequest>("/daytrading/requests", { note }),
-  proposals: () => http.get<DtProposal[]>("/daytrading/proposals"),
-  approve: (id: string) =>
-    http.post<DtProposal>(`/daytrading/proposals/${id}/approve`),
-  reject: (id: string) =>
-    http.post<DtProposal>(`/daytrading/proposals/${id}/reject`),
+  place: (v: DtPlaceOrder) => http.post<DtOrder>("/daytrading/orders", v),
+  close: (id: string) => http.post<DtOrder>(`/daytrading/orders/${id}/close`),
+  exchange: () => http.get<DtExchangeStatus>("/daytrading/exchange"),
+  setup: () => http.get<DtSizeSetup>("/daytrading/setup"),
+  putGlobal: (v: { row: DtSizeRow; maxOpenUsdt: number }) =>
+    http.put<DtSizeSetup>("/daytrading/setup", v),
+  putCoin: (v: { symbol: string; row: DtSizeRow }) =>
+    http.put<DtSizeSetup>(`/daytrading/setup/${v.symbol}`, { row: v.row }),
+  removeCoin: (symbol: string) =>
+    http.del<DtSizeSetup>(`/daytrading/setup/${symbol}`),
   tokens: () => http.get<AgentToken[]>("/agent-tokens"),
   createToken: (v: { name: string; scopes: AgentScope[] }) =>
     http.post<AgentTokenCreated>("/agent-tokens", v),
@@ -59,27 +60,41 @@ export const dtApi = {
 export const dtKeys = {
   all: ["daytrading"] as const,
   overview: () => ["daytrading", "overview"] as const,
-  proposals: () => ["daytrading", "proposals"] as const,
   signals: (cursor?: string) =>
     ["daytrading", "signals", cursor ?? ""] as const,
+  signal: (id: string) => ["daytrading", "signal", id] as const,
   orders: (status: OrderFilter, cursor?: string) =>
     ["daytrading", "orders", status, cursor ?? ""] as const,
+  exchange: () => ["daytrading", "exchange"] as const,
+  setup: () => ["daytrading", "setup"] as const,
   tokens: () => ["daytrading", "agent-tokens"] as const,
 };
 
-/** Polls every 10 s while an "analyse now" request is waiting for the agent, every minute otherwise. */
 export const useDtOverview = () =>
   useQuery({
     queryKey: dtKeys.overview(),
     queryFn: dtApi.overview,
-    refetchInterval: (q) => {
-      const s = q.state.data?.lastRequest?.status;
-      return s === "pending" || s === "claimed" ? 10_000 : 60_000;
-    },
+    refetchInterval: 60_000,
   });
 
-export const useDtProposals = () =>
-  useQuery({ queryKey: dtKeys.proposals(), queryFn: dtApi.proposals });
+/** A signal with its 30m chart and analysis (only fetched when its chart is opened). */
+export const useDtSignal = (id: string | null) =>
+  useQuery({
+    queryKey: dtKeys.signal(id ?? ""),
+    queryFn: () => dtApi.signal(id!),
+    enabled: !!id,
+  });
+
+export const useDtExchange = () =>
+  useQuery({
+    queryKey: dtKeys.exchange(),
+    queryFn: dtApi.exchange,
+    refetchInterval: 60_000,
+  });
+
+export const useDtSetup = () =>
+  useQuery({ queryKey: dtKeys.setup(), queryFn: dtApi.setup });
+
 /**
  * Previous / next over a keyset-paged list: keeps the cursors of the pages already seen, so going back is free and
  * going forward asks for the page after the last row. `reset()` when a filter changes.
@@ -108,7 +123,7 @@ export const useDtOrders = (status: OrderFilter, cursor?: string) =>
     queryKey: dtKeys.orders(status, cursor),
     queryFn: () => dtApi.orders(status, cursor),
     placeholderData: keepPreviousData,
-    refetchInterval: 60_000,
+    refetchInterval: 30_000,
   });
 
 export const useAgentTokens = () =>
@@ -152,3 +167,22 @@ export function ago(iso: string, now = Date.now()): string {
   if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
   return `${Math.round(m / 1440)} d ago`;
 }
+
+const coinOf = (s: string) => s.replace(/USDT$/, "");
+export { coinOf as coin };
+
+/** The cap an order for this signal gets: the coin's own row, else the global row. */
+export function capFor(
+  setup: DtSizeSetup | undefined,
+  symbol: string,
+  risk: keyof DtSizeRow,
+): number | null {
+  if (!setup) return null;
+  return (setup.coins.find((c) => c.symbol === symbol)?.row ??
+    setup.global.row)[risk];
+}
+
+export const usdt = (v: number | null) =>
+  v == null
+    ? "—"
+    : `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(v)} USDT`;
