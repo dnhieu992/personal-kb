@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { applyReview, filterLessons, LESSONS_SCHEMA, noTradeText, REVIEW_SCHEMA, reviewPrompt } from './daytrading.prompts';
+import { applyReview, filterLessons, LESSONS_SCHEMA, noTradeText, planText, REVIEW_SCHEMA, reviewCandidates, reviewPrompt } from './daytrading.prompts';
 import type { Draft } from './domain/types';
 
 const long = (symbol: string): Draft => ({ symbol, verdict: 'long', setup: 'pullback', entry: 1, tp: 2, sl: 0.5, rr: 2, reason: 'setup', indicators: {} });
+const daily = (symbol: string): Draft => ({ symbol, verdict: 'long', setup: 'daily_limit', entry: 1, tp: 2, sl: 0.5, rr: 2, reason: 'btc_downtrend', indicators: { entry_gap_atr: 0.8 } });
 const none = (symbol: string): Draft => ({ symbol, verdict: 'no_trade', setup: null, entry: null, tp: null, sl: null, rr: null, reason: 'trend', indicators: {} });
 
 describe('applyReview', () => {
@@ -20,6 +21,30 @@ describe('applyReview', () => {
     expect(m.has('SOLUSDT')).toBe(false);
     expect(m.has('XRPUSDT')).toBe(false);
     expect(m.has('ADAUSDT')).toBe(false);
+  });
+});
+
+describe('daily limit orders and the review', () => {
+  it('are not Claude candidates: rules-only, never skipped', () => {
+    expect(reviewCandidates([long('ETHUSDT'), daily('LINKUSDT'), none('ADAUSDT')]).map((d) => d.symbol)).toEqual(['ETHUSDT']);
+    const m = applyReview([long('ETHUSDT'), daily('LINKUSDT')], { overview: 'x', decisions: [{ symbol: 'LINKUSDT', decision: 'skip', rationale: 'r' }] });
+    expect(m.has('LINKUSDT')).toBe(false);
+  });
+
+  it('the review prompt shows them as context with the waived filter', () => {
+    const p = reviewPrompt({ date: '2026-12-18', btcDowntrend: true, drafts: [long('ETHUSDT'), daily('LINKUSDT')], stats: '', memory: '' });
+    const [cands, context] = p.split('Coins the rules already left out');
+    expect(cands).toContain('ETHUSDT: pullback');
+    expect(cands).not.toContain('LINKUSDT');
+    expect(context).toContain('LINKUSDT: daily_limit');
+    expect(context).toContain('btc_downtrend');
+  });
+
+  it('their rationale says which filter was waived', () => {
+    const t = planText(daily('LINKUSDT'));
+    expect(t).toContain('Lệnh hằng ngày');
+    expect(t).toContain('BTC đang giảm');
+    expect(planText(none('ADAUSDT'))).toBe(noTradeText('trend', {}));
   });
 });
 

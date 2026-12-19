@@ -20,6 +20,8 @@ const REASON: Record<string, string> = {
   no_data: 'No data',
 };
 
+const SETUP: Record<string, string> = { pullback: 'Pullback', breakout_retest: 'Breakout retest', daily_limit: 'Daily limit' };
+
 export function OutcomeChip({ plan }: { plan: DtPlan }) {
   if (plan.verdict !== 'long') return null;
   if (!plan.outcome) return <span className="chip tone-sky">Open</span>;
@@ -57,7 +59,16 @@ export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boo
                     <p className="font-semibold">{p.symbol.replace(/USDT$/, '')}</p>
                     <p className="mt-1 max-w-md text-xs text-fg-muted">{p.rationale}</p>
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-fg-muted">{p.setup === 'breakout_retest' ? 'Breakout retest' : 'Pullback'}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                    {p.setup === 'daily_limit' ? (
+                      <>
+                        <span className="chip tone-amber">{SETUP.daily_limit}</span>
+                        {REASON[p.reason] && <p className="mt-1 text-2xs text-fg-subtle">Waived: {REASON[p.reason]}</p>}
+                      </>
+                    ) : (
+                      (SETUP[p.setup ?? ''] ?? p.setup)
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-right font-medium tabular-nums">{formatPx(p.entry)}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-success-text">{formatPx(p.tp)}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-danger-text">{formatPx(p.sl)}</td>

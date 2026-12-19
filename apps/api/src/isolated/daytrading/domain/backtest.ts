@@ -152,6 +152,7 @@ const GRID = {
   minRR: [1.5, 1.8, 2.2],
   rsiMin: [35, 40, 45],
   slMaxAtr: [1.0, 1.5, 2.0],
+  /** the strict setups; daily_limit keeps the current value */
   setups: [
     { pullback: true, breakout_retest: true },
     { pullback: true, breakout_retest: false },
@@ -181,7 +182,7 @@ export function tune(h: History, current: DtParams, from: number, to: number): T
     for (const rsiMin of GRID.rsiMin)
       for (const slMaxAtr of GRID.slMaxAtr)
         for (const setups of GRID.setups) {
-          const params: DtParams = { ...current, minRR, rsiMin, slMaxAtr, setups };
+          const params: DtParams = { ...current, minRR, rsiMin, slMaxAtr, setups: { ...setups, daily_limit: current.setups.daily_limit } };
           const train = backtest(h, params, from, split).overall;
           if (train.filled === 0) continue;
           if (!best || train.expectancyR > best.train.expectancyR) best = { params, train };

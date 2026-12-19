@@ -12,7 +12,11 @@ export const DtSymbol = z
   .toUpperCase()
   .regex(/^[A-Z0-9]{2,15}USDT$/, 'A Binance spot USDT pair, e.g. ETHUSDT');
 
-export const DT_SETUPS = ['pullback', 'breakout_retest'] as const;
+/**
+ * `daily_limit`: when no strict setup qualifies, a limit buy at the nearest support below price anyway,
+ * so every coin has an order each day. Its plan's `reason` names the strict filter it waived.
+ */
+export const DT_SETUPS = ['pullback', 'breakout_retest', 'daily_limit'] as const;
 export const DtSetup = z.enum(DT_SETUPS);
 export type DtSetup = z.infer<typeof DtSetup>;
 
@@ -36,7 +40,9 @@ export const DtParams = z.object({
   supportMaxAtr: z.number().positive(),
   breakoutLookback: z.number().int().positive(),
   breakoutVolMult: z.number().positive(),
-  setups: z.object({ pullback: z.boolean(), breakout_retest: z.boolean() }),
+  /** how far below the price (in 1h ATRs) a daily_limit entry may sit; params saved before it existed get 3 */
+  dailyMaxAtr: z.number().positive().default(3),
+  setups: z.object({ pullback: z.boolean(), breakout_retest: z.boolean(), daily_limit: z.boolean().default(true) }),
   /** symbol → setups switched off for that coin (approved disable_setup proposals) */
   disabled: z.record(z.array(DtSetup)),
 });
@@ -56,7 +62,8 @@ export const DEFAULT_DT_PARAMS: DtParams = {
   supportMaxAtr: 1.5,
   breakoutLookback: 48,
   breakoutVolMult: 1.5,
-  setups: { pullback: true, breakout_retest: true },
+  dailyMaxAtr: 3,
+  setups: { pullback: true, breakout_retest: true, daily_limit: true },
   disabled: {},
 };
 

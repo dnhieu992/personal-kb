@@ -6,6 +6,8 @@ import type { Snapshot } from './types';
 
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({ symbol: 'ETHUSDT', ...uptrendHigherTf(), h1: pullbackH1(), quoteVolume24h: 5e7, tickSize: 0.01, ...o });
 const P = (o: Partial<DtParams> = {}): DtParams => ({ ...DEFAULT_DT_PARAMS, ...o });
+/** The strict rules alone (daily_limit off), as before the daily order existed. */
+const STRICT = (o: Partial<DtParams> = {}): DtParams => ({ ...DEFAULT_DT_PARAMS, ...o, setups: { ...DEFAULT_DT_PARAMS.setups, daily_limit: false, ...o.setups } });
 
 describe('analyze', () => {
   it('plans a pullback limit buy at support with SL below and TP above', () => {
@@ -21,34 +23,34 @@ describe('analyze', () => {
   });
 
   it('BTC in a downtrend blocks every coin', () => {
-    expect(analyze(snap(), true, P(), AT)).toMatchObject({ verdict: 'no_trade', reason: 'btc_downtrend' });
+    expect(analyze(snap(), true, STRICT(), AT)).toMatchObject({ verdict: 'no_trade', reason: 'btc_downtrend' });
   });
 
   it('a coin below its daily EMA50 is no trade (trend)', () => {
-    expect(analyze(snap(downtrendHigherTf()), false, P(), AT).reason).toBe('trend');
+    expect(analyze(snap(downtrendHigherTf()), false, STRICT(), AT).reason).toBe('trend');
   });
 
   it('thin volume is no trade (liquidity)', () => {
-    expect(analyze(snap({ quoteVolume24h: 5_000_000 }), false, P(), AT).reason).toBe('liquidity');
+    expect(analyze(snap({ quoteVolume24h: 5_000_000 }), false, STRICT(), AT).reason).toBe('liquidity');
   });
 
   it('ATR% outside the band is no trade (volatility)', () => {
-    expect(analyze(snap(), false, P({ maxAtrPct: 0.5 }), AT).reason).toBe('volatility');
-    expect(analyze(snap(), false, P({ minAtrPct: 3 }), AT).reason).toBe('volatility');
+    expect(analyze(snap(), false, STRICT({ maxAtrPct: 0.5 }), AT).reason).toBe('volatility');
+    expect(analyze(snap(), false, STRICT({ minAtrPct: 3 }), AT).reason).toBe('volatility');
   });
 
   it('reward:risk under the minimum after fees is no trade (rr)', () => {
-    const d = analyze(snap({ h1: pullbackH1(9, 0.5, 1.1) }), false, P(), AT);
+    const d = analyze(snap({ h1: pullbackH1(9, 0.5, 1.1) }), false, STRICT(), AT);
     expect(d.reason).toBe('rr');
     expect(d.indicators.best_rr).toBeLessThan(1.8);
   });
 
   it('a setup switched off for this coin is not used', () => {
-    expect(analyze(snap(), false, P({ setups: { pullback: true, breakout_retest: false }, disabled: { ETHUSDT: ['pullback'] } }), AT).reason).toBe('disabled');
+    expect(analyze(snap(), false, STRICT({ setups: { pullback: true, breakout_retest: false, daily_limit: false }, disabled: { ETHUSDT: ['pullback'] } }), AT).reason).toBe('disabled');
   });
 
   it('finds a breakout-retest entry at the broken level', () => {
-    const d = analyze(snap({ h1: breakoutH1() }), false, P({ setups: { pullback: false, breakout_retest: true } }), AT);
+    const d = analyze(snap({ h1: breakoutH1() }), false, P({ setups: { pullback: false, breakout_retest: true, daily_limit: false } }), AT);
     expect(d).toMatchObject({ verdict: 'long', setup: 'breakout_retest' });
     expect(d.entry!).toBeLessThan(d.indicators.close);
     expect(d.rr!).toBeGreaterThanOrEqual(1.8);
@@ -63,6 +65,49 @@ describe('analyze', () => {
 
   it('too little history is no trade (no_data)', () => {
     expect(analyze(snap({ h1: pullbackH1().slice(0, 30) }), false, P(), AT).reason).toBe('no_data');
+  });
+});
+
+describe('analyze: daily limit order', () => {
+  const blocked: [string, Snapshot, boolean, Partial<DtParams>][] = [
+    ['btc_downtrend', snap(), true, {}],
+    ['trend', snap(downtrendHigherTf()), false, {}],
+    ['liquidity', snap({ quoteVolume24h: 5_000_000 }), false, {}],
+    ['volatility', snap(), false, { maxAtrPct: 0.5 }],
+    ['rr', snap({ h1: pullbackH1(9, 0.5, 1.1) }), false, {}],
+  ];
+
+  it.each(blocked)('a coin blocked by %s still gets a limit buy below price, tagged with the waived filter', (reason, s, btcDown, o) => {
+    const d = analyze(s, btcDown, P(o), AT);
+    expect(d).toMatchObject({ verdict: 'long', setup: 'daily_limit', reason });
+    const atr = d.indicators.atr_1h;
+    expect(d.entry!).toBeLessThan(d.indicators.close);
+    expect(d.indicators.close - d.entry!).toBeGreaterThanOrEqual(0.25 * atr - 0.01);
+    expect(d.indicators.close - d.entry!).toBeLessThanOrEqual(DEFAULT_DT_PARAMS.dailyMaxAtr * atr + 0.01);
+    expect(d.sl!).toBeLessThan(d.entry!);
+    expect(d.entry! - d.sl!).toBeLessThanOrEqual(DEFAULT_DT_PARAMS.slMaxAtr * atr + 0.02);
+    expect(d.tp!).toBeGreaterThan(d.entry!);
+    expect(d.rr!).toBeCloseTo(netRR(d.entry!, d.tp!, d.sl!, 0.1), 3);
+    expect(d.rr!).toBeGreaterThanOrEqual(DEFAULT_DT_PARAMS.minRR - 0.05);
+    for (const v of [d.entry!, d.sl!, d.tp!]) expect(Math.abs(v * 100 - Math.round(v * 100))).toBeLessThan(1e-6);
+  });
+
+  it('a coin that passes the strict rules keeps its strict setup', () => {
+    expect(analyze(snap(), false, P(), AT)).toMatchObject({ verdict: 'long', setup: 'pullback', reason: 'setup' });
+  });
+
+  it('switched off globally or for the coin: back to no trade', () => {
+    expect(analyze(snap(), true, STRICT(), AT)).toMatchObject({ verdict: 'no_trade', reason: 'btc_downtrend' });
+    expect(analyze(snap(), true, P({ disabled: { ETHUSDT: ['daily_limit'] } }), AT)).toMatchObject({ verdict: 'no_trade', reason: 'btc_downtrend' });
+  });
+
+  it('only daily_limit on: every coin gets one (reason disabled)', () => {
+    const d = analyze(snap(), false, P({ setups: { pullback: false, breakout_retest: false, daily_limit: true } }), AT);
+    expect(d).toMatchObject({ verdict: 'long', setup: 'daily_limit', reason: 'disabled' });
+  });
+
+  it('no data stays no trade', () => {
+    expect(analyze(snap({ h1: pullbackH1().slice(0, 30) }), true, P(), AT)).toMatchObject({ verdict: 'no_trade', reason: 'no_data' });
   });
 });
 

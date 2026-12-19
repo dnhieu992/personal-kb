@@ -53,6 +53,11 @@ Ngày 2026-12-18. Chuyển từ bản thiết kế viết cho studio-hq (`studio
 7. **R:R** sau phí (0,1% mỗi chiều) phải ≥ 1,8.
 8. **Làm tròn** giá theo `tickSize`.
 9. **Hiệu lực** 24h kể từ 00:00 UTC (07:00 giờ Việt Nam).
+10. **Lệnh hằng ngày (`daily_limit`, thêm ngày 2026-12-19 theo yêu cầu "ngày nào cũng phải có lệnh limit"):** coin nào không đạt bước 1–7 (trừ khi thiếu dữ liệu) vẫn có một lệnh mua chờ:
+    - entry = hỗ trợ cao nhất (EMA20/EMA50 1h, VWAP hôm nay, đáy pivot 1h/4h) nằm cách giá từ 0,25 đến `dailyMaxAtr` = 3 ATR 1h; không có thì entry = giá − 1 ATR;
+    - SL như bước 5; TP ở kháng cự trong 4 ATR nếu vẫn đạt R:R ≥ 1,8, không thì R:R sau phí = 2;
+    - `reason` của kế hoạch ghi bộ lọc đã bỏ qua (BTC giảm, không có xu hướng, volume thấp…); Claude không duyệt loại này;
+    - bật tắt bằng `setups.daily_limit` (mặc định bật; bản tham số cũ được coi là bật), hoặc tắt riêng cho từng coin qua `disabled`.
 
 **Claude duyệt** mỗi lệnh `long` (giữ hoặc bỏ, kèm lý do tiếng Việt), được tìm web (tối đa 3 lần). Claude không tạo lệnh mới, không đổi giá. Lệnh bị bỏ vẫn được chấm điểm để đo xem bước duyệt có ích không.
 
@@ -96,3 +101,4 @@ Ngày 2026-12-18. Chuyển từ bản thiết kế viết cho studio-hq (`studio
 - **1R là số tiền mất thật khi chạm SL, đã tính phí** (`entry·(1+phí) − sl·(1−phí)`). Nhờ vậy chạm SL luôn đúng −1R, chạm TP đúng bằng R:R sau phí của kế hoạch. Nếu sai: các số R trong nhật ký nhỏ hơn khoảng 5% so với cách tính rủi ro trước phí.
 - **Claude bỏ sót một ứng viên** thì ứng viên đó được tính là "Rules only" (giữ lệnh).
 - **Bài học và đề xuất tắt setup** chỉ giữ khi nhóm tương ứng trong nhật ký có ít nhất 20 lệnh khớp (tự đếm lại, không tin số Claude ghi).
+- **Lệnh hằng ngày không qua Claude duyệt** và hiện "Rules only". Lý do: bạn yêu cầu ngày nào cũng có lệnh; nếu Claude được bỏ thì yêu cầu đó không còn đảm bảo. Journal tách riêng setup `daily_limit` để so với các setup đạt chuẩn. Nếu sai: những ngày xấu (như khi BTC giảm) vẫn có lệnh mà không ai chặn.

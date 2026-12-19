@@ -81,12 +81,14 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     const run = await ds.getRepository(DtRunEntity).findOneByOrFail({ id });
     expect(run).toMatchObject({ status: 'done', model: null, error: null, paramsVersion: 1 });
     expect(run.overview).toMatch(/Chưa có ANTHROPIC_API_KEY/);
+    expect(run.overview).toMatch(/3 lệnh chờ mua \/ 3 coin \(1 lệnh hằng ngày\)/);
     const plans = await ds.getRepository(DtPlanEntity).find({ where: { runId: id }, order: { symbol: 'ASC' } });
-    expect(plans.map((p) => [p.symbol, p.verdict, p.reason])).toEqual([
-      ['ADAUSDT', 'no_trade', 'trend'],
-      ['ETHUSDT', 'long', 'setup'],
-      ['SOLUSDT', 'long', 'setup'],
+    expect(plans.map((p) => [p.symbol, p.verdict, p.setup === 'daily_limit' ? 'daily_limit' : 'strict', p.reason])).toEqual([
+      ['ADAUSDT', 'long', 'daily_limit', 'trend'],
+      ['ETHUSDT', 'long', 'strict', 'setup'],
+      ['SOLUSDT', 'long', 'strict', 'setup'],
     ]);
+    expect(plans[0].rationale).toMatch(/^Lệnh hằng ngày/);
     const eth = plans[1];
     expect(eth.claudeDecision).toBeNull();
     expect(eth.validFrom.toISOString()).toBe('2026-01-10T00:00:00.000Z');
@@ -105,6 +107,7 @@ describe.skipIf(!IT_URL)('day trading runner on MySQL 8', () => {
     const plans = await ds.getRepository(DtPlanEntity).find({ where: { runId: id }, order: { symbol: 'ASC' } });
     expect(plans.find((p) => p.symbol === 'SOLUSDT')).toMatchObject({ claudeDecision: 'skip', rationale: 'Có tin xấu.' });
     expect(plans.find((p) => p.symbol === 'ETHUSDT')?.claudeDecision).toBeNull();
+    expect(plans.find((p) => p.symbol === 'ADAUSDT')).toMatchObject({ setup: 'daily_limit', claudeDecision: null });
     expect(await ds.getRepository(DtRunEntity).existsBy({ id: old })).toBe(false);
     await runner.analyzeRun(id);
     expect(calls).toBe(1);

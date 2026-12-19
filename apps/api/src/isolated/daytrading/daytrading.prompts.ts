@@ -1,4 +1,4 @@
-import type { DtMetrics, DtNoTradeReason, DtSetup } from '@pkb/contracts';
+import { DT_SETUPS, type DtMetrics, type DtNoTradeReason, type DtSetup } from '@pkb/contracts';
 import { z } from 'zod';
 import type { Draft } from './domain/types';
 
@@ -26,7 +26,19 @@ export function noTradeText(reason: DtNoTradeReason | 'setup', ind: Record<strin
   }
 }
 
+/** The stored rationale of a plan the rules made without Claude. */
+export function planText(d: Draft): string {
+  if (d.setup === 'daily_limit' && d.reason !== 'setup') {
+    const gap = d.indicators.entry_gap_atr;
+    return `Lệnh hằng ngày: không có setup đạt chuẩn nên đặt chờ mua ở hỗ trợ gần nhất${gap !== undefined ? ` (${gap} ATR dưới giá)` : ''}, rủi ro cao hơn. Bộ lọc không đạt: ${noTradeText(d.reason, d.indicators)}`;
+  }
+  return noTradeText(d.reason, d.indicators);
+}
+
 // ---- daily review ----
+
+/** The plans Claude reviews: strict-setup limit buys. Daily limit orders are rules-only by design. */
+export const reviewCandidates = (drafts: Draft[]): Draft[] => drafts.filter((d) => d.verdict === 'long' && d.setup !== 'daily_limit');
 
 export const REVIEW_SCHEMA = {
   type: 'object',
@@ -63,8 +75,8 @@ Skip a candidate only for a concrete reason (an event, a conflict between timefr
 Write the overview and every rationale in Vietnamese. Hand in the answer with the submit tool, one decision per candidate symbol.`;
 
 export function reviewPrompt(input: { date: string; btcDowntrend: boolean; drafts: Draft[]; stats: string; memory: string }): string {
-  const longs = input.drafts.filter((d) => d.verdict === 'long');
-  const others = input.drafts.filter((d) => d.verdict !== 'long');
+  const longs = reviewCandidates(input.drafts);
+  const others = input.drafts.filter((d) => !longs.includes(d));
   const fmt = (d: Draft) =>
     `- ${d.symbol}: ${d.setup}, entry ${d.entry}, TP ${d.tp}, SL ${d.sl}, net R:R ${d.rr}. Indicators: ${JSON.stringify(d.indicators)}`;
   return [
@@ -75,7 +87,9 @@ export function reviewPrompt(input: { date: string; btcDowntrend: boolean; draft
     ...longs.map(fmt),
     '',
     'Coins the rules already left out (for context only):',
-    ...(others.length ? others.map((d) => `- ${d.symbol}: ${d.reason}`) : ['- none']),
+    ...(others.length
+      ? others.map((d) => (d.verdict === 'long' ? `- ${d.symbol}: daily_limit order (rules-only, not for review; strict filter failed: ${d.reason})` : `- ${d.symbol}: ${d.reason}`))
+      : ['- none']),
     '',
     'Journal statistics of past graded plans:',
     input.stats || '(no graded plans yet)',
@@ -90,7 +104,7 @@ export function reviewPrompt(input: { date: string; btcDowntrend: boolean; draft
  * decisions for symbols that are not candidates are ignored.
  */
 export function applyReview(drafts: Draft[], review: ReviewOutput): Map<string, { decision: 'keep' | 'skip'; rationale: string }> {
-  const candidates = new Set(drafts.filter((d) => d.verdict === 'long').map((d) => d.symbol));
+  const candidates = new Set(reviewCandidates(drafts).map((d) => d.symbol));
   const out = new Map<string, { decision: 'keep' | 'skip'; rationale: string }>();
   for (const d of review.decisions) {
     const symbol = d.symbol.trim().toUpperCase();
@@ -126,7 +140,7 @@ export const LESSONS_SCHEMA = {
         type: 'object',
         properties: {
           symbol: { type: 'string' },
-          setup: { type: 'string', enum: ['pullback', 'breakout_retest'] },
+          setup: { type: 'string', enum: [...DT_SETUPS] },
           reason: { type: 'string', description: 'Vietnamese, with numbers.' },
         },
         required: ['symbol', 'setup', 'reason'],
@@ -140,7 +154,7 @@ export const LESSONS_SCHEMA = {
 
 export const LessonsOutput = z.object({
   lessons: z.array(z.object({ text: z.string(), group: z.string(), trades: z.number() })),
-  disable: z.array(z.object({ symbol: z.string(), setup: z.enum(['pullback', 'breakout_retest']), reason: z.string() })),
+  disable: z.array(z.object({ symbol: z.string(), setup: z.enum(DT_SETUPS), reason: z.string() })),
 });
 export type LessonsOutput = z.infer<typeof LessonsOutput>;
 

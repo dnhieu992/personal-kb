@@ -1,4 +1,4 @@
-import type { DtBacktest, DtParamsVersion, DtPlan, DtProposal, DtRun, DtWatchlistItem } from '@pkb/contracts';
+import { DtParams, type DtBacktest, type DtParamsVersion, type DtPlan, type DtProposal, type DtRun, type DtWatchlistItem } from '@pkb/contracts';
 import type { DtBacktestEntity } from './dt-backtest.entity';
 import type { DtParamsEntity } from './dt-params.entity';
 import type { DtPlanEntity } from './dt-plan.entity';
@@ -48,7 +48,13 @@ export const toPlan = (p: DtPlanEntity): DtPlan => ({
   gradedAt: iso(p.gradedAt),
 });
 
-export const toParams = (p: DtParamsEntity): DtParamsVersion => ({ version: p.version, params: p.params, source: p.source, active: !!p.active, createdAt: p.createdAt.toISOString() });
+/** Params saved before a field existed get that field's default (e.g. daily_limit on). */
+const withDefaults = (raw: DtParams): DtParams => {
+  const r = DtParams.safeParse(raw);
+  return r.success ? r.data : raw;
+};
+
+export const toParams = (p: DtParamsEntity): DtParamsVersion => ({ version: p.version, params: withDefaults(p.params), source: p.source, active: !!p.active, createdAt: p.createdAt.toISOString() });
 
 export const toProposal = (p: DtProposalEntity): DtProposal => ({
   id: p.id,

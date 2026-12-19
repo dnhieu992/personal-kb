@@ -15,7 +15,7 @@ import {
   LESSONS_SYSTEM,
   LessonsOutput,
   lessonsPrompt,
-  noTradeText,
+  planText,
   REVIEW_SCHEMA,
   REVIEW_SYSTEM,
   ReviewOutput,
@@ -199,7 +199,7 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
           rr: d.rr,
           reason: d.reason,
           indicators: d.indicators,
-          rationale: c?.rationale || noTradeText(d.reason, d.indicators),
+          rationale: c?.rationale || planText(d),
           claudeDecision: c?.decision ?? null,
           paramsVersion: active.version,
           btcDowntrend: btcDown,
@@ -239,14 +239,18 @@ export class DaytradingRunner implements OnModuleInit, OnApplicationBootstrap {
     drafts: Draft[],
   ): Promise<{ output: ReviewOutput | null; overview: string; model: string | null; costUsd: number | null; error: string | null }> {
     const longs = drafts.filter((d) => d.verdict === 'long').length;
+    const daily = drafts.filter((d) => d.setup === 'daily_limit').length;
+    const candidates = longs - daily;
     const codeOnly = (why: string, error: string | null = null) => ({
       output: null,
-      overview: `${btcDown ? 'BTC đang giảm: đứng ngoài. ' : ''}${longs} lệnh chờ mua / ${drafts.length} coin. ${why}`,
+      overview:
+        `${btcDown ? 'BTC đang giảm: không có setup đạt chuẩn, chỉ lệnh hằng ngày (rủi ro cao hơn). ' : ''}` +
+        `${longs} lệnh chờ mua / ${drafts.length} coin${daily ? ` (${daily} lệnh hằng ngày)` : ''}. ${why}`,
       model: null,
       costUsd: null,
       error,
     });
-    if (!longs) return codeOnly('Không có ứng viên nên không cần Claude duyệt.');
+    if (!candidates) return codeOnly(daily ? 'Lệnh hằng ngày chỉ theo bộ quy tắc, không cần Claude duyệt.' : 'Không có ứng viên nên không cần Claude duyệt.');
     if (!this.ai.apiKeyConfigured()) return codeOnly('Chưa có ANTHROPIC_API_KEY trên server: chỉ dùng bộ quy tắc.');
     const remaining = await this.ai.creditRemaining();
     if (remaining !== null && remaining <= 0) return codeOnly('Đã hết AI credit: chỉ dùng bộ quy tắc.');

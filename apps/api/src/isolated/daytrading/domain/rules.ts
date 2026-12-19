@@ -59,10 +59,63 @@ interface Candidate {
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
 /**
- * The day-trading rules (docs/v2/day-trading.md §Phương pháp) for one coin at decision time `at`.
+ * The day-trading rules (docs/v2/day-trading.md §Phương pháp) for one coin at decision time `at`:
+ * the strict setups first; when none qualifies, the daily limit order (if switched on).
  * Uses only candles closed by `at`, so the same function drives the live run and the backtest.
  */
 export function analyze(s: Snapshot, btcDown: boolean, p: DtParams, at: number): Draft {
+  const d = strict(s, btcDown, p, at);
+  if (d.verdict === 'long' || d.reason === 'no_data') return d;
+  if (!p.setups.daily_limit || (p.disabled[s.symbol] ?? []).includes('daily_limit')) return d;
+  return dailyLimit(s, p, at, d) ?? d;
+}
+
+/** Below price by at least this many 1h ATRs, so a daily limit is a real pullback buy, not a market buy. */
+const DAILY_MIN_GAP_ATR = 0.25;
+
+/**
+ * The daily limit order for a coin the strict rules left out: entry at the highest support
+ * (EMA20/EMA50 1h, today's VWAP, 1h/4h pivot lows) between 0.25 and `dailyMaxAtr` ATRs below the
+ * price, else 1 ATR below. SL as for the strict setups; TP at the nearest resistance when that
+ * still gives `minRR`, else at `fallbackRR` net. `reason` keeps the filter it waived.
+ */
+function dailyLimit(s: Snapshot, p: DtParams, at: number, blocked: Draft): Draft | null {
+  const h1 = closedBy(s.h1, at, WINDOW.h1);
+  const h4 = closedBy(s.h4, at, WINDOW.h4);
+  const h1c = h1.map((c) => c.close);
+  const close = last(h1c);
+  const atrH1 = last(atr(h1, 14));
+  if (!(atrH1 > 0) || !(close > 0)) return null;
+
+  const piv1 = pivots(h1);
+  const piv4 = pivots(h4);
+  const vwap = vwapSince(h1, Math.floor(at / DAY_MS) * DAY_MS);
+  const levels = [last(ema(h1c, 20)), last(ema(h1c, 50)), vwap, ...piv1.lows.map((x) => x.price), ...piv4.lows.map((x) => x.price)].filter(
+    (l) => Number.isFinite(l) && close - l >= DAILY_MIN_GAP_ATR * atrH1 && close - l <= p.dailyMaxAtr * atrH1,
+  );
+  const entry = roundToTick(levels.length ? Math.max(...levels) : close - atrH1, s.tickSize);
+  if (!(entry > 0 && entry < close)) return null;
+
+  const lows = [...piv1.lows, ...piv4.lows].map((x) => x.price);
+  const highs = [...piv1.highs, ...piv4.highs].map((x) => x.price);
+  const pivotLow = nearestBelow(lows, entry);
+  let dist = pivotLow !== null ? entry - (pivotLow - 0.1 * atrH1) : p.slMaxAtr * atrH1;
+  dist = Math.min(Math.max(dist, p.slMinAtr * atrH1), p.slMaxAtr * atrH1);
+  const sl = roundToTick(entry - dist, s.tickSize, 'floor');
+  if (!(sl > 0)) return null;
+  const resistance = nearestAbove(highs, entry);
+  const atResistance = resistance !== null ? roundToTick(resistance, s.tickSize, 'floor') : null;
+  const tp =
+    atResistance !== null && atResistance - entry <= 4 * atrH1 && netRR(entry, atResistance, sl, p.feePct) >= p.minRR
+      ? atResistance
+      : roundToTick(tpForNetRR(entry, sl, p.fallbackRR, p.feePct), s.tickSize, 'floor');
+  const ind: Record<string, number> = { ...blocked.indicators, entry_gap_atr: r4((close - entry) / atrH1) };
+  if (Number.isFinite(vwap)) ind.vwap = r4(vwap);
+  return { symbol: s.symbol, verdict: 'long', reason: blocked.reason, setup: 'daily_limit', entry, tp, sl, rr: r4(netRR(entry, tp, sl, p.feePct)), indicators: ind };
+}
+
+/** The strict setups (pullback, breakout-retest) behind every filter. */
+function strict(s: Snapshot, btcDown: boolean, p: DtParams, at: number): Draft {
   const d1 = closedBy(s.d1, at, WINDOW.d1);
   const h4 = closedBy(s.h4, at, WINDOW.h4);
   const h1 = closedBy(s.h1, at, WINDOW.h1);

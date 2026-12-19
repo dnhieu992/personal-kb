@@ -52,6 +52,16 @@ describe.skipIf(!IT_URL)('day trading on MySQL 8', () => {
     expect(await ds.getRepository(DtParamsEntity).count()).toBe(1);
   });
 
+  it('params saved before daily_limit existed read with it switched on', async () => {
+    const { dailyMaxAtr: _drop, ...old } = DEFAULT_DT_PARAMS;
+    const legacy = { ...old, setups: { pullback: true, breakout_retest: true } };
+    await ds.query('UPDATE dt_params SET params = ? WHERE version = 1', [JSON.stringify(legacy)]);
+    const a = await svc.activeParams();
+    expect(a.params.setups).toEqual({ pullback: true, breakout_retest: true, daily_limit: true });
+    expect(a.params.dailyMaxAtr).toBe(3);
+    await ds.query('UPDATE dt_params SET params = ? WHERE version = 1', [JSON.stringify(DEFAULT_DT_PARAMS)]);
+  });
+
   it('watchlist: validates against Binance, is idempotent, toggles and removes', async () => {
     await expect(svc.addSymbol('NOPEUSDT')).rejects.toThrow(/no spot pair/);
     await expect(svc.addSymbol('HALTUSDT')).rejects.toThrow(/not trading/);
