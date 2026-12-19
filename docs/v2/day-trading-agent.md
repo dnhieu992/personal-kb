@@ -89,18 +89,21 @@ Kiểu dữ liệu vào và ra nằm trong `packages/contracts` (zod) như mọi
 
 - **Nhân viên mới** `trader` với loại việc `invest_analyze` (giai đoạn 2), sau đó thêm `invest_lessons` (bài học hằng tuần).
   - Giao được qua chat: "phân tích hôm nay", "xem lại LINK".
-  - Tách khỏi phần game bằng `isInvestKind(kind)`: board Tasks, Inbox, báo cáo của Quản lý không đếm việc invest.
+  - Mục "My Invest → Day Trader" ở menu trái là trang nhân viên `/staff/trader` (chat, cài đặt, lịch).
+  - Việc invest vẫn hiện trên board Tasks (để thấy lỗi), nhưng không làm báo cáo sáng của Producer chạy lại.
 - **Tool** (MCP trong tiến trình, tên `invest`):
   - Đọc giá Binance công khai: `get_candles`, `get_ticker`, `get_order_book`, chuyển từ `daytrading.planner.ts`.
-  - Gọi kb: `kb_context`, `kb_submit_plans`, `kb_propose_lesson`; giai đoạn 3 thêm `kb_place_order`, `kb_cancel_order`.
+  - Đọc kb (chỉ đọc): `kb_context`, dùng khi chat.
+  - **Ghi vào kb do handler làm, không phải agent** (khác bản nháp ban đầu): handler đọc context, đưa vào prompt; agent trả kết quả có cấu trúc (zod); handler nộp `POST plans` / `POST lessons` và đóng yêu cầu. Nhờ vậy không nộp trùng, lỗi được đóng đúng yêu cầu, và test được bằng runner giả. Giai đoạn 3 cũng đặt lệnh theo cách này.
   - Cộng WebSearch, tối đa vài lần mỗi lượt.
   - Agent không có Bash và không ghi file: mọi thay đổi đều đi qua kb. Guard có test cho điều này.
 - **Prompt:** chuyển `PLANNER_SYSTEM` hiện có: đọc price action và BTC, không dựng kế hoạch bằng ngưỡng chỉ báo, mỗi coin một lệnh, định nghĩa 4 mức rủi ro, lệnh bắt buộc thì là `high_risk`. Prompt nhận thêm thống kê journal và notebook từ `kb_context`.
 - **Lịch chạy:**
-  - 07:05 giờ Việt Nam mỗi ngày (scheduler có sẵn, có trần hạn mức tuần).
+  - 07:00 giờ máy mỗi ngày (giờ chỉnh được ở trang nhân viên), chạy cả khi hàng đợi đang có việc game; có trần hạn mức tuần.
   - Hỏi kb mỗi 5 phút xem có yêu cầu chờ không. Có thì xếp việc `invest_analyze`.
   - Chủ nhật: `invest_lessons`.
-- **Cấu hình:** `KB_URL`, `KB_AGENT_TOKEN` trong `.env.local` của studio-hq (không commit).
+- **Cấu hình:** `KB_URL`, `KB_AGENT_TOKEN` trong `.env.local` của studio-hq (không commit). Worker tự đọc `.env.local`. Thiếu cấu hình thì lịch không chạy, việc giao tay báo lỗi rõ.
+- **Code:** `src/server/invest/` (kb-client, market, prompts, tools, requests), `src/server/worker/handlers/invest.ts`, test ở `tests/server/invest.test.ts`.
 - **Chi phí:** chạy trên gói Max, tính vào hạn mức tuần như các nhân viên khác; có trần mỗi việc (`config.budgetFor`).
 
 ## 7. An toàn
@@ -138,10 +141,10 @@ Mỗi việc đều viết test trước. Mỗi giai đoạn tự chạy đượ
 **Giai đoạn 2: agent Day Trader (studio-hq)**
 1. Thêm `trader` vào roster, `invest_analyze`, `isInvestKind` lọc khỏi phần game.
 2. MCP `invest`: tool giá Binance (chuyển code và test) cùng tool `kb_*` (HTTP client, test với kb giả).
-3. Handler `invest_analyze`: chạy agent với prompt planner, chỉ dùng MCP và WebSearch, nộp qua `kb_submit_plans`. Guard test: không Bash, không ghi file.
+3. Handler `invest_analyze`: chạy agent với prompt planner, chỉ dùng MCP và WebSearch; handler nộp kế hoạch lên kb. Guard test: chỉ thêm `mcp__invest__*`.
 4. Lịch 07:05 và vòng hỏi kb mỗi 5 phút. Test với đồng hồ giả.
 5. Chat với Day Trader (dùng lại `staff/chat.ts`).
-6. `invest_lessons` hằng tuần qua `kb_propose_lesson`.
+6. `invest_lessons` hằng tuần; handler gửi bài học lên kb (`POST lessons`).
 
 **Giai đoạn 3: lệnh thật (personal-kb, khi bạn có key sàn và đã có HTTPS)**
 1. Bảng `dt_order` cùng vòng đời: chờ duyệt → đã gửi → khớp một phần hoặc toàn bộ → TP/SL/huỷ.
