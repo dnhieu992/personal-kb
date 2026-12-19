@@ -97,10 +97,28 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  /* Nothing may push the page sideways on a phone: wide content scrolls inside its own box.
+     clip (not hidden) keeps position: sticky working. */
+  html,
+  body {
+    overflow-x: clip;
   }
   body {
     @apply bg-canvas text-sm text-fg;
     font-feature-settings: 'cv11', 'ss01';
+  }
+  /* iOS Safari zooms into any field whose text is under 16px and leaves the page zoomed: on touch screens every
+     field gets 16px, whatever its utility classes say. */
+  @media (hover: none) and (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+    select,
+    textarea,
+    [contenteditable='true'] {
+      font-size: 16px !important;
+    }
   }
   ::selection {
     background: rgb(var(--accent) / 0.22);

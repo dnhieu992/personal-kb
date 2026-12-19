@@ -36,7 +36,7 @@ function RequestLine({ o }: { o: DtOverview }) {
   if (r.status === 'pending') return <span className="text-xs text-fg-muted">Asked {vnTime(r.createdAt)}: waiting for the agent…</span>;
   if (r.status === 'claimed') return <span className="text-xs text-fg-muted">The agent is analysing…</span>;
   if (r.status === 'failed' && Date.now() - Date.parse(r.createdAt) < 24 * 3_600_000) {
-    return <span className="text-xs text-danger-text" title={r.message ?? undefined}>Last request failed: {r.message}</span>;
+    return <span className="min-w-0 break-words text-xs text-danger-text" title={r.message ?? undefined}>Last request failed: {r.message}</span>;
   }
   return null;
 }
@@ -102,7 +102,7 @@ export default function DayTradingPage() {
         }
         actions={
           o && (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <AgentStatus seen={o.agentSeenAt} />
               <Button onClick={() => setDialog('settings')} className="relative">
                 <Icon name="settings" /> Settings
@@ -137,7 +137,7 @@ export default function DayTradingPage() {
                     <Icon name="note" /> Market overview
                   </Button>
                 )}
-                <span className="flex-1" />
+                <span className="hidden flex-1 sm:block" />
                 <RequestLine o={o} />
               </div>
               {plans ? <OrdersTable plans={plans} /> : <Loading />}
