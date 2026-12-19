@@ -6,6 +6,7 @@ import { decimal } from './decimal';
 @Entity('dt_plan')
 @Index('idx_dt_plan_run', ['runId'])
 @Index('idx_dt_plan_grading', ['verdict', 'gradedAt', 'validTo'])
+@Index('idx_dt_plan_signals', ['setup', 'verdict', 'id'])
 export class DtPlanEntity {
   @PrimaryColumn({ type: 'char', length: 36 }) id: string;
   @Column({ type: 'char', length: 36 }) runId: string;

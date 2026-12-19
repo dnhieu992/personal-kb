@@ -1,13 +1,25 @@
-import type { DtPlan, DtProposal, DtRequest, DtRun, DtWatchlistItem } from '@pkb/contracts';
-import type { DtPlanEntity } from './dt-plan.entity';
-import type { DtProposalEntity } from './dt-proposal.entity';
-import type { DtRequestEntity } from './dt-request.entity';
-import type { DtRunEntity } from './dt-run.entity';
-import type { DtWatchlistEntity } from './dt-watchlist.entity';
+import type {
+  DtOrder,
+  DtPlan,
+  DtProposal,
+  DtRequest,
+  DtRun,
+  DtWatchlistItem,
+} from "@pkb/contracts";
+import type { DtOrderEntity } from "./dt-order.entity";
+import type { DtPlanEntity } from "./dt-plan.entity";
+import type { DtProposalEntity } from "./dt-proposal.entity";
+import type { DtRequestEntity } from "./dt-request.entity";
+import type { DtRunEntity } from "./dt-run.entity";
+import type { DtWatchlistEntity } from "./dt-watchlist.entity";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
-export const toWatchlist = (w: DtWatchlistEntity): DtWatchlistItem => ({ symbol: w.symbol, enabled: !!w.enabled, addedAt: w.addedAt.toISOString() });
+export const toWatchlist = (w: DtWatchlistEntity): DtWatchlistItem => ({
+  symbol: w.symbol,
+  enabled: !!w.enabled,
+  addedAt: w.addedAt.toISOString(),
+});
 
 export const toRun = (r: DtRunEntity): DtRun => ({
   id: r.id,
@@ -64,4 +76,23 @@ export const toRequest = (r: DtRequestEntity): DtRequest => ({
   createdAt: r.createdAt.toISOString(),
   claimedAt: iso(r.claimedAt),
   doneAt: iso(r.doneAt),
+});
+
+export const toOrder = (o: DtOrderEntity): DtOrder => ({
+  id: o.id,
+  planId: o.planId,
+  symbol: o.symbol,
+  status: o.status,
+  price: o.price,
+  qty: o.qty,
+  tp: o.tp,
+  sl: o.sl,
+  filledPrice: o.filledPrice,
+  filledAt: iso(o.filledAt),
+  exitPrice: o.exitPrice,
+  closedAt: iso(o.closedAt),
+  closeReason: o.closeReason,
+  pnlUsdt: o.pnlUsdt,
+  exchangeOrderId: o.exchangeOrderId,
+  createdAt: o.createdAt.toISOString(),
 });

@@ -76,11 +76,14 @@ app runs; AI endpoints answer 503.
   with its risk level (safe / medium / risk / high_risk) and graded hourly on 1m candles once its 24 h are over
   (`DAYTRADING_GRADE_CRON`). The journal groups results by coin, setup, risk, confidence. "Ask agent to analyse" on the
   page queues a `dt_request` the agent picks up on its next check. Lessons the agent suggests wait for approval before
-  they go into the notebook. No model calls in this app for it. Tables `dt_watchlist`, `dt_run`, `dt_plan`,
-  `dt_proposal`, `dt_memory`, `dt_request`; `dt_params`, `dt_backtest`, `dt_setting` and `ai_credit_topup` are left
+  they go into the notebook. The page has two tabs, both keyset-paged on the UUID v7 id (`GET daytrading/signals`,
+  `GET daytrading/orders?status=all|open|closed`, `cursor` + `limit` ≤ 100): **Signals** (the agent's limit buys) and
+  **Order history** (real exchange orders in `dt_order`: pending / open / closed; empty until exchange keys, phase 3).
+  No model calls in this app for it. Tables `dt_watchlist`, `dt_run`, `dt_plan`,
+  `dt_proposal`, `dt_memory`, `dt_request`, `dt_order`; `dt_params`, `dt_backtest`, `dt_setting` and `ai_credit_topup` are left
   from the removed indicator planner / API-key path (unused, no data dropped).
 - **Agent API** (`platform/auth`): routes marked `@AgentRoute(scope)` take `Authorization: Bearer pkb_agt_…` (never the
-  session); tokens are created on the Day Trading → Agent tab (shown once, sha256 stored, revocable, scopes
+  session); tokens are created in Day Trading → Settings (shown once, sha256 stored, revocable, scopes
   `daytrading:read|write|trade`), and every call is logged in `agent_call`.
 - `platform/` config · database · auth (+ agent tokens) · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway) · vector · backup
 

@@ -220,3 +220,47 @@ export interface DtMemory {
   body: string;
   updatedAt: string | null;
 }
+
+// ---- signals and orders (paged) ----
+
+/** Newest first, keyset-paged on the row id (UUID v7, so time-ordered): pass the last page's nextCursor. */
+export const DtPageQuery = z.object({
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type DtPageQuery = z.infer<typeof DtPageQuery>;
+
+/**
+ * A real exchange order (phase 3: placed by personal-kb with its own keys after you approve a signal).
+ * pending = limit order waiting on the book · open = filled, position held · closed = done (see closeReason).
+ */
+export const DT_ORDER_STATUSES = ['pending', 'open', 'closed'] as const;
+export type DtOrderStatus = (typeof DT_ORDER_STATUSES)[number];
+export const DT_ORDER_CLOSE_REASONS = ['tp', 'sl', 'manual', 'cancelled', 'expired'] as const;
+export type DtOrderCloseReason = (typeof DT_ORDER_CLOSE_REASONS)[number];
+
+/** open = pending or open (still live on the exchange) · closed · all */
+export const DtOrderQuery = DtPageQuery.extend({ status: z.enum(['all', 'open', 'closed']).default('all') });
+export type DtOrderQuery = z.infer<typeof DtOrderQuery>;
+
+export interface DtOrder {
+  id: string;
+  /** the signal it came from */
+  planId: string | null;
+  symbol: string;
+  status: DtOrderStatus;
+  /** limit price */
+  price: number;
+  qty: number;
+  tp: number | null;
+  sl: number | null;
+  filledPrice: number | null;
+  filledAt: string | null;
+  exitPrice: number | null;
+  closedAt: string | null;
+  closeReason: DtOrderCloseReason | null;
+  /** realised profit in USDT after fees, once closed */
+  pnlUsdt: number | null;
+  exchangeOrderId: string | null;
+  createdAt: string;
+}
