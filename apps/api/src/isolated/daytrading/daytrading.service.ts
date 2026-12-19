@@ -1,73 +1,65 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
-  ApiModel,
-  DEFAULT_DT_PARAMS,
-  DtJournal,
-  DtMemory,
-  DtOverview,
-  DtParams,
-  DtParamsVersion,
-  DtPlanner,
-  DtRunStatus,
-  DtSettingsInput,
+  DT_ENTRY_ABOVE_TOLERANCE_PCT,
+  DT_ENTRY_MAX_GAP_PCT,
+  DT_FEE_PCT,
+  type DtAgentContext,
+  type DtAgentPlans,
+  type DtJournal,
+  type DtLessonInput,
+  type DtMemory,
+  type DtOverview,
+  type DtRequestDone,
 } from '@pkb/contracts';
-import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
-import { AiGateway } from '../../platform/ai/ai.gateway';
-import { ENV, Env } from '../../platform/config/config';
+import { DataSource, In, IsNull, LessThan, Not, Repository } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { BinanceClient } from './binance.client';
-import { journal, JournalRow } from './domain/stats';
-import { DtBacktestEntity } from './dt-backtest.entity';
-import { toBacktest, toParams, toPlan, toProposal, toRun, toWatchlist } from './dt-mappers';
+import { checkPlans, type CheckedPlan } from './domain/check-plans';
+import { confidenceLabel, journal, journalText, type JournalRow } from './domain/stats';
+import { decisionTime, utcDateKey } from './domain/time';
+import { DAY_MS } from './domain/types';
+import { toPlan, toProposal, toRequest, toRun, toWatchlist } from './dt-mappers';
 import { DtMemoryEntity } from './dt-memory.entity';
-import { DtParamsEntity } from './dt-params.entity';
 import { DtPlanEntity } from './dt-plan.entity';
 import { DtProposalEntity } from './dt-proposal.entity';
+import { DtRequestEntity } from './dt-request.entity';
 import { DtRunEntity } from './dt-run.entity';
-import { DtSettingEntity } from './dt-setting.entity';
 import { DtWatchlistEntity } from './dt-watchlist.entity';
 
-export const DEFAULT_MODEL: ApiModel = 'claude-opus-5-5';
-const OPEN: DtRunStatus[] = ['queued', 'running'];
+/** A claimed "analyse now" request no agent finished within this time may be claimed again. */
+export const CLAIM_TIMEOUT_MS = 60 * 60_000;
 
-export interface ReviewState {
-  status: DtRunStatus;
-  message: string | null;
-  at: string;
-}
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Finance → Day Trading: everything except the jobs (those live in DaytradingRunner). */
+/**
+ * Finance → Day Trading: the place that manages everything (watchlist, plans, journal, notebook, requests).
+ * The analysis is the Day Trader agent's (studio-hq): it reads `agentContext()` and hands plans in through
+ * `submitPlans()`, both over the Agent API. Grading lives in DaytradingGrader.
+ */
 @Injectable()
 export class DaytradingService {
+  private readonly logger = new Logger('Daytrading');
+
   constructor(
     private readonly db: DataSource,
     @InjectRepository(DtWatchlistEntity) private readonly watch: Repository<DtWatchlistEntity>,
-    @InjectRepository(DtParamsEntity) private readonly params: Repository<DtParamsEntity>,
     @InjectRepository(DtRunEntity) private readonly runs: Repository<DtRunEntity>,
     @InjectRepository(DtPlanEntity) private readonly plans: Repository<DtPlanEntity>,
     @InjectRepository(DtProposalEntity) private readonly proposals: Repository<DtProposalEntity>,
-    @InjectRepository(DtBacktestEntity) private readonly backtests: Repository<DtBacktestEntity>,
     @InjectRepository(DtMemoryEntity) private readonly memories: Repository<DtMemoryEntity>,
-    @InjectRepository(DtSettingEntity) private readonly settings: Repository<DtSettingEntity>,
-    private readonly ai: AiGateway,
+    @InjectRepository(DtRequestEntity) private readonly requests: Repository<DtRequestEntity>,
     private readonly binance: BinanceClient,
-    @Inject(ENV) private readonly env: Env,
   ) {}
 
   // ---- overview ----
 
-  async overview(): Promise<DtOverview> {
-    const [watchlist, latestRun, activeParams, model, planner, pendingProposals, review, analyzeBusy, backtestBusy] = await Promise.all([
+  async overview(agentSeenAt: string | null): Promise<DtOverview> {
+    const [watchlist, latestRun, pendingProposals, lastRequest] = await Promise.all([
       this.watchlist(),
-      this.runs.findOne({ where: { status: 'done' }, order: { date: 'DESC', createdAt: 'DESC' } }),
-      this.activeParams(),
-      this.model(),
-      this.planner(),
+      this.latestRun(),
       this.proposals.count({ where: { status: 'pending' } }),
-      this.reviewState(),
-      this.runs.exist({ where: { status: In(OPEN) } }),
-      this.backtests.exist({ where: { status: In(OPEN) } }),
+      this.requests.findOne({ where: {}, order: { createdAt: 'DESC' } }),
     ]);
     const plans = latestRun ? await this.plans.find({ where: { runId: latestRun.id }, order: { verdict: 'ASC', symbol: 'ASC' } }) : [];
     return {
@@ -75,14 +67,13 @@ export class DaytradingService {
       latestRun: latestRun ? toRun(latestRun) : null,
       plans: plans.map(toPlan),
       pendingProposals,
-      activeParams,
-      model,
-      planner,
-      apiKeyConfigured: this.ai.apiKeyConfigured(),
-      cronEnabled: this.env.DAYTRADING_CRON,
-      busy: { analyze: analyzeBusy, backtest: backtestBusy, review: !!review && OPEN.includes(review.status) },
-      lastReview: review,
+      lastRequest: lastRequest ? toRequest(lastRequest) : null,
+      agentSeenAt,
     };
+  }
+
+  private latestRun() {
+    return this.runs.findOne({ where: { status: 'done' }, order: { date: 'DESC', createdAt: 'DESC' } });
   }
 
   // ---- watchlist ----
@@ -118,7 +109,7 @@ export class DaytradingService {
     if (!r.affected) throw new NotFoundException(`${symbol} is not on the watchlist.`);
   }
 
-  // ---- runs and plans ----
+  // ---- runs, plans, journal ----
 
   async listRuns(limit = 30) {
     return (await this.runs.find({ order: { date: 'DESC', createdAt: 'DESC' }, take: Math.min(Math.max(limit, 1), 200) })).map(toRun);
@@ -134,92 +125,7 @@ export class DaytradingService {
     return { ...journal(graded.map(journalRow)), recent: graded.slice(-50).reverse().map(toPlan) };
   }
 
-  // ---- params ----
-
-  /** The active params version; the first call creates v1 from the defaults. */
-  async activeParams(m: EntityManager = this.db.manager): Promise<DtParamsVersion> {
-    const active = await m.findOne(DtParamsEntity, { where: { active: true } });
-    if (active) return toParams(active);
-    try {
-      await m.insert(DtParamsEntity, { version: 1, params: DEFAULT_DT_PARAMS, source: 'default', active: true, createdAt: new Date() });
-    } catch {
-      // another request created it first
-    }
-    return toParams((await m.findOne(DtParamsEntity, { where: { active: true } }))!);
-  }
-
-  async paramsVersions() {
-    await this.activeParams();
-    return (await this.params.find({ order: { version: 'DESC' } })).map(toParams);
-  }
-
-  /** Adds a new version and makes it the only active one. */
-  private async addVersion(m: EntityManager, params: DtParams, source: string): Promise<number> {
-    const [{ v }] = await m.query('SELECT COALESCE(MAX(version), 0) AS v FROM dt_params FOR UPDATE');
-    const version = Number(v) + 1;
-    await m.update(DtParamsEntity, { active: true }, { active: false });
-    await m.insert(DtParamsEntity, { version, params, source, active: true, createdAt: new Date() });
-    return version;
-  }
-
-  async restoreVersion(version: number) {
-    return this.db.transaction(async (m) => {
-      const row = await m.findOne(DtParamsEntity, { where: { version } });
-      if (!row) throw new NotFoundException(`Params v${version} not found.`);
-      if (row.active) return toParams(row);
-      const v = await this.addVersion(m, row.params, `restore of v${version}`);
-      return toParams((await m.findOne(DtParamsEntity, { where: { version: v } }))!);
-    });
-  }
-
-  // ---- proposals ----
-
-  async listProposals() {
-    return (await this.proposals.find({ order: { createdAt: 'DESC' }, take: 100 })).map(toProposal);
-  }
-
-  async createProposal(p: Pick<DtProposalEntity, 'kind' | 'summary' | 'baseVersion' | 'after' | 'metrics'>): Promise<string> {
-    const id = newId();
-    await this.proposals.save(this.proposals.create({ id, ...p, status: 'pending', createdAt: new Date(), decidedAt: null }));
-    return id;
-  }
-
-  async approve(id: string) {
-    return this.db.transaction(async (m) => {
-      const p = await m.findOne(DtProposalEntity, { where: { id }, lock: { mode: 'pessimistic_write' } });
-      if (!p) throw new NotFoundException('Proposal not found.');
-      if (p.status !== 'pending') throw new ConflictException(`This proposal is already ${p.status}.`);
-      if (p.kind === 'lesson') {
-        const lesson = (p.after as { lesson: string }).lesson;
-        const current = await m.findOne(DtMemoryEntity, { where: {}, order: { createdAt: 'DESC' } });
-        const date = new Date().toISOString().slice(0, 10);
-        const body = `${current?.body.trimEnd() ?? ''}${current?.body.trim() ? '\n' : ''}- (${date}) ${lesson}`;
-        await m.insert(DtMemoryEntity, { id: newId(), body, createdAt: new Date() });
-      } else {
-        const active = await this.activeParams(m);
-        if (active.version !== p.baseVersion) throw new ConflictException('Params changed since this proposal; run the backtest again.');
-        await this.addVersion(m, p.after as DtParams, `proposal ${p.id.slice(-8)}`);
-      }
-      await m.update(DtProposalEntity, { id }, { status: 'approved', decidedAt: new Date() });
-      return toProposal({ ...p, status: 'approved', decidedAt: new Date() });
-    });
-  }
-
-  async reject(id: string) {
-    const p = await this.proposals.findOneBy({ id });
-    if (!p) throw new NotFoundException('Proposal not found.');
-    if (p.status !== 'pending') throw new ConflictException(`This proposal is already ${p.status}.`);
-    await this.proposals.update({ id }, { status: 'rejected', decidedAt: new Date() });
-    return toProposal({ ...p, status: 'rejected', decidedAt: new Date() });
-  }
-
-  // ---- backtests ----
-
-  async listBacktests() {
-    return (await this.backtests.find({ order: { createdAt: 'DESC' }, take: 30 })).map(toBacktest);
-  }
-
-  // ---- memory ----
+  // ---- notebook and lessons ----
 
   async memory(): Promise<DtMemory> {
     const row = await this.memories.findOne({ where: {}, order: { createdAt: 'DESC' } });
@@ -232,39 +138,208 @@ export class DaytradingService {
     return { body, updatedAt: createdAt.toISOString() };
   }
 
-  // ---- settings ----
-
-  async model(): Promise<ApiModel> {
-    const row = await this.settings.findOneBy({ key: 'model' });
-    const parsed = ApiModel.safeParse(row?.value);
-    return parsed.success ? parsed.data : DEFAULT_MODEL;
+  async listProposals() {
+    return (await this.proposals.find({ order: { createdAt: 'DESC' }, take: 100 })).map(toProposal);
   }
 
-  /** Who makes the daily plan; Claude unless switched to the rules. */
-  async planner(): Promise<DtPlanner> {
-    const row = await this.settings.findOneBy({ key: 'planner' });
-    const parsed = DtPlanner.safeParse(row?.value);
-    return parsed.success ? parsed.data : 'claude';
+  /** The agent suggests a lesson; it waits for the user. The same pending text is not suggested twice. */
+  async proposeLesson(dto: DtLessonInput) {
+    const dup = await this.proposals.findOneBy({ kind: 'lesson', status: 'pending', summary: dto.text });
+    if (dup) return toProposal(dup);
+    const row = this.proposals.create({
+      id: newId(),
+      kind: 'lesson',
+      summary: dto.text,
+      evidence: dto.evidence || null,
+      baseVersion: 0,
+      after: { lesson: dto.text },
+      metrics: {},
+      status: 'pending',
+      createdAt: new Date(),
+      decidedAt: null,
+    });
+    await this.proposals.insert(row);
+    return toProposal(row);
   }
 
-  async saveSettings(dto: DtSettingsInput) {
-    if (dto.model) await this.settings.upsert({ key: 'model', value: dto.model }, ['key']);
-    if (dto.planner) await this.settings.upsert({ key: 'planner', value: dto.planner }, ['key']);
-    return { model: await this.model(), planner: await this.planner() };
+  /** Approving a lesson appends it to the notebook (a new notebook version). Old params proposals cannot be applied any more. */
+  async approve(id: string) {
+    return this.db.transaction(async (m) => {
+      const p = await m.findOne(DtProposalEntity, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!p) throw new NotFoundException('Proposal not found.');
+      if (p.status !== 'pending') throw new ConflictException(`This proposal is already ${p.status}.`);
+      if (p.kind !== 'lesson') throw new ConflictException('This proposal is from the old indicator planner and cannot be applied; reject it.');
+      const current = await m.findOne(DtMemoryEntity, { where: {}, order: { createdAt: 'DESC' } });
+      const date = new Date().toISOString().slice(0, 10);
+      const body = `${current?.body.trimEnd() ?? ''}${current?.body.trim() ? '\n' : ''}- (${date}) ${p.summary}`;
+      await m.insert(DtMemoryEntity, { id: newId(), body, createdAt: new Date() });
+      const decidedAt = new Date();
+      await m.update(DtProposalEntity, { id }, { status: 'approved', decidedAt });
+      return toProposal({ ...p, status: 'approved', decidedAt });
+    });
   }
 
-  async reviewState(): Promise<ReviewState | null> {
-    const row = await this.settings.findOneBy({ key: 'review' });
-    if (!row) return null;
-    try {
-      return JSON.parse(row.value) as ReviewState;
-    } catch {
-      return null;
+  async reject(id: string) {
+    const p = await this.proposals.findOneBy({ id });
+    if (!p) throw new NotFoundException('Proposal not found.');
+    if (p.status !== 'pending') throw new ConflictException(`This proposal is already ${p.status}.`);
+    const decidedAt = new Date();
+    await this.proposals.update({ id }, { status: 'rejected', decidedAt });
+    return toProposal({ ...p, status: 'rejected', decidedAt });
+  }
+
+  // ---- "analyse now" requests ----
+
+  /** From the page. While one is still open, asking again returns it instead of queueing another. */
+  async createRequest(note: string) {
+    const open = await this.requests.findOne({ where: { status: In(['pending', 'claimed']) }, order: { createdAt: 'DESC' } });
+    if (open && !this.stale(open)) return toRequest(open);
+    const row = this.requests.create({ id: newId(), note, status: 'pending', message: null, createdAt: new Date(), claimedAt: null, doneAt: null });
+    await this.requests.insert(row);
+    return toRequest(row);
+  }
+
+  async listRequests(limit = 20) {
+    return (await this.requests.find({ order: { createdAt: 'DESC' }, take: Math.min(Math.max(limit, 1), 100) })).map(toRequest);
+  }
+
+  private stale(r: DtRequestEntity) {
+    return r.status === 'claimed' && !!r.claimedAt && Date.now() - r.claimedAt.getTime() > CLAIM_TIMEOUT_MS;
+  }
+
+  /** The agent takes a request; only one agent gets it (a claim no one finished within an hour can be taken again). */
+  async claimRequest(id: string) {
+    const now = new Date();
+    const r = await this.db
+      .createQueryBuilder()
+      .update(DtRequestEntity)
+      .set({ status: 'claimed', claimedAt: now })
+      .where('id = :id', { id })
+      .andWhere("(status = 'pending' OR (status = 'claimed' AND claimedAt < :cutoff))", { cutoff: new Date(now.getTime() - CLAIM_TIMEOUT_MS) })
+      .execute();
+    if (!r.affected) {
+      const row = await this.requests.findOneBy({ id });
+      if (!row) throw new NotFoundException('Request not found.');
+      throw new ConflictException(`This request is already ${row.status}.`);
     }
+    return toRequest((await this.requests.findOneBy({ id }))!);
   }
 
-  async setReviewState(s: ReviewState) {
-    await this.settings.upsert({ key: 'review', value: JSON.stringify(s) }, ['key']);
+  async finishRequest(id: string, dto: DtRequestDone) {
+    const row = await this.requests.findOneBy({ id });
+    if (!row) throw new NotFoundException('Request not found.');
+    if (row.status === 'done' || row.status === 'failed') throw new ConflictException(`This request is already ${row.status}.`);
+    const done = { status: dto.ok ? ('done' as const) : ('failed' as const), message: dto.message || null, doneAt: new Date() };
+    await this.requests.update({ id }, done);
+    return toRequest({ ...row, ...done });
+  }
+
+  // ---- the agent's side ----
+
+  /** Everything the agent needs for a plan, in one call. */
+  async agentContext(): Promise<DtAgentContext> {
+    const [symbols, latest, j, recent, memory, requests] = await Promise.all([
+      this.enabledSymbols(),
+      this.latestRun(),
+      this.journal(),
+      this.plans.find({ where: { setup: 'claude', gradedAt: Not(IsNull()) }, order: { validFrom: 'DESC' }, take: 30 }),
+      this.memory(),
+      this.requests.find({ where: [{ status: 'pending' }, { status: 'claimed', claimedAt: LessThan(new Date(Date.now() - CLAIM_TIMEOUT_MS)) }], order: { createdAt: 'ASC' } }),
+    ]);
+    const { recent: _recent, ...stats } = j;
+    const todayPlans = latest ? await this.plans.find({ where: { runId: latest.id }, order: { symbol: 'ASC' } }) : [];
+    return {
+      now: new Date().toISOString(),
+      feePct: DT_FEE_PCT,
+      rules: { entryAboveTolerancePct: DT_ENTRY_ABOVE_TOLERANCE_PCT, entryMaxGapPct: DT_ENTRY_MAX_GAP_PCT, validHours: 24 },
+      symbols,
+      today: latest ? { run: toRun(latest), plans: todayPlans.map(toPlan) } : null,
+      journal: stats,
+      journalText: stats.overall.plans ? journalText(stats) : '',
+      recent: recent.map(recentLine),
+      notebook: memory.body,
+      requests: requests.map(toRequest),
+    };
+  }
+
+  /**
+   * The agent's plan: checked against the price now (one per watchlist coin; a missing or unsound one is stored as
+   * no trade with the reason), valid 24 hours from now, replacing earlier runs of the same UTC day. Closes the
+   * request it answers.
+   */
+  async submitPlans(dto: DtAgentPlans) {
+    const symbols = await this.enabledSymbols();
+    if (!symbols.length) throw new ConflictException('The watchlist is empty: add a coin first.');
+    const at = Date.now();
+    const quotes = new Map<string, { price: number; tickSize: number }>();
+    for (const s of symbols) {
+      try {
+        const [t, info] = await Promise.all([this.binance.ticker24h(s), this.binance.symbolInfo(s)]);
+        if (info) quotes.set(s, { price: t.last, tickSize: info.tickSize });
+      } catch (e) {
+        this.logger.warn(`${s}: no price to check the plan (${msg(e)})`);
+      }
+    }
+    const checked = checkPlans(dto, symbols, quotes, DT_FEE_PCT);
+    const run = this.runs.create({
+      id: newId(),
+      date: utcDateKey(decisionTime(at)),
+      status: 'done',
+      paramsVersion: null,
+      overview: dto.overview,
+      btcDowntrend: null,
+      model: dto.model,
+      costUsd: null,
+      error: null,
+      createdAt: new Date(at),
+      finishedAt: new Date(),
+    });
+    await this.store(run, checked, at);
+    if (dto.requestId) {
+      const req = await this.requests.findOneBy({ id: dto.requestId });
+      if (req && (req.status === 'pending' || req.status === 'claimed')) {
+        const valid = checked.filter((c) => c.draft.verdict === 'long').length;
+        await this.requests.update({ id: req.id }, { status: 'done', message: `Đã nộp kế hoạch: ${valid}/${checked.length} lệnh hợp lệ.`, doneAt: new Date() });
+      }
+    }
+    const plans = await this.plans.find({ where: { runId: run.id }, order: { verdict: 'ASC', symbol: 'ASC' } });
+    return { run: toRun(run), plans: plans.map(toPlan) };
+  }
+
+  /** Stores a run with its plans and deletes the other runs of the same day (their plans go with them). */
+  private async store(run: DtRunEntity, plans: CheckedPlan[], at: number) {
+    await this.db.transaction(async (m) => {
+      await m.insert(DtRunEntity, run);
+      const rows = plans.map(({ draft: d, rationale }) =>
+        m.create(DtPlanEntity, {
+          id: newId(),
+          runId: run.id,
+          symbol: d.symbol,
+          verdict: d.verdict,
+          setup: d.setup,
+          entry: d.entry,
+          tp: d.tp,
+          sl: d.sl,
+          rr: d.rr,
+          reason: d.reason,
+          indicators: d.indicators,
+          rationale,
+          claudeDecision: null,
+          risk: d.risk ?? null,
+          paramsVersion: 0,
+          btcDowntrend: false,
+          validFrom: new Date(at),
+          validTo: new Date(at + DAY_MS),
+          outcome: null,
+          filledAt: null,
+          exitPrice: null,
+          rMultiple: null,
+          gradedAt: null,
+        }),
+      );
+      if (rows.length) await m.insert(DtPlanEntity, rows);
+      await m.query('DELETE FROM dt_run WHERE date = ? AND id <> ?', [run.date, run.id]);
+    });
   }
 }
 
@@ -273,8 +348,10 @@ export const journalRow = (p: DtPlanEntity): JournalRow => ({
   setup: p.setup,
   outcome: p.outcome,
   rMultiple: p.rMultiple,
-  claudeDecision: p.claudeDecision,
-  paramsVersion: p.paramsVersion,
-  btcDowntrend: !!p.btcDowntrend,
   risk: p.risk ?? null,
+  confidence: confidenceLabel(p.indicators?.confidence),
 });
+
+/** One graded agent plan as a prompt line. */
+export const recentLine = (p: DtPlanEntity) =>
+  `- ${p.validFrom.toISOString().slice(0, 10)} ${p.symbol}: entry ${p.entry}, TP ${p.tp}, SL ${p.sl}, confidence ${confidenceLabel(p.indicators?.confidence) ?? '?'}, risk ${p.risk ?? '?'} → ${p.outcome}${p.rMultiple !== null ? ` ${p.rMultiple > 0 ? '+' : ''}${p.rMultiple}R` : ''}`;

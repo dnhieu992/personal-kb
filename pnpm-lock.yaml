@@ -13,9 +13,6 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.332
         version: 0.3.332(@anthropic-ai/sdk@1.22.0(zod@3.25.76))(@modelcontextprotocol/sdk@1.32.2(zod@3.25.76))(zod@3.25.76)
-      '@anthropic-ai/sdk':
-        specifier: ^1.22.0
-        version: 1.22.0(zod@3.25.76)
       '@aws-sdk/client-s3':
         specifier: ^3.700.0
         version: 3.1178.0

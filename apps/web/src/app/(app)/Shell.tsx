@@ -51,7 +51,6 @@ const NAV: NavGroup[] = [
       { href: '/finance', label: 'Overview', icon: 'chart', exact: true },
       { href: '/my-portfolio', label: 'My Portfolio', icon: 'wallet' },
       { href: '/day-trading', label: 'Day Trading', icon: 'target' },
-      { href: '/ai-credit', label: 'AI credit', icon: 'sparkles' },
     ],
   },
   {

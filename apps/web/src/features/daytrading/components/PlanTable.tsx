@@ -30,12 +30,12 @@ export function RiskChip({ risk }: { risk: string | null }) {
 }
 
 const CONFIDENCE: Record<number, { label: string; tone: string }> = {
-  1: { label: 'Low confidence', tone: 'tone-orange' },
-  2: { label: 'Medium confidence', tone: 'tone-sky' },
-  3: { label: 'High confidence', tone: 'tone-green' },
+  1: { label: 'Low', tone: 'tone-orange' },
+  2: { label: 'Medium', tone: 'tone-sky' },
+  3: { label: 'High', tone: 'tone-green' },
 };
 
-const SETUP: Record<string, string> = { pullback: 'Pullback', breakout_retest: 'Breakout retest', daily_limit: 'Daily limit', claude: 'Claude plan' };
+const SETUP: Record<string, string> = { pullback: 'Pullback', breakout_retest: 'Breakout retest', daily_limit: 'Daily limit', claude: 'Agent plan' };
 
 export function OutcomeChip({ plan }: { plan: DtPlan }) {
   if (plan.verdict !== 'long') return null;
@@ -44,7 +44,7 @@ export function OutcomeChip({ plan }: { plan: DtPlan }) {
   return <span className={cx('chip', o.tone)}>{o.label}</span>;
 }
 
-/** A run's plans: limit buys first (with Claude's call), then the coins left out and why. */
+/** A run's plans: limit buys first (risk, confidence, result), then the coins left out and why. */
 export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boolean }) {
   const longs = plans.filter((p) => p.verdict === 'long');
   const others = plans.filter((p) => p.verdict !== 'long');
@@ -63,7 +63,7 @@ export function PlanTable({ plans, showDate }: { plans: DtPlan[]; showDate?: boo
                 <th className="px-4 py-2.5 text-right">Take profit</th>
                 <th className="px-4 py-2.5 text-right">Stop loss</th>
                 <th className="px-4 py-2.5 text-right">R:R</th>
-                <th className="px-4 py-2.5">Claude</th>
+                <th className="px-4 py-2.5">Confidence</th>
                 <th className="px-4 py-2.5">Result</th>
               </tr>
             </thead>

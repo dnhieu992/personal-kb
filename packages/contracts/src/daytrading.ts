@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { ApiModel } from './ai-credit';
 
 /**
- * Finance → Day Trading (isolated/daytrading). Dry-run only: the app plans spot limit buys from
- * public Binance data and grades them afterwards; it never holds exchange keys or places orders.
+ * Finance → Day Trading (isolated/daytrading). The app manages everything (watchlist, plans, grading, journal,
+ * notebook); the Day Trader agent in studio-hq does the analysis and talks to it through the Agent API
+ * (`/agent/daytrading/*`). Dry run: no exchange keys, no orders yet.
  */
 
 export const DtSymbol = z
@@ -12,11 +12,7 @@ export const DtSymbol = z
   .toUpperCase()
   .regex(/^[A-Z0-9]{2,15}USDT$/, 'A Binance spot USDT pair, e.g. ETHUSDT');
 
-/**
- * `claude`: a plan Claude made itself from market data it fetched with tools (planner = claude).
- * `daily_limit`: when no strict setup qualifies, a limit buy at the nearest support below price anyway,
- * so every coin has an order each day. Its plan's `reason` names the strict filter it waived.
- */
+/** `claude`: a plan the agent made from raw prices. The others are from the old indicator rules (history only). */
 export const DT_SETUPS = ['pullback', 'breakout_retest', 'daily_limit', 'claude'] as const;
 export const DtSetup = z.enum(DT_SETUPS);
 export type DtSetup = z.infer<typeof DtSetup>;
@@ -36,46 +32,11 @@ export type DtRisk = z.infer<typeof DtRisk>;
 export const DT_OUTCOMES = ['tp', 'sl', 'expired', 'not_filled'] as const;
 export type DtOutcome = (typeof DT_OUTCOMES)[number];
 
-export const DtParams = z.object({
-  minQuoteVolume: z.number().min(0),
-  minAtrPct: z.number().min(0),
-  maxAtrPct: z.number().min(0),
-  rsiMin: z.number().min(0).max(100),
-  rsiMax: z.number().min(0).max(100),
-  slMaxAtr: z.number().positive(),
-  slMinAtr: z.number().min(0),
-  minRR: z.number().positive(),
-  fallbackRR: z.number().positive(),
-  feePct: z.number().min(0),
-  supportMaxAtr: z.number().positive(),
-  breakoutLookback: z.number().int().positive(),
-  breakoutVolMult: z.number().positive(),
-  /** how far below the price (in 1h ATRs) a daily_limit entry may sit; params saved before it existed get 3 */
-  dailyMaxAtr: z.number().positive().default(3),
-  setups: z.object({ pullback: z.boolean(), breakout_retest: z.boolean(), daily_limit: z.boolean().default(true) }),
-  /** symbol → setups switched off for that coin (approved disable_setup proposals) */
-  disabled: z.record(z.array(DtSetup)),
-});
-export type DtParams = z.infer<typeof DtParams>;
-
-export const DEFAULT_DT_PARAMS: DtParams = {
-  minQuoteVolume: 20_000_000,
-  minAtrPct: 0.4,
-  maxAtrPct: 4,
-  rsiMin: 40,
-  rsiMax: 55,
-  slMaxAtr: 1.5,
-  slMinAtr: 0.5,
-  minRR: 1.8,
-  fallbackRR: 2,
-  feePct: 0.1,
-  supportMaxAtr: 1.5,
-  breakoutLookback: 48,
-  breakoutVolMult: 1.5,
-  dailyMaxAtr: 3,
-  setups: { pullback: true, breakout_retest: true, daily_limit: true },
-  disabled: {},
-};
+/** Taker/maker fee per side used for net R:R and grading (Binance spot 0.1%). */
+export const DT_FEE_PCT = 0.1;
+/** A plan's entry may sit at most this far above the price when it is submitted (%), and at most MAX_GAP below. */
+export const DT_ENTRY_ABOVE_TOLERANCE_PCT = 0.5;
+export const DT_ENTRY_MAX_GAP_PCT = 30;
 
 // ---- inputs ----
 
@@ -85,26 +46,18 @@ export type DtWatchlistInput = z.infer<typeof DtWatchlistInput>;
 export const DtWatchlistToggle = z.object({ enabled: z.boolean() });
 export type DtWatchlistToggle = z.infer<typeof DtWatchlistToggle>;
 
-export const DtBacktestInput = z.object({ days: z.number().int().min(30).max(365).default(180) });
-export type DtBacktestInput = z.infer<typeof DtBacktestInput>;
-
-/** Who makes the daily plan: Claude from raw market data (default), or the indicator rules. */
-export const DT_PLANNERS = ['claude', 'rules'] as const;
-export const DtPlanner = z.enum(DT_PLANNERS);
-export type DtPlanner = z.infer<typeof DtPlanner>;
-
-export const DtSettingsInput = z
-  .object({ model: ApiModel.optional(), planner: DtPlanner.optional() })
-  .refine((v) => v.model !== undefined || v.planner !== undefined, 'Nothing to change');
+export const DT_CONFIDENCES = ['low', 'medium', 'high'] as const;
 
 /**
- * A plan Claude made outside the server (Claude chat or Claude Code on the subscription, following the same
- * planner prompt and market-data tools). Stored exactly like an API-made plan, after the same checks.
+ * The agent's daily plan (POST /agent/daytrading/plans): one limit buy per watchlist coin, checked against the
+ * price on arrival and stored as the day's run (replacing earlier runs of the same day).
  */
-export const DtPlanImport = z.object({
+export const DtAgentPlans = z.object({
   overview: z.string().trim().min(1).max(4000),
-  /** who made it, shown on the run, e.g. "claude-opus-5-5 via Claude Code" */
+  /** who made it, shown on the run, e.g. "claude-opus-5-5 via studio-hq" */
   model: z.string().trim().min(1).max(60),
+  /** the "analyse now" request this plan answers, if any (it is closed as done) */
+  requestId: z.string().uuid().optional(),
   plans: z
     .array(
       z.object({
@@ -112,7 +65,7 @@ export const DtPlanImport = z.object({
         entry: z.number().positive(),
         take_profit: z.number().positive(),
         stop_loss: z.number().positive(),
-        confidence: z.enum(['low', 'medium', 'high']),
+        confidence: z.enum(DT_CONFIDENCES),
         risk: DtRisk,
         rationale: z.string().trim().min(1).max(2000),
       }),
@@ -120,11 +73,25 @@ export const DtPlanImport = z.object({
     .min(1)
     .max(50),
 });
-export type DtPlanImport = z.infer<typeof DtPlanImport>;
+export type DtAgentPlans = z.infer<typeof DtAgentPlans>;
+
+/** A lesson the agent suggests for its notebook; it is written only when the user approves it. */
+export const DtLessonInput = z.object({
+  text: z.string().trim().min(1).max(1000),
+  /** what in the journal supports it, e.g. "high_risk: 9 filled, -0.6R" */
+  evidence: z.string().trim().max(1000).default(''),
+});
+export type DtLessonInput = z.infer<typeof DtLessonInput>;
+
+/** "Ask the agent to analyse now", from the page; the agent picks it up on its next check (every few minutes). */
+export const DtRequestInput = z.object({ note: z.string().trim().max(500).default('') });
+export type DtRequestInput = z.infer<typeof DtRequestInput>;
+
+export const DtRequestDone = z.object({ ok: z.boolean(), message: z.string().trim().max(2000).default('') });
+export type DtRequestDone = z.infer<typeof DtRequestDone>;
 
 export const DtMemoryInput = z.object({ body: z.string().max(20_000) });
 export type DtMemoryInput = z.infer<typeof DtMemoryInput>;
-export type DtSettingsInput = z.infer<typeof DtSettingsInput>;
 
 // ---- outputs ----
 
@@ -147,10 +114,10 @@ export interface DtPlan {
   reason: DtNoTradeReason | 'setup';
   indicators: Record<string, number>;
   rationale: string;
+  /** old rule plans only: Claude's keep / skip review */
   claudeDecision: 'keep' | 'skip' | null;
-  /** Claude plans only; null for the rules and for no-trade rows */
+  /** agent plans only; null for old rule plans and no-trade rows */
   risk: DtRisk | null;
-  paramsVersion: number;
   validFrom: string;
   validTo: string;
   outcome: DtOutcome | null;
@@ -166,7 +133,6 @@ export interface DtRun {
   id: string;
   date: string;
   status: DtRunStatus;
-  paramsVersion: number | null;
   overview: string | null;
   btcDowntrend: boolean | null;
   model: string | null;
@@ -192,49 +158,34 @@ export interface DtJournal {
   overall: DtMetrics;
   bySymbol: Record<string, DtMetrics>;
   bySetup: Record<string, DtMetrics>;
-  byClaude: { keep: DtMetrics; skip: DtMetrics; none: DtMetrics };
-  byParamsVersion: Record<string, DtMetrics>;
-  byBtc: { up: DtMetrics; down: DtMetrics };
   byRisk: Record<string, DtMetrics>;
+  byConfidence: Record<string, DtMetrics>;
   recent: DtPlan[];
 }
 
-export interface DtBacktest {
-  id: string;
-  status: DtRunStatus;
-  days: number;
-  symbols: string[];
-  paramsVersion: number;
-  overall: DtMetrics | null;
-  bySymbol: Record<string, DtMetrics> | null;
-  bySetup: Record<string, DtMetrics> | null;
-  proposalId: string | null;
-  error: string | null;
-  createdAt: string;
-  finishedAt: string | null;
-}
-
-export type DtProposalKind = 'params' | 'disable_setup' | 'lesson';
 export type DtProposalStatus = 'pending' | 'approved' | 'rejected';
 
+/** A notebook lesson suggested by the agent (old rows may be params / disable_setup proposals: history only). */
 export interface DtProposal {
   id: string;
-  kind: DtProposalKind;
+  kind: string;
   summary: string;
-  baseVersion: number;
-  after: DtParams | { lesson: string };
-  metrics: unknown;
+  evidence: string | null;
   status: DtProposalStatus;
   createdAt: string;
   decidedAt: string | null;
 }
 
-export interface DtParamsVersion {
-  version: number;
-  params: DtParams;
-  source: string;
-  active: boolean;
+export type DtRequestStatus = 'pending' | 'claimed' | 'done' | 'failed';
+
+export interface DtRequest {
+  id: string;
+  note: string;
+  status: DtRequestStatus;
+  message: string | null;
   createdAt: string;
+  claimedAt: string | null;
+  doneAt: string | null;
 }
 
 export interface DtOverview {
@@ -242,15 +193,27 @@ export interface DtOverview {
   latestRun: DtRun | null;
   plans: DtPlan[];
   pendingProposals: number;
-  activeParams: DtParamsVersion;
-  model: ApiModel;
-  planner: DtPlanner;
-  apiKeyConfigured: boolean;
-  cronEnabled: boolean;
-  /** an analyze / backtest / review job that has not finished yet */
-  busy: { analyze: boolean; backtest: boolean; review: boolean };
-  /** the last "ask Claude for lessons" run */
-  lastReview: { status: DtRunStatus; message: string | null; at: string } | null;
+  /** the newest "analyse now" request (open or finished) */
+  lastRequest: DtRequest | null;
+  /** when the agent last called the Agent API (null: never) */
+  agentSeenAt: string | null;
+}
+
+/**
+ * Everything the agent needs for a plan, in one call (GET /agent/daytrading/context).
+ * `journalText` and `recent` are prompt-ready text.
+ */
+export interface DtAgentContext {
+  now: string;
+  feePct: number;
+  rules: { entryAboveTolerancePct: number; entryMaxGapPct: number; validHours: number };
+  symbols: string[];
+  today: { run: DtRun; plans: DtPlan[] } | null;
+  journal: Omit<DtJournal, 'recent'>;
+  journalText: string;
+  recent: string[];
+  notebook: string;
+  requests: DtRequest[];
 }
 
 export interface DtMemory {

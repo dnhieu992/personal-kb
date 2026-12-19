@@ -2,7 +2,7 @@ import type { DtRunStatus } from '@pkb/contracts';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { decimal } from './decimal';
 
-/** One analysis run: grades yesterday's plans, then plans the UTC day `date`. */
+/** One daily plan from the agent (its plans are in dt_plan); a newer run of the same UTC day replaces it. */
 @Entity('dt_run')
 @Index('idx_dt_run_date', ['date'])
 export class DtRunEntity {
@@ -10,6 +10,7 @@ export class DtRunEntity {
   /** UTC day the plans are for (YYYY-MM-DD) */
   @Column({ type: 'char', length: 10 }) date: string;
   @Column({ type: 'varchar', length: 10 }) status: DtRunStatus;
+  /** old indicator planner only */
   @Column({ type: 'int', nullable: true }) paramsVersion: number | null;
   @Column({ type: 'text', nullable: true }) overview: string | null;
   @Column({ type: 'boolean', nullable: true }) btcDowntrend: boolean | null;

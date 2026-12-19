@@ -41,10 +41,9 @@ export const Env = z
     TTS_CACHE_DIR: z.string().optional(),
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID: z.string().optional(),
-    // Finance → Day Trading: the daily analysis is coded but OFF unless DAYTRADING_CRON=true.
-    // Default 07:05 in APP_TZ (00:05 UTC with Asia/Ho_Chi_Minh), right after the daily candle closes.
-    DAYTRADING_CRON: bool,
-    DAYTRADING_CRON_TIME: z.string().default('0 5 7 * * *'),
+    // Finance → Day Trading: grade plans whose 24 hours are over (hourly at :10 in APP_TZ; empty = off).
+    // The analysis itself is the Day Trader agent's (studio-hq), through the Agent API.
+    DAYTRADING_GRADE_CRON: z.string().default('0 10 * * * *'),
   })
   .superRefine((e, ctx) => {
     if (e.STORAGE_DRIVER === 'r2') {

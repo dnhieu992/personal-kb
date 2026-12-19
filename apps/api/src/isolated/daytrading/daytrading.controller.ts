@@ -1,20 +1,20 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { DtBacktestInput, DtMemoryInput, DtPlanImport, DtSettingsInput, DtSymbol, DtWatchlistInput, DtWatchlistToggle } from '@pkb/contracts';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { DtMemoryInput, DtRequestInput, DtSymbol, DtWatchlistInput, DtWatchlistToggle } from '@pkb/contracts';
+import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
-import { DaytradingRunner } from './daytrading.runner';
 import { DaytradingService } from './daytrading.service';
 
-/** Finance → Day Trading (dry run: plans and their grades, never an order). */
+/** Finance → Day Trading, for the page (login session). The agent has its own routes (DaytradingAgentController). */
 @Controller('daytrading')
 export class DaytradingController {
   constructor(
     private readonly service: DaytradingService,
-    private readonly runner: DaytradingRunner,
+    private readonly agents: AgentTokenService,
   ) {}
 
   @Get('overview')
-  overview() {
-    return this.service.overview();
+  async overview() {
+    return this.service.overview(await this.agents.lastSeen());
   }
 
   // ---- watchlist ----
@@ -40,18 +40,7 @@ export class DaytradingController {
     return this.service.removeSymbol(symbol);
   }
 
-  // ---- runs ----
-
-  @Post('runs')
-  run() {
-    return this.runner.startAnalysis();
-  }
-
-  /** Store a plan Claude made outside the server (same checks as an API-made plan). */
-  @Post('runs/import')
-  importPlan(@Body(new ZodPipe(DtPlanImport)) dto: DtPlanImport) {
-    return this.runner.importPlan(dto);
-  }
+  // ---- runs and journal ----
 
   @Get('runs')
   runs(@Query('limit') limit?: string) {
@@ -68,22 +57,19 @@ export class DaytradingController {
     return this.service.journal();
   }
 
-  // ---- backtests and proposals ----
+  // ---- "ask the agent to analyse now" ----
 
-  @Get('backtests')
-  backtests() {
-    return this.service.listBacktests();
+  @Post('requests')
+  request(@Body(new ZodPipe(DtRequestInput)) dto: DtRequestInput) {
+    return this.service.createRequest(dto.note);
   }
 
-  @Post('backtests')
-  backtest(@Body(new ZodPipe(DtBacktestInput)) dto: DtBacktestInput) {
-    return this.runner.startBacktest(dto.days);
+  @Get('requests')
+  requests() {
+    return this.service.listRequests();
   }
 
-  @Post('lessons')
-  lessons() {
-    return this.runner.startLessons();
-  }
+  // ---- lessons and notebook ----
 
   @Get('proposals')
   proposals() {
@@ -100,18 +86,6 @@ export class DaytradingController {
     return this.service.reject(id);
   }
 
-  @Get('params')
-  params() {
-    return this.service.paramsVersions();
-  }
-
-  @Post('params/:version/restore')
-  restore(@Param('version', ParseIntPipe) version: number) {
-    return this.service.restoreVersion(version);
-  }
-
-  // ---- memory and settings ----
-
   @Get('memory')
   memory() {
     return this.service.memory();
@@ -120,10 +94,5 @@ export class DaytradingController {
   @Put('memory')
   saveMemory(@Body(new ZodPipe(DtMemoryInput)) dto: DtMemoryInput) {
     return this.service.saveMemory(dto.body);
-  }
-
-  @Put('settings')
-  settings(@Body(new ZodPipe(DtSettingsInput)) dto: DtSettingsInput) {
-    return this.service.saveSettings(dto);
   }
 }

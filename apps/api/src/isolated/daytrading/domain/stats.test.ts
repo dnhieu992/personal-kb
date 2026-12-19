@@ -1,51 +1,57 @@
 import { describe, expect, it } from 'vitest';
-import { journal, journalText } from './stats';
+import { metrics } from './metrics';
+import { confidenceLabel, journal, journalText, type JournalRow } from './stats';
 import { decisionTime, utcDateKey } from './time';
 
-const row = (symbol: string, setup: 'pullback' | 'breakout_retest', outcome: 'tp' | 'sl' | 'not_filled', r: number | null, claude: 'keep' | 'skip' | null, v = 1, btc = false) => ({
+const row = (symbol: string, setup: string, outcome: 'tp' | 'sl' | 'not_filled', r: number | null, risk: string | null = null, confidence: string | null = null): JournalRow => ({
   symbol,
   setup,
   outcome,
   rMultiple: r,
-  claudeDecision: claude,
-  paramsVersion: v,
-  indicators: {},
-  btcDowntrend: btc,
-  risk: null as string | null,
+  risk,
+  confidence,
+});
+
+describe('metrics', () => {
+  it('fill rate, win rate, expectancy, streak and drawdown in R', () => {
+    const g = (outcome: 'tp' | 'sl' | 'not_filled', r: number | null) => ({ outcome, r });
+    const m = metrics([g('tp', 2), g('sl', -1), g('sl', -1), g('not_filled', null), g('tp', 2)]);
+    expect(m).toEqual({ plans: 5, filled: 4, fillRate: 0.8, wins: 2, winRate: 0.5, expectancyR: 0.5, totalR: 2, maxLosingStreak: 2, maxDrawdownR: 2 });
+  });
+
+  it('empty input is all zeros', () => {
+    expect(metrics([])).toMatchObject({ plans: 0, filled: 0, winRate: 0, expectancyR: 0 });
+  });
 });
 
 describe('journal', () => {
   const rows = [
-    row('ETHUSDT', 'pullback', 'tp', 2, 'keep'),
-    row('ETHUSDT', 'pullback', 'sl', -1, 'skip'),
-    row('SOLUSDT', 'breakout_retest', 'sl', -1, null, 2),
-    row('SOLUSDT', 'breakout_retest', 'not_filled', null, 'keep', 2),
+    row('ETHUSDT', 'claude', 'tp', 2, 'safe', 'high'),
+    row('ETHUSDT', 'claude', 'sl', -1, 'high_risk', 'low'),
+    row('SOLUSDT', 'pullback', 'sl', -1),
+    row('SOLUSDT', 'claude', 'not_filled', null, 'high_risk', 'low'),
   ];
 
-  it('groups graded plans by coin, setup, Claude decision and params version', () => {
+  it('groups graded plans by coin, setup, risk and confidence; old rule plans have no risk or confidence', () => {
     const j = journal(rows);
     expect(j.overall).toMatchObject({ plans: 4, filled: 3, totalR: 0 });
     expect(j.bySymbol.ETHUSDT).toMatchObject({ filled: 2, totalR: 1 });
-    expect(j.bySetup.breakout_retest).toMatchObject({ plans: 2, filled: 1 });
-    expect(j.byClaude.keep).toMatchObject({ plans: 2, filled: 1, totalR: 2 });
-    expect(j.byClaude.skip).toMatchObject({ filled: 1, totalR: -1 });
-    expect(j.byClaude.none).toMatchObject({ plans: 1 });
-    expect(j.byParamsVersion['2']).toMatchObject({ plans: 2 });
-  });
-
-  it('groups Claude plans by risk level; plans without one are left out of that view', () => {
-    const j = journal([{ ...rows[0], risk: 'safe' }, { ...rows[1], risk: 'high_risk' }, { ...rows[2], risk: 'high_risk' }, rows[3]]);
+    expect(j.bySetup.claude).toMatchObject({ plans: 3, filled: 2 });
     expect(j.byRisk.safe).toMatchObject({ filled: 1, totalR: 2 });
-    expect(j.byRisk.high_risk).toMatchObject({ filled: 2, totalR: -2 });
+    expect(j.byRisk.high_risk).toMatchObject({ plans: 2, filled: 1, totalR: -1 });
     expect(Object.keys(j.byRisk).sort()).toEqual(['high_risk', 'safe']);
-    expect(journalText(j)).toMatch(/risk high_risk: plans 2/);
+    expect(j.byConfidence.low).toMatchObject({ plans: 2 });
   });
 
-  it('renders a compact text block with counts for prompts', () => {
+  it('renders a compact text block for prompts', () => {
     const t = journalText(journal(rows));
-    expect(t).toContain('ETHUSDT');
-    expect(t).toContain('pullback');
-    expect(t).toMatch(/filled 3/);
+    expect(t).toMatch(/^ALL: plans 4, filled 3/);
+    expect(t).toMatch(/risk high_risk: plans 2/);
+    expect(t).toMatch(/confidence high: plans 1/);
+  });
+
+  it('maps the stored confidence number to its label', () => {
+    expect([confidenceLabel(1), confidenceLabel(2), confidenceLabel(3), confidenceLabel(undefined)]).toEqual(['low', 'medium', 'high', null]);
   });
 });
 

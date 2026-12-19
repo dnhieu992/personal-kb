@@ -1,5 +1,5 @@
 import type { DtJournal, DtMetrics } from '@pkb/contracts';
-import { metrics } from './backtest';
+import { metrics } from './metrics';
 
 /** A graded long plan, as far as the journal needs it (oldest first). */
 export interface JournalRow {
@@ -7,11 +7,15 @@ export interface JournalRow {
   setup: string | null;
   outcome: string | null;
   rMultiple: number | null;
-  claudeDecision: 'keep' | 'skip' | null;
-  paramsVersion: number;
-  btcDowntrend: boolean | null;
+  /** agent plans only */
   risk: string | null;
+  /** agent plans only: low / medium / high */
+  confidence: string | null;
 }
+
+const CONFIDENCE_LABEL: Record<number, string> = { 1: 'low', 2: 'medium', 3: 'high' };
+/** The stored confidence number (indicators.confidence) as its label. */
+export const confidenceLabel = (n: number | undefined | null) => (n ? (CONFIDENCE_LABEL[n] ?? null) : null);
 
 function by(rows: JournalRow[], key: (r: JournalRow) => string | null): Record<string, DtMetrics> {
   const buckets = new Map<string, JournalRow[]>();
@@ -30,14 +34,8 @@ export function journal(rows: JournalRow[]): Omit<DtJournal, 'recent'> {
     overall: m(rows),
     bySymbol: by(rows, (r) => r.symbol),
     bySetup: by(rows, (r) => r.setup),
-    byClaude: {
-      keep: m(rows.filter((r) => r.claudeDecision === 'keep')),
-      skip: m(rows.filter((r) => r.claudeDecision === 'skip')),
-      none: m(rows.filter((r) => r.claudeDecision === null)),
-    },
-    byParamsVersion: by(rows, (r) => String(r.paramsVersion)),
-    byBtc: { up: m(rows.filter((r) => !r.btcDowntrend)), down: m(rows.filter((r) => r.btcDowntrend)) },
     byRisk: by(rows, (r) => r.risk),
+    byConfidence: by(rows, (r) => r.confidence),
   };
 }
 
@@ -49,8 +47,7 @@ export function journalText(j: Omit<DtJournal, 'recent'>): string {
   const out = [line('ALL', j.overall)];
   for (const [k, v] of Object.entries(j.bySymbol)) out.push(line(`coin ${k}`, v));
   for (const [k, v] of Object.entries(j.bySetup)) out.push(line(`setup ${k}`, v));
-  out.push(line('Claude kept', j.byClaude.keep), line('Claude skipped', j.byClaude.skip), line('no Claude review', j.byClaude.none));
-  for (const [k, v] of Object.entries(j.byParamsVersion)) out.push(line(`params v${k}`, v));
-  for (const [k, v] of Object.entries(j.byRisk ?? {})) out.push(line(`risk ${k}`, v));
+  for (const [k, v] of Object.entries(j.byRisk)) out.push(line(`risk ${k}`, v));
+  for (const [k, v] of Object.entries(j.byConfidence)) out.push(line(`confidence ${k}`, v));
   return out.join('\n');
 }

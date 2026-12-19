@@ -68,20 +68,21 @@ app runs; AI endpoints answer 503.
   UI) and `finance_asset_transaction` (DEPOSIT / WITHDRAW / TRANSFER, balances summed, never stored). Nothing came over
   from market-analysis: migration 1765000000000 opened the book with one Spot deposit = all non-transfer buys.
   One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
-- `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading.md`): a daily
-  **dry-run** plan of limit buys for a watchlist of Binance spot USDT pairs (public market data, no exchange keys, no
-  orders). Fixed rules (`domain/rules.ts`: BTC filter, trend, liquidity, volatility, pullback / breakout-retest, SL/TP,
-  net R:R ≥ 1.8) make the plan; Claude (`askApi`, web search ≤ 3) only keeps or skips candidates. Plans are graded on 1m
-  candles once their 24 h are over; the journal groups results by coin, setup, Claude's call, params version.
-  Backtest + walk-forward tuning (70/30, ≥ 30 validation fills) and Claude's weekly lessons only *propose* — params and
-  the notebook change when you approve. Tables `dt_watchlist`, `dt_params` (versions), `dt_run`, `dt_plan`,
-  `dt_proposal`, `dt_backtest`, `dt_memory`, `dt_setting`. The daily cron is coded but off unless `DAYTRADING_CRON=true`.
-- **AI credit** (`/ai-credit`, `platform/ai`): `AiGateway.askApi` calls the Messages API with `ANTHROPIC_API_KEY`
-  (the headless Claude Code path keeps using the claude.ai login and never sees the key). Each call's tokens and
-  web searches are priced from `MODEL_PRICES` (contracts `ai-credit.ts`, checked against the pricing page — update
-  `PRICES_CHECKED_ON` with it) and logged in `ai_call` (`billing='api'`). Top-ups you record in `ai_credit_topup`;
-  once one exists, `askApi` refuses (402) when top-ups minus spending is ≤ 0.
-- `platform/` config · database · auth · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway, `askApi`, credit) · vector · backup
+- `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading-agent.md`): this app
+  **manages** a dry-run daily plan of limit buys for a watchlist of Binance spot USDT pairs (public market data, no
+  exchange keys, no orders); the **Day Trader agent in studio-hq analyses** and talks to it only through the Agent API
+  (`/api/agent/daytrading/*`: `GET context`, `POST plans`, `POST requests/:id/claim|done`, `POST lessons`). A submitted
+  plan is checked (`domain/check-plans.ts`: SL < entry < TP, entry ≤ price + 0.5 %, ≤ 30 % below, tick grid), stored
+  with its risk level (safe / medium / risk / high_risk) and graded hourly on 1m candles once its 24 h are over
+  (`DAYTRADING_GRADE_CRON`). The journal groups results by coin, setup, risk, confidence. "Ask agent to analyse" on the
+  page queues a `dt_request` the agent picks up on its next check. Lessons the agent suggests wait for approval before
+  they go into the notebook. No model calls in this app for it. Tables `dt_watchlist`, `dt_run`, `dt_plan`,
+  `dt_proposal`, `dt_memory`, `dt_request`; `dt_params`, `dt_backtest`, `dt_setting` and `ai_credit_topup` are left
+  from the removed indicator planner / API-key path (unused, no data dropped).
+- **Agent API** (`platform/auth`): routes marked `@AgentRoute(scope)` take `Authorization: Bearer pkb_agt_…` (never the
+  session); tokens are created on the Day Trading → Agent tab (shown once, sha256 stored, revocable, scopes
+  `daytrading:read|write|trade`), and every call is logged in `agent_call`.
+- `platform/` config · database · auth (+ agent tokens) · profile (`/api/profile`, one row) · http · jobs · storage (+ `/api/uploads/images`) · ai (gateway) · vector · backup
 
 ### Deliberate exceptions to "no localStorage for data"
 Theme preference only. (The diary's draft buffer was dropped when it became the passcode-locked My Notes — private
@@ -93,8 +94,7 @@ text must not sit in localStorage.) Game progress used to be doubled into localS
 2. Create a **private** R2 bucket for v2 + an API token; add a CORS rule: AllowedOrigins = the web origin, AllowedMethods = PUT, GET, AllowedHeaders = Content-Type.
 3. `/opt/personal-kb-v2/api.env`: `DATABASE_URL`, `AUTH_PASSWORD_HASH`, `SESSION_SECRET`, `COOKIE_SECURE` (true only behind HTTPS), `STORAGE_DRIVER=r2`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `V1_DATABASE_URL`,
    `BACKUP_BUCKET` (a second private bucket), `CLAUDE_CODE_OAUTH_TOKEN` (or rely on the mounted `/root/.claude`),
-   `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY` (Day Trading reviews, counted on `/ai-credit`; optional),
-   `DAYTRADING_CRON=true` to run the daily analysis at 07:05 (off by default), and for semantic search `QDRANT_URL=http://127.0.0.1:6333` + `QDRANT_API_KEY`
+   `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`, and for semantic search `QDRANT_URL=http://127.0.0.1:6333` + `QDRANT_API_KEY`
    (shared Qdrant, new collection `pkb_v2_notes`; leave unset if RAM is tight — SPEC §10).
 4. Merge to `master` → `deploy-v2.yml` builds, runs `node dist/migrate.js`, starts the stack.
 5. Copy v1 data (core + English + diary): `docker compose -f docker-compose.v2.prod.yml run --rm --no-deps api node dist/scripts/migrate-v1.js --dry-run`, then without `--dry-run`. Re-run any time; it is idempotent.

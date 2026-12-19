@@ -2,7 +2,7 @@ import type { DtNoTradeReason, DtOutcome, DtRisk, DtSetup } from '@pkb/contracts
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { decimal } from './decimal';
 
-/** The plan for one coin in a run (a dry-run limit buy, or no trade) and, once its day is over, its grade. */
+/** The plan for one coin in a run (a dry-run limit buy, or no trade) and, once its 24 hours are over, its grade. */
 @Entity('dt_plan')
 @Index('idx_dt_plan_run', ['runId'])
 @Index('idx_dt_plan_grading', ['verdict', 'gradedAt', 'validTo'])
@@ -21,6 +21,7 @@ export class DtPlanEntity {
   @Column({ type: 'text' }) rationale: string;
   @Column({ type: 'varchar', length: 5, nullable: true }) claudeDecision: 'keep' | 'skip' | null;
   @Column({ type: 'varchar', length: 10, nullable: true }) risk: DtRisk | null;
+  /** old indicator planner's params version; 0 for agent plans */
   @Column({ type: 'int' }) paramsVersion: number;
   @Column({ type: 'boolean', default: false }) btcDowntrend: boolean;
   @Column({ type: 'datetime', precision: 3 }) validFrom: Date;

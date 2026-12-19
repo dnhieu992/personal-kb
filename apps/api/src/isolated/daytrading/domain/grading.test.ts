@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gradePlan, rMultiple } from './grading';
-import { netRR } from './rules';
+import { netRR } from './check-plans';
 import { candle, HOUR } from './test-candles';
 
 const MIN = 60_000;

@@ -1,5 +1,7 @@
 # Finance → Day Trading + AI credit (thiết kế và kế hoạch)
 
+> **Đã thay thế (2026-12-19)** bằng `docs/v2/day-trading-agent.md`: bộ quy tắc chỉ báo, backtest, Claude API và AI credit đã gỡ khỏi app; phân tích do agent Day Trader trong studio-hq làm qua Agent API. Giữ tài liệu này để tra cứu.
+
 Ngày 2026-12-18. Chuyển từ bản thiết kế viết cho studio-hq (`studio-hq/docs/superpowers/specs/2026-12-18-day-trading-design.md`) sang personal-kb v2. Phương pháp phân tích và vòng học giữ nguyên; phần hạ tầng đi theo quy tắc của repo này.
 
 ## Mục tiêu
