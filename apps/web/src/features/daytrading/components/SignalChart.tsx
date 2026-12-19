@@ -1,5 +1,5 @@
 import type { DtCandle } from "@pkb/contracts";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatPx } from "../api";
 
 /**
@@ -7,7 +7,6 @@ import { formatPx } from "../api";
  * entry up to the take profit, red box down to the stop loss, from when the signal was made to when it ended.
  */
 
-const W = 820;
 const PRICE_H = 300;
 const VOL_TOP = 316;
 const VOL_H = 64;
@@ -45,6 +44,18 @@ export function SignalChart({
   setup: ChartSetup;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  // Drawn at the real pixel width (not scaled), so labels stay readable on a phone.
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(820);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) =>
+      setW(Math.max(300, Math.round(e.contentRect.width))),
+    );
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [candles.length > 0]);
   if (!candles.length)
     return (
       <p className="py-10 text-center text-sm text-fg-muted">
@@ -71,7 +82,10 @@ export function SignalChart({
 
   const bx0 = xt(setup.from);
   const bx1 = Math.max(bx0 + 4, xt(setup.to));
-  const ticks = Math.max(1, Math.round(n / 6));
+  const ticks = Math.max(
+    1,
+    Math.round(n / Math.max(2, Math.floor((W - PAD_R) / 110))),
+  );
   const h = hover == null ? null : candles[hover];
 
   const LEVEL = {
@@ -109,8 +123,8 @@ export function SignalChart({
   );
 
   return (
-    <div className="space-y-1">
-      <div className="h-5 text-xs tabular-nums text-fg-muted">
+    <div ref={box} className="space-y-1">
+      <div className="min-h-5 text-xs tabular-nums text-fg-muted">
         {h ? (
           <>
             {label(h[0])} · O {formatPx(h[1])} H {formatPx(h[2])} L{" "}
@@ -130,7 +144,9 @@ export function SignalChart({
       </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full select-none"
+        width={W}
+        height={H}
+        className="block max-w-full select-none"
         role="img"
         aria-label="30 minute chart with the long setup"
         onMouseLeave={() => setHover(null)}
@@ -223,7 +239,7 @@ export function SignalChart({
           className="stroke-line"
         />
         {candles.map((c, i) =>
-          i % ticks === 0 ? (
+          i % ticks === 0 && x(i) > 36 && x(i) < W - PAD_R - 36 ? (
             <text
               key={c[0]}
               x={x(i)}
