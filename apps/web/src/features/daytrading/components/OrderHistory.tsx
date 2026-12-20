@@ -73,7 +73,11 @@ function PriceCell({ o, last }: { o: DtOrder; last: number | undefined }) {
 /** P&L: realised once closed; while held, unrealised at the live price (fees in, the sale's estimated). */
 function PnlCell({ o, last }: { o: DtOrder; last: number | undefined }) {
   if (o.status === "closed")
-    return <span className={tone(o.pnlUsdt)}>{pnl(o.pnlUsdt)}</span>;
+    return (
+      <span className={cx("whitespace-nowrap", tone(o.pnlUsdt))}>
+        {pnl(o.pnlUsdt)}
+      </span>
+    );
   const u = o.status === "open" && last != null ? unrealisedPnl(o, last) : null;
   if (u == null) return <span className="text-fg-subtle">—</span>;
   return (
@@ -81,7 +85,7 @@ function PnlCell({ o, last }: { o: DtOrder; last: number | undefined }) {
       className="inline-flex flex-col items-end"
       title={`If the ${formatPx(o.heldQty)} ${coin(o.symbol)} held sold at ${formatPx(last ?? null)} now, after fees (the sale's estimated at ${DT_FEE_PCT}%)`}
     >
-      <span className={tone(u)}>{pnl(u)}</span>
+      <span className={cx("whitespace-nowrap", tone(u))}>{pnl(u)}</span>
       <span className="text-2xs text-fg-subtle">unrealised</span>
     </span>
   );
@@ -527,26 +531,30 @@ export function OrderHistory({
           <Icon name="chart" className="h-4 w-4" />
         </button>
       )}
-      {o.status === "open" &&
-        (["tp", "sl"] as const).map((k) => {
-          const set = (k === "tp" ? o.tp : o.sl) != null;
-          return (
-            <Button
-              key={k}
-              size="sm"
-              variant="ghost"
-              onClick={() => setOpen({ kind: k, o })}
-              title={`${set ? "Move" : "Set"} ${EXIT[k].name.toLowerCase()} on the exchange`}
-              className={cx(
-                "gap-1",
-                k === "tp" ? "text-success-text" : "text-danger-text",
-              )}
-            >
-              {set ? <Icon name="check" className="h-3.5 w-3.5" /> : <Icon name="plus" className="h-3.5 w-3.5" />}
-              {EXIT[k].short}
-            </Button>
-          );
-        })}
+      {o.status === "open" && (
+        <span className="inline-flex h-8 overflow-hidden rounded-lg border border-line bg-surface">
+          {(["tp", "sl"] as const).map((k) => {
+            const set = (k === "tp" ? o.tp : o.sl) != null;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setOpen({ kind: k, o })}
+                title={`${set ? "Move" : "Set"} ${EXIT[k].name.toLowerCase()} on the exchange`}
+                className={cx(
+                  "inline-flex items-center gap-1 px-2 text-xs font-medium transition-colors",
+                  k === "tp"
+                    ? "text-success-text hover:bg-success-soft"
+                    : "border-l border-line text-danger-text hover:bg-danger-soft",
+                )}
+              >
+                <Icon name={set ? "check" : "plus"} className="h-3 w-3" />
+                {EXIT[k].short}
+              </button>
+            );
+          })}
+        </span>
+      )}
       {o.status !== "closed" && (
         <Button
           size="sm"
@@ -562,8 +570,8 @@ export function OrderHistory({
       )}
     </span>
   );
-  const th = "px-4 py-2.5";
-  const num = "px-4 py-3 text-right tabular-nums";
+  const th = "px-3 py-2.5";
+  const num = "px-3 py-3 text-right tabular-nums";
 
   return (
     <div className="space-y-4">
@@ -684,17 +692,17 @@ export function OrderHistory({
               <tbody>
                 {rows.map((o) => (
                   <tr key={o.id} className="border-b border-line last:border-0">
-                    <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
+                    <td className="whitespace-nowrap px-3 py-3 text-fg-muted">
                       {vnTime(o.createdAt)}
                     </td>
-                    <td className="px-4 py-3 font-semibold">
+                    <td className="px-3 py-3 font-semibold">
                       {coin(o.symbol)}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <StatusCell o={o} />
                     </td>
                     <td className={num}>{formatPx(o.price)}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <RiskCell o={o} />
                     </td>
                     <td
