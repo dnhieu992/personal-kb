@@ -23,7 +23,7 @@ import { Button, cx } from "@/shared/ui/primitives";
  * Finance → Day Trading (v3, docs/v2/day-trading-v3.md). The Day Trader agent in studio-hq analyses and writes
  * signals here, and keeps no data of its own: its watchlist and notebook live here too. This page shows the signals
  * (with a 30m chart each), places and follows real orders on Binance, and holds the size setup by risk level.
- * Tabs: Signals, Order history (both keyset-paged), Notebook, Setup.
+ * Tabs: Order history (opens first), Signals (both keyset-paged), Notebook, Setup.
  */
 
 /** Green when the agent called within 26 hours (it hands in signals every morning and grades them hourly). */
@@ -66,15 +66,15 @@ function ExchangeChip() {
 
 type Tab = "signals" | "orders" | "notebook" | "setup";
 const TABS: [Tab, string][] = [
-  ["signals", "Signals"],
   ["orders", "Order history"],
+  ["signals", "Signals"],
   ["notebook", "Notebook"],
   ["setup", "Setup"],
 ];
 
 export default function DayTradingPage() {
   const q = useDtOverview();
-  const [tab, setTab] = useState<Tab>("signals");
+  const [tab, setTab] = useState<Tab>("orders");
   const [filter, setFilter] = useState<OrderFilter>("open");
   const [dialog, setDialog] = useState<"overview" | "manual" | null>(null);
   const o = q.data;
