@@ -3,6 +3,7 @@ import type {
   AgentToken,
   AgentTokenCreated,
   DtExchangeStatus,
+  DtLimitBuy,
   DtManualSignal,
   DtNote,
   DtNoteInput,
@@ -34,13 +35,23 @@ export type SignalFilter = "all" | "ordering";
 
 /** The Order history range: the last 24 hours / 7 / 30 days up to now, or two local times picked by hand. */
 export type OrderRange =
-  | { key: "24h" | "7d" | "30d" }
-  | { key: "custom"; from: string; to: string };
-const SPAN = { "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000 };
+  { key: "24h" | "7d" | "30d" } | { key: "custom"; from: string; to: string };
+const SPAN = {
+  "24h": 86_400_000,
+  "7d": 7 * 86_400_000,
+  "30d": 30 * 86_400_000,
+};
 /** The range as the API takes it, worked out when asked (a relative one moves with the clock). */
-export function rangeQuery(r: OrderRange, now = Date.now()): { from?: string; to?: string } {
-  if (r.key !== "custom") return { from: new Date(now - SPAN[r.key]).toISOString() };
-  return { from: new Date(r.from).toISOString(), to: new Date(r.to).toISOString() };
+export function rangeQuery(
+  r: OrderRange,
+  now = Date.now(),
+): { from?: string; to?: string } {
+  if (r.key !== "custom")
+    return { from: new Date(now - SPAN[r.key]).toISOString() };
+  return {
+    from: new Date(r.from).toISOString(),
+    to: new Date(r.to).toISOString(),
+  };
 }
 const rangeKey = (r: OrderRange) =>
   r.key === "custom" ? `${r.from}|${r.to}` : r.key;
@@ -65,6 +76,11 @@ export const dtApi = {
   summary: (range: OrderRange) =>
     http.get<DtOrdersSummary>("/daytrading/orders/summary", rangeQuery(range)),
   place: (v: DtPlaceOrder) => http.post<DtOrder>("/daytrading/orders", v),
+  /** a limit buy without a signal (Setup → Limit buys) */
+  limitBuy: (v: DtLimitBuy) =>
+    http.post<DtOrder>("/daytrading/orders/limit", v),
+  /** limit buys waiting that no signal shows: placed from Setup, or by hand on the exchange */
+  waiting: () => http.get<DtOrder[]>("/daytrading/orders/waiting"),
   close: (id: string) => http.post<DtOrder>(`/daytrading/orders/${id}/close`),
   /** only the exit given changes: a price sets it, null removes it */
   setExits: ({ id, ...body }: DtSetExits & { id: string }) =>
@@ -110,6 +126,7 @@ export const dtKeys = {
     ["daytrading", "orders", status, rangeKey(range), cursor ?? ""] as const,
   summary: (range: OrderRange) =>
     ["daytrading", "orders-summary", rangeKey(range)] as const,
+  waiting: () => ["daytrading", "orders-waiting"] as const,
   exchange: () => ["daytrading", "exchange"] as const,
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
@@ -183,6 +200,14 @@ export const useDtOrders = (
     queryKey: dtKeys.orders(status, range, cursor),
     queryFn: () => dtApi.orders(status, range, cursor),
     placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  });
+
+/** Limit buys waiting without a signal; the minute sync moves a filled one to the order history. */
+export const useDtWaiting = () =>
+  useQuery({
+    queryKey: dtKeys.waiting(),
+    queryFn: dtApi.waiting,
     refetchInterval: 30_000,
   });
 

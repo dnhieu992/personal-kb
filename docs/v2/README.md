@@ -95,6 +95,7 @@ app runs; AI endpoints answer 503.
   row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole
   row per coin that overrides it; every order (page or agent) is checked under a lock on the global row. Order math is
   pure (`domain/orders.ts`). Page tabs: **Order history** (positions only: bought; a range 24H / 7D / 30D / custom = positions held in it, with report cards from `GET /daytrading/orders/summary`: total, realised, unrealised priced live; keyset-paged on the UUID v7 id), **Signals** (filter Ordering = a limit buy waiting; each row shows its latest order, cancel from there), **Notebook**, **Setup** (exchange,
+  limit buys placed by hand without a signal — `POST /daytrading/orders/limit` {symbol, price, risk, sizeUsdt?}, capped like signal orders, GTC, no TP/SL until set once held — and the waiting ones no signal shows, `GET /daytrading/orders/waiting`;
   watchlist, sizes, agent tokens). No
   model calls here. `dt_plan`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
   `dt_setting` and `ai_credit_topup` are left from earlier versions (unused, no data dropped).

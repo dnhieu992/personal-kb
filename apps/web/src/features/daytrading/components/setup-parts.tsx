@@ -66,17 +66,23 @@ export function RowInputs({
 export function Section({
   title,
   hint,
+  action,
   children,
 }: {
   title: string;
   hint?: string;
+  /** a button on the right of the title */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="card space-y-3 p-4">
-      <div>
-        <h3 className="text-sm font-semibold">{title}</h3>
-        {hint && <p className="mt-0.5 text-xs text-fg-muted">{hint}</p>}
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {hint && <p className="mt-0.5 text-xs text-fg-muted">{hint}</p>}
+        </div>
+        {action}
       </div>
       {children}
     </section>

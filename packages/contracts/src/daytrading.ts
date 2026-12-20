@@ -119,7 +119,7 @@ export type DtOrderStatus = (typeof DT_ORDER_STATUSES)[number];
 /** sold = sold on the exchange by hand (an order placed there, not from this app) */
 export const DT_ORDER_CLOSE_REASONS = ['tp', 'sl', 'manual', 'sold', 'cancelled', 'expired', 'rejected'] as const;
 export type DtOrderCloseReason = (typeof DT_ORDER_CLOSE_REASONS)[number];
-/** app = placed here from a signal · exchange = placed on the exchange by hand, synced in (no signal, risk, TP/SL) */
+/** app = placed here, from a signal or by hand (Setup → Limit buys) · exchange = placed on the exchange by hand, synced in (no signal, risk, TP/SL) */
 export const DT_ORDER_SOURCES = ['app', 'exchange'] as const;
 export type DtOrderSource = (typeof DT_ORDER_SOURCES)[number];
 
@@ -164,6 +164,19 @@ export const DtPlaceOrder = z.object({
   sizeUsdt: z.number().positive().finite().optional(),
 });
 export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
+
+/**
+ * A limit buy placed by hand (Setup → Limit buys), with no signal: at `price` for the coin, its size within the cap
+ * for the risk level picked (defaults to it) and the open-orders maximum. GTC: it waits until it fills or is
+ * cancelled; TP and SL are set on the position once bought.
+ */
+export const DtLimitBuy = z.object({
+  symbol: DtSymbol,
+  price,
+  risk: DtRisk,
+  sizeUsdt: z.number().positive().finite().optional(),
+});
+export type DtLimitBuy = z.infer<typeof DtLimitBuy>;
 
 /**
  * TP and / or SL for a held position: a price sets it, null removes it, left out keeps it. On the exchange, TP alone

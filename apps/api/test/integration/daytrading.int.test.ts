@@ -315,6 +315,29 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await orders.summary({ from: new Date(Date.now() + 60_000).toISOString() })).closed).toBe(0);
   });
 
+  it('limit buys from Setup: no signal, capped like the rest, listed as waiting, held without TP / SL once filled', async () => {
+    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'high_risk' })).rejects.toThrow(/off for high_risk/);
+    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'safe', sizeUsdt: 101 })).rejects.toThrow(/above the 100 USDT cap/);
+    const o = await orders.limitBuy({ symbol: 'ETHUSDT', price: 95.237, risk: 'safe', sizeUsdt: 40 });
+    expect(o).toMatchObject({ status: 'pending', source: 'app', signalId: null, risk: 'safe', price: 95.23, qty: 0.42, tp: null, sl: null, validTo: null });
+    // 40 open already: a 100 safe buy would pass the 120 maximum
+    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'safe' })).rejects.toThrow(/above the 120 USDT maximum/);
+    const b = await orders.limitBuy({ symbol: 'ETHUSDT', price: 90, risk: 'risk' });
+    expect(b).toMatchObject({ sizeUsdt: 19.998, qty: 0.2222, price: 90 });
+    expect((await orders.waiting()).map((x) => x.id)).toEqual([b.id, o.id]);
+    expect((await signals.list({ limit: 20, filter: 'ordering' })).items).toHaveLength(0);
+    expect((await orders.list({ limit: 20, status: 'all' })).items).toHaveLength(0);
+    // never taken for a hand order by the exchange sync
+    await orders.sync();
+    expect(await db.ds.getRepository(DtOrderEntity).count()).toBe(2);
+    expect(await orders.close(b.id)).toMatchObject({ status: 'closed', closeReason: 'cancelled' });
+    ex.fill(o.exchangeOrderId!);
+    await orders.sync();
+    expect(await orders.waiting()).toEqual([]);
+    expect((await orders.list({ limit: 20, status: 'open' })).items).toMatchObject([{ id: o.id, tp: null, sl: null, heldQty: 0.4195 }]);
+    expect(ex.calls.some((c) => c.startsWith('oco') || c.startsWith('tp') || c.startsWith('sl'))).toBe(false);
+  });
+
   it('closing: a waiting buy is cancelled; a held position has its OCO cancelled and sells at market', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
     const a = await orders.place({ signalId: s.id });

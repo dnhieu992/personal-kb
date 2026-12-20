@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, P
 import {
   DtCoinSizeInput,
   DtGlobalSizeInput,
+  DtLimitBuy,
   DtManualSignal,
   DtNoteInput,
   DtNoteUpdate,
@@ -66,6 +67,12 @@ export class DaytradingController {
     return this.orders.summary(r);
   }
 
+  /** Limit buys waiting that no signal shows (placed from Setup, or by hand on the exchange). */
+  @Get('orders/waiting')
+  orderWaiting() {
+    return this.orders.waiting();
+  }
+
   @Get('orders')
   orderList(@Query(new ZodPipe(DtOrderQuery)) q: DtOrderQuery) {
     return this.orders.list(q);
@@ -74,6 +81,12 @@ export class DaytradingController {
   @Post('orders')
   place(@Body(new ZodPipe(DtPlaceOrder)) dto: DtPlaceOrder) {
     return this.orders.place(dto);
+  }
+
+  /** A limit buy placed by hand from Setup, without a signal. */
+  @Post('orders/limit')
+  limitBuy(@Body(new ZodPipe(DtLimitBuy)) dto: DtLimitBuy) {
+    return this.orders.limitBuy(dto);
   }
 
   @Post('orders/:id/close')

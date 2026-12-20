@@ -3,7 +3,14 @@ import { errorMessage } from "@/shared/http";
 import { Alert, Loading } from "@/shared/ui/kit";
 import { Button, cx, Input } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
-import { dtApi, useDtExchange, useDtMutation, useDtSetup, usdt } from "../api";
+import {
+  dtApi,
+  useDtExchange,
+  useDtMutation,
+  useDtSetup,
+  useDtWatchlist,
+  usdt,
+} from "../api";
 import { AgentTokens } from "./AgentTokens";
 import {
   fromDraft,
@@ -16,6 +23,7 @@ import {
   type Draft,
 } from "./setup-parts";
 import { Coins } from "./CoinsSetup";
+import { LimitBuys } from "./LimitBuys";
 import { RISK } from "./SignalDialogs";
 
 function Exchange() {
@@ -154,11 +162,28 @@ function GlobalSizes() {
   );
 }
 
-/** The exchange connection, the global order sizes, the watchlist with each coin's settings, and the agent's tokens. */
+/** Limit buys for the coins of the list: the watchlist and the coins with their own sizes. */
+function Limits() {
+  const wq = useDtWatchlist();
+  const sq = useDtSetup();
+  const symbols = [
+    ...new Set([
+      ...(wq.data ?? []).map((w) => w.symbol),
+      ...(sq.data?.coins ?? []).map((c) => c.symbol),
+    ]),
+  ].sort();
+  return <LimitBuys symbols={symbols} />;
+}
+
+/**
+ * The exchange connection, limit buys placed by hand, the global order sizes, the watchlist with each coin's
+ * settings, and the agent's tokens.
+ */
 export function SetupTab() {
   return (
     <div className="space-y-4">
       <Exchange />
+      <Limits />
       <GlobalSizes />
       <Coins />
       <Section

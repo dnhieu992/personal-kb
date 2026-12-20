@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtOrdersSummary, DtPlaceOrder, DtPrices, DtRange, DtSetExits, Page } from '@pkb/contracts';
+import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtLimitBuy, DtOrdersSummary, DtPlaceOrder, DtPrices, DtRange, DtRisk, DtSetExits, Page } from '@pkb/contracts';
 import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
@@ -166,82 +166,98 @@ export class OrdersService {
   /** A limit buy for a signal: size within the cap for its risk level and the open-orders maximum. */
   place(dto: DtPlaceOrder): Promise<DtOrder> {
     return this.exclusive(async () => {
-      const ex = this.client();
+      this.client();
       const signal = await this.signals.forOrder(dto.signalId);
-      const f = await this.filters(signal.symbol);
-      const id = newId();
-      // Size check and insert under a lock on the global setup row: two orders cannot both pass the maximum.
-      const row = await this.db.transaction(async (m) => {
-        await m.getRepository(DtSizeSetupEntity).createQueryBuilder('s').setLock('pessimistic_write').where('s.symbol = :g', { g: GLOBAL }).getOne();
-        const setup = await this.sizes.get();
-        const open = (await m
-          .getRepository(DtOrderEntity)
-          .createQueryBuilder('o')
-          .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
-          .where('o.status IN (:...s)', { s: LIVE })
-          .andWhere("o.source = 'app'")
-          .getRawOne()) as { n: string };
-        const size = checkSize({
-          requested: dto.sizeUsdt,
-          cap: capFor(setup, signal.symbol, signal.risk),
-          risk: signal.risk,
-          symbol: signal.symbol,
-          openUsdt: Number(open.n),
-          maxOpenUsdt: setup.global.maxOpenUsdt,
-        });
-        if (!size.ok) throw new BadRequestException(size.reason);
-        const plan = buyPlan(signal.entry, size.sizeUsdt, f);
-        if (!plan.ok) throw new BadRequestException(plan.reason);
-        const o: DtOrderEntity = {
-          id,
-          source: 'app',
-          signalId: signal.id,
-          symbol: signal.symbol,
-          status: 'pending',
-          risk: signal.risk,
-          sizeUsdt: Number((plan.qty * plan.price).toFixed(8)),
-          price: plan.price,
-          qty: plan.qty,
-          tp: signal.tp,
-          sl: signal.sl,
-          filledQty: null,
-          filledPrice: null,
-          buyQuote: null,
-          buyQuoteFee: null,
-          filledAt: null,
-          sellQty: null,
-          soldQty: null,
-          sellQuote: null,
-          sellQuoteFee: null,
-          ocoListId: null,
-          exitOrderId: null,
-          exitPrice: null,
-          closedAt: null,
-          closeReason: null,
-          pnlUsdt: null,
-          exchangeOrderId: null,
-          exitOrderIds: null,
-          error: null,
-          validTo: new Date(signal.validTo),
-          createdAt: new Date(),
-        };
-        await m.insert(DtOrderEntity, o);
-        return o;
-      });
-      try {
-        const sent = await ex.limitBuy(row.symbol, row.qty, row.price, row.id);
-        await this.orders.update({ id }, { exchangeOrderId: String(sent.orderId) });
-        this.logger.log(`placed ${row.symbol} buy ${row.qty} @ ${row.price} (${row.sizeUsdt} USDT, ${row.risk})`);
-      } catch (e) {
-        if (e instanceof ExchangeError && e.status >= 400 && e.status < 500) {
-          await this.orders.update({ id }, { status: 'closed', closeReason: 'rejected', closedAt: new Date(), error: e.message });
-          throw new BadRequestException(e.message);
-        }
-        // No answer: the order may or may not be on the book; the sync looks it up by its client id.
-        await this.orders.update({ id }, { error: `Sent, no answer yet (${msg(e)}); checking on the next sync.` });
-      }
-      return toOrder((await this.orders.findOneByOrFail({ id }))!);
+      return this.placeBuy({ signalId: signal.id, symbol: signal.symbol, risk: signal.risk, entry: signal.entry, sizeUsdt: dto.sizeUsdt, tp: signal.tp, sl: signal.sl, validTo: new Date(signal.validTo) });
     });
+  }
+
+  /** A limit buy placed by hand from Setup: no signal, no expiry (GTC), no TP / SL until they are set once held. */
+  limitBuy(dto: DtLimitBuy): Promise<DtOrder> {
+    return this.exclusive(() => this.placeBuy({ signalId: null, symbol: dto.symbol, risk: dto.risk, entry: dto.price, sizeUsdt: dto.sizeUsdt, tp: null, sl: null, validTo: null }));
+  }
+
+  /** Limit buys waiting to fill that no signal shows: placed from Setup, or by hand on the exchange. Newest first. */
+  async waiting(): Promise<DtOrder[]> {
+    const rows = await this.orders.find({ where: { status: 'pending', signalId: IsNull() }, order: { id: 'DESC' }, take: 100 });
+    return rows.map(toOrder);
+  }
+
+  private async placeBuy(b: { signalId: string | null; symbol: string; risk: DtRisk; entry: number; sizeUsdt?: number; tp: number | null; sl: number | null; validTo: Date | null }): Promise<DtOrder> {
+    const ex = this.client();
+    const f = await this.filters(b.symbol);
+    const id = newId();
+    // Size check and insert under a lock on the global setup row: two orders cannot both pass the maximum.
+    const row = await this.db.transaction(async (m) => {
+      await m.getRepository(DtSizeSetupEntity).createQueryBuilder('s').setLock('pessimistic_write').where('s.symbol = :g', { g: GLOBAL }).getOne();
+      const setup = await this.sizes.get();
+      const open = (await m
+        .getRepository(DtOrderEntity)
+        .createQueryBuilder('o')
+        .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
+        .where('o.status IN (:...s)', { s: LIVE })
+        .andWhere("o.source = 'app'")
+        .getRawOne()) as { n: string };
+      const size = checkSize({
+        requested: b.sizeUsdt,
+        cap: capFor(setup, b.symbol, b.risk),
+        risk: b.risk,
+        symbol: b.symbol,
+        openUsdt: Number(open.n),
+        maxOpenUsdt: setup.global.maxOpenUsdt,
+      });
+      if (!size.ok) throw new BadRequestException(size.reason);
+      const plan = buyPlan(b.entry, size.sizeUsdt, f);
+      if (!plan.ok) throw new BadRequestException(plan.reason);
+      const o: DtOrderEntity = {
+        id,
+        source: 'app',
+        signalId: b.signalId,
+        symbol: b.symbol,
+        status: 'pending',
+        risk: b.risk,
+        sizeUsdt: Number((plan.qty * plan.price).toFixed(8)),
+        price: plan.price,
+        qty: plan.qty,
+        tp: b.tp,
+        sl: b.sl,
+        filledQty: null,
+        filledPrice: null,
+        buyQuote: null,
+        buyQuoteFee: null,
+        filledAt: null,
+        sellQty: null,
+        soldQty: null,
+        sellQuote: null,
+        sellQuoteFee: null,
+        ocoListId: null,
+        exitOrderId: null,
+        exitPrice: null,
+        closedAt: null,
+        closeReason: null,
+        pnlUsdt: null,
+        exchangeOrderId: null,
+        exitOrderIds: null,
+        error: null,
+        validTo: b.validTo,
+        createdAt: new Date(),
+      };
+      await m.insert(DtOrderEntity, o);
+      return o;
+    });
+    try {
+      const sent = await ex.limitBuy(row.symbol, row.qty, row.price, row.id);
+      await this.orders.update({ id }, { exchangeOrderId: String(sent.orderId) });
+      this.logger.log(`placed ${row.symbol} buy ${row.qty} @ ${row.price} (${row.sizeUsdt} USDT, ${row.risk})`);
+    } catch (e) {
+      if (e instanceof ExchangeError && e.status >= 400 && e.status < 500) {
+        await this.orders.update({ id }, { status: 'closed', closeReason: 'rejected', closedAt: new Date(), error: e.message });
+        throw new BadRequestException(e.message);
+      }
+      // No answer: the order may or may not be on the book; the sync looks it up by its client id.
+      await this.orders.update({ id }, { error: `Sent, no answer yet (${msg(e)}); checking on the next sync.` });
+    }
+    return toOrder((await this.orders.findOneByOrFail({ id }))!);
   }
 
   /** Cancels a waiting buy, or sells a held position at market (its OCO cancelled first). */
