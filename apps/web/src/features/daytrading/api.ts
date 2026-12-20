@@ -12,6 +12,7 @@ import type {
   DtOrdersSummary,
   DtOverview,
   DtPlaceOrder,
+  DtPriceDay,
   DtPrices,
   DtSetExits,
   DtSignal,
@@ -91,6 +92,9 @@ export const dtApi = {
   exchange: () => http.get<DtExchangeStatus>("/daytrading/exchange"),
   /** 24h / 7d / 30d moves of the coins of the list (from Binance, refreshed every few minutes) */
   coinStats: () => http.get<DtCoinStats[]>("/daytrading/coins/stats"),
+  /** one coin's days (open, high, low, close, swing from the open), newest first */
+  priceDays: (symbol: string, days: number) =>
+    http.get<DtPriceDay[]>("/daytrading/price-days", { symbol, days }),
   setup: () => http.get<DtSizeSetup>("/daytrading/setup"),
   putGlobal: (v: { row: DtSizeRow; maxOpenUsdt: number }) =>
     http.put<DtSizeSetup>("/daytrading/setup", v),
@@ -132,6 +136,8 @@ export const dtKeys = {
   waiting: () => ["daytrading", "orders-waiting"] as const,
   exchange: () => ["daytrading", "exchange"] as const,
   coinStats: () => ["daytrading", "coin-stats"] as const,
+  priceDays: (symbol: string, days: number) =>
+    ["daytrading", "price-days", symbol, days] as const,
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
@@ -167,6 +173,13 @@ export const useDtCoinStats = () =>
     queryFn: dtApi.coinStats,
     refetchInterval: 5 * 60_000,
     placeholderData: keepPreviousData,
+  });
+
+/** One coin's daily history (only fetched while its history is open). */
+export const useDtPriceDays = (symbol: string, days: number) =>
+  useQuery({
+    queryKey: dtKeys.priceDays(symbol, days),
+    queryFn: () => dtApi.priceDays(symbol, days),
   });
 
 export const useDtSetup = () =>

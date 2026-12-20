@@ -34,11 +34,12 @@ import {
   type Draft,
 } from "./setup-parts";
 import { GlobalSizesDialog } from "./GlobalSizesDialog";
+import { PriceHistoryDialog } from "./PriceHistoryDialog";
 import { RISK } from "./SignalDialogs";
 
 /**
  * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with its live price, its
- * 24h / 7d / 30d moves (sortable), the switch for the agent's morning analysis, a limit buy at the price now, and its
+ * 24h / 7d / 30d / 90d moves (sortable), its daily history, the switch for the agent's morning analysis, a limit buy at the price now, and its
  * order sizes. A coin without its own sizes uses the global ones (Settings at the top).
  */
 
@@ -51,7 +52,8 @@ interface Row {
   waiting: DtOrder[];
 }
 
-type SortKey = "symbol" | "price" | "change24h" | "change7d" | "change30d";
+type SortKey =
+  "symbol" | "price" | "change24h" | "change7d" | "change30d" | "change90d";
 type Sort = { key: SortKey; dir: 1 | -1 };
 
 const sizes = (r: DtSizeRow) =>
@@ -300,7 +302,7 @@ export function Coins() {
   const [sym, setSym] = useState("");
   const [sort, setSort] = useState<Sort>({ key: "symbol", dir: 1 });
   const [open, setOpen] = useState<
-    | { kind: "sizes" | "buy"; symbol: string }
+    | { kind: "sizes" | "buy" | "history"; symbol: string }
     | { kind: "cancel"; order: DtOrder }
     | { kind: "global" }
     | null
@@ -376,6 +378,12 @@ export function Coins() {
                 sort={sort}
                 onSort={setSort}
               />
+              <SortHead
+                k="change90d"
+                label="90d"
+                sort={sort}
+                onSort={setSort}
+              />
               <th
                 className="text-center"
                 title="Switched on: the agent analyses it every morning; off: it skips it"
@@ -389,7 +397,7 @@ export function Coins() {
             {rows.length === 0 && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="px-3 py-4 text-center text-sm text-fg-muted"
                 >
                   No coins yet: add one below.
@@ -437,6 +445,9 @@ export function Coins() {
                 <td className="text-right tabular-nums">
                   <Change v={r.stats?.change30d} />
                 </td>
+                <td className="text-right tabular-nums">
+                  <Change v={r.stats?.change90d} />
+                </td>
                 <td>
                   <span className="flex justify-center">
                     <Switch
@@ -462,6 +473,15 @@ export function Coins() {
                       onClick={() => setOpen({ kind: "buy", symbol: r.symbol })}
                     >
                       Buy limit
+                    </Button>
+                    <Button
+                      size="sm"
+                      title={`${coin(r.symbol)}: each day's high and low against its open`}
+                      onClick={() =>
+                        setOpen({ kind: "history", symbol: r.symbol })
+                      }
+                    >
+                      <Icon name="chart" /> History
                     </Button>
                     <Button
                       size="sm"
@@ -518,6 +538,12 @@ export function Coins() {
       )}
       {open?.kind === "cancel" && (
         <CancelDialog o={open.order} onClose={() => setOpen(null)} />
+      )}
+      {open?.kind === "history" && (
+        <PriceHistoryDialog
+          symbol={open.symbol}
+          onClose={() => setOpen(null)}
+        />
       )}
       {open?.kind === "global" && (
         <GlobalSizesDialog onClose={() => setOpen(null)} />

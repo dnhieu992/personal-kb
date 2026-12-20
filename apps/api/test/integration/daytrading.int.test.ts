@@ -601,15 +601,15 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     expect(await m.recordDays(now + DAY)).toBe(2);
     const days = await m.priceDays({ symbol: 'ETHUSDT', days: 3 }, now + DAY);
     expect(days).toEqual([
-      { symbol: 'ETHUSDT', day: '2026-12-20', upPct: 5, downPct: -3 },
-      { symbol: 'ETHUSDT', day: '2026-12-19', upPct: 5, downPct: -3 },
-      { symbol: 'ETHUSDT', day: '2026-12-18', upPct: 5, downPct: -3 },
+      { symbol: 'ETHUSDT', day: '2026-12-20', open: 100, high: 105, low: 97, close: 101, upPct: 5, downPct: -3 },
+      { symbol: 'ETHUSDT', day: '2026-12-19', open: 100, high: 105, low: 97, close: 101, upPct: 5, downPct: -3 },
+      { symbol: 'ETHUSDT', day: '2026-12-18', open: 100, high: 105, low: 97, close: 101, upPct: 5, downPct: -3 },
     ]);
     expect((await m.priceDays({ days: 1 }, now + DAY)).map((d) => d.symbol)).toEqual(['ETHUSDT', 'SOLUSDT']);
     expect(await m.stats(now)).toEqual([
-      { symbol: 'BADUSDT', change24h: null, change7d: null, change30d: null },
-      { symbol: 'ETHUSDT', change24h: 2.5, change7d: Number((((110 - 123) / 123) * 100).toFixed(4)), change30d: 10 },
-      { symbol: 'SOLUSDT', change24h: 2.5, change7d: Number((((110 - 123) / 123) * 100).toFixed(4)), change30d: 10 },
+      { symbol: 'BADUSDT', change24h: null, change7d: null, change30d: null, change90d: null },
+      { symbol: 'ETHUSDT', change24h: 2.5, change7d: Number((((110 - 183) / 183) * 100).toFixed(4)), change30d: Number((((110 - 160) / 160) * 100).toFixed(4)), change90d: 10 },
+      { symbol: 'SOLUSDT', change24h: 2.5, change7d: Number((((110 - 183) / 183) * 100).toFixed(4)), change30d: Number((((110 - 160) / 160) * 100).toFixed(4)), change90d: 10 },
     ]);
   });
 

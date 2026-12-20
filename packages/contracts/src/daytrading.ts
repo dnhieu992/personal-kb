@@ -211,23 +211,28 @@ export function unrealisedPnl(o: { heldQty: number | null; costLeftUsdt: number 
 
 // ---- market: coin stats and daily swings ----
 
-/** A coin's moves, from Binance's public data: the last 24 hours (rolling), and 7 / 30 days (from the daily closes). */
+/** A coin's moves, from Binance's public data: the last 24 hours (rolling), and 7 / 30 / 90 days (from the daily closes). */
 export interface DtCoinStats {
   symbol: string;
   /** % moves; null when Binance has no data for the pair */
   change24h: number | null;
   change7d: number | null;
   change30d: number | null;
+  change90d: number | null;
 }
 
 /**
- * How far a coin moved within one UTC day, from its open: up to the day's high (upPct ≥ 0) and down to its low
- * (downPct ≤ 0). Recorded every day at 00:00 UTC for the coins of the list.
+ * One UTC day of a coin: its open, high, low and close, and how far it moved from the open, up to the high
+ * (upPct ≥ 0) and down to the low (downPct ≤ 0). Recorded every day at 00:00 UTC for the coins of the list.
  */
 export interface DtPriceDay {
   symbol: string;
   /** YYYY-MM-DD, UTC */
   day: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
   upPct: number;
   downPct: number;
 }

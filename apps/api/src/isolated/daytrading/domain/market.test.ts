@@ -15,10 +15,10 @@ describe('market math', () => {
     expect(pctMove(0, 1)).toBeNull();
   });
 
-  it('7 / 30 day moves count back from the last close; too short a history is null', () => {
-    const closes = Array.from({ length: 31 }, (_, i) => 100 + i); // the last (130) closed today at 00:00
-    expect(longMoves(130, closes)).toEqual({ change7d: pctMove(123, 130), change30d: 30 });
-    expect(longMoves(130, closes.slice(-10))).toEqual({ change7d: pctMove(123, 130), change30d: null });
+  it('7 / 30 / 90 day moves count back from the last close; too short a history is null', () => {
+    const closes = Array.from({ length: 91 }, (_, i) => 100 + i); // the last (190) closed today at 00:00
+    expect(longMoves(190, closes)).toEqual({ change7d: pctMove(183, 190), change30d: pctMove(160, 190), change90d: 90 });
+    expect(longMoves(190, closes.slice(-31))).toEqual({ change7d: pctMove(183, 190), change30d: pctMove(160, 190), change90d: null });
   });
 
   it("a day's swing from its open", () => {

@@ -19,12 +19,12 @@ export function pctMove(from: number | undefined, to: number): number | null {
 }
 
 /**
- * % moves of the price now against the daily close `n` days before today's open, for 7 and 30 days. `closes` are
+ * % moves of the price now against the daily close `n` days before today's open, for 7, 30 and 90 days. `closes` are
  * closed daily candles, oldest first, the last one closing at today's 00:00 UTC; too few of them = null.
  */
-export function longMoves(last: number, closes: number[]): { change7d: number | null; change30d: number | null } {
+export function longMoves(last: number, closes: number[]): { change7d: number | null; change30d: number | null; change90d: number | null } {
   const back = (n: number) => closes[closes.length - 1 - n];
-  return { change7d: pctMove(back(7), last), change30d: pctMove(back(30), last) };
+  return { change7d: pctMove(back(7), last), change30d: pctMove(back(30), last), change90d: pctMove(back(90), last) };
 }
 
 /** How far a day went from its open: up to its high and down to its low, in % (up ≥ 0, down ≤ 0). */

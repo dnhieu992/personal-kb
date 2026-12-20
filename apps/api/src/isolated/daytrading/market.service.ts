@@ -18,7 +18,8 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Market data for the coin list (the watchlist and the coins with their own sizes), from Binance's public API: the
- * 24h / 7d / 30d moves shown in Setup, and each coin's daily swing recorded at 00:00 UTC (dt_price_day).
+ * 24h / 7d / 30d / 90d moves shown in Setup, and each coin's day (open, high, low, close, swing) recorded at 00:00 UTC
+ * (dt_price_day).
  */
 @Injectable()
 export class MarketService {
@@ -38,7 +39,7 @@ export class MarketService {
     return [...new Set([...w, ...s].map((r) => r.symbol))].sort();
   }
 
-  /** 24h / 7d / 30d moves of every coin of the list (cached a few minutes; a pair Binance lacks gets nulls). */
+  /** 24h / 7d / 30d / 90d moves of every coin of the list (cached a few minutes; a pair Binance lacks gets nulls). */
   async stats(now = Date.now()): Promise<DtCoinStats[]> {
     const symbols = await this.symbols();
     const key = symbols.join(',');
@@ -51,11 +52,11 @@ export class MarketService {
 
   private async coinStats(symbol: string, now: number): Promise<DtCoinStats> {
     try {
-      const [t, candles] = await Promise.all([this.binance.ticker24h(symbol), this.binance.last(symbol, '1d', 31, dayStart(now))]);
+      const [t, candles] = await Promise.all([this.binance.ticker24h(symbol), this.binance.last(symbol, '1d', 91, dayStart(now))]);
       return { symbol, change24h: Number.isFinite(t.changePct) ? t.changePct : null, ...longMoves(t.last, candles.map((c) => c.close)) };
     } catch (e) {
       this.logger.warn(`no stats for ${symbol}: ${msg(e)}`);
-      return { symbol, change24h: null, change7d: null, change30d: null };
+      return { symbol, change24h: null, change7d: null, change30d: null, change90d: null };
     }
   }
 
@@ -74,7 +75,7 @@ export class MarketService {
         const rows = (await this.binance.range(symbol, '1d', from, today))
           .map((c) => ({ c, s: swing(c) }))
           .filter((x): x is { c: (typeof x)['c']; s: NonNullable<(typeof x)['s']> } => x.s !== null)
-          .map(({ c, s }) => ({ symbol, day: dayOf(c.openTime), ...s, createdAt: new Date() }));
+          .map(({ c, s }) => ({ symbol, day: dayOf(c.openTime), open: c.open, high: c.high, low: c.low, close: c.close, ...s, createdAt: new Date() }));
         if (rows.length) await this.days.upsert(rows, ['symbol', 'day']);
         written += rows.length;
       } catch (e) {
@@ -92,6 +93,6 @@ export class MarketService {
       where: { ...(q.symbol ? { symbol: q.symbol } : {}), day: MoreThanOrEqual(since) },
       order: { day: 'DESC', symbol: 'ASC' },
     });
-    return rows.map((r) => ({ symbol: r.symbol, day: r.day, upPct: r.upPct, downPct: r.downPct }));
+    return rows.map((r) => ({ symbol: r.symbol, day: r.day, open: r.open, high: r.high, low: r.low, close: r.close, upPct: r.upPct, downPct: r.downPct }));
   }
 }
