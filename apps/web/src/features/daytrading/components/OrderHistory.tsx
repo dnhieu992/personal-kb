@@ -1,5 +1,5 @@
 import { DT_FEE_PCT, type DtOrder, unrealisedPnl } from "@pkb/contracts";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
@@ -171,12 +171,22 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
 /** Steps of the TP / SL sliders: % above (TP) or below (SL) the price when the dialog opened. */
 const MARKS = [0, 1, 2, 3, 5, 7];
 const sig = (v: number) => Number(v.toPrecision(6));
+/** px: the slider thumb; tick labels sit under its centre at each step */
+const THUMB = 16;
+const thumb = (color: string) =>
+  cx(
+    "h-1.5 w-full cursor-pointer appearance-none rounded-full bg-transparent outline-none disabled:cursor-default disabled:opacity-50",
+    "focus-visible:ring-[3px] focus-visible:ring-accent/25",
+    "[&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-surface [&::-webkit-slider-thumb]:shadow-md",
+    "[&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-surface [&::-moz-range-thumb]:shadow-md",
+    color,
+  );
 
 /**
- * One exit level on its own line: a price to type, or a slider over MARKS from the price when the dialog opened
- * (up for TP, down for SL); below, its move from the fill and what it would bring.
+ * One exit level as its own block, top to bottom: its name and the % picked, the price (typed), a slider over MARKS
+ * from the price when the dialog opened (up for TP, down for SL), then what it would mean against the fill.
  */
-function ExitRow({
+function ExitBlock({
   kind,
   value,
   onValue,
@@ -189,11 +199,12 @@ function ExitRow({
   base: number | null;
   o: DtOrder;
 }) {
-  const sign = kind === "tp" ? 1 : -1;
+  const tp = kind === "tp";
+  const sign = tp ? 1 : -1;
   const n = Number(value);
   const entry = o.filledPrice ?? o.price;
+  /** % from the price at open, in this level's own direction (negative = wrong side) */
   const away = base && n > 0 ? sig(((n - base) / base) * 100 * sign) : null;
-  // the slider sits on the mark nearest to the price typed
   const idx =
     away == null
       ? 0
@@ -202,89 +213,122 @@ function ExitRow({
             Math.abs(m - away) < Math.abs(MARKS[best] - away) ? i : best,
           0,
         );
-  const label = kind === "tp" ? "Take profit" : "Stop loss";
+  const fill = (idx / (MARKS.length - 1)) * 100;
+  const color = tp ? "var(--success)" : "var(--danger)";
+  const pick = (m: number) =>
+    base && onValue(String(sig(base * (1 + (sign * m) / 100))));
+  const label = tp ? "Take profit" : "Stop loss";
+  const result = n > 0 ? unrealisedPnl(o, n) : null;
   return (
-    <div className="space-y-1.5 text-sm">
-      <div className="flex items-baseline justify-between">
-        <span className="font-medium">{label}</span>
-        {away != null && (
+    <section className="space-y-3 rounded-xl border border-line p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
           <span
-            className={cx("text-xs", away < 0 ? "text-danger-text" : "text-fg-muted")}
-          >
-            {pct(away * sign)} from the price at open
-            {away < 0 && ` (must be ${kind === "tp" ? "above" : "below"})`}
+            className={cx("h-2 w-2 rounded-full", tp ? "bg-success" : "bg-danger")}
+          />
+          {label}
+        </h3>
+        {away == null ? null : away <= 0 ? (
+          <span className="chip tone-gray">
+            {away === 0 ? "At the price" : "Wrong side of the price"}
+          </span>
+        ) : (
+          <span className={cx("chip tabular-nums", tp ? "tone-green" : "tone-red")}>
+            {pct(away * sign)}
           </span>
         )}
       </div>
-      <div className="flex items-center gap-3">
-        <div className="w-32 shrink-0 sm:w-36">
-          <Input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="any"
-            aria-label={label}
-            value={value}
-            onChange={(e) => onValue(e.target.value)}
-          />
-        </div>
-        <div className="min-w-0 flex-1">
-          <input
-            type="range"
-            min={0}
-            max={MARKS.length - 1}
-            step={1}
-            value={idx}
-            disabled={!base}
-            aria-label={`${label} in % ${kind === "tp" ? "above" : "below"} the price now`}
-            aria-valuetext={`${MARKS[idx]}%`}
-            onChange={(e) =>
-              base &&
-              onValue(String(sig(base * (1 + (sign * MARKS[Number(e.target.value)]) / 100))))
-            }
-            className={cx(
-              "block w-full",
-              kind === "tp" ? "accent-success" : "accent-danger",
-            )}
-          />
-          <div className="mt-0.5 flex justify-between text-2xs text-fg-subtle">
-            {MARKS.map((m, i) => (
+
+      <div className="relative">
+        <Input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step="any"
+          aria-label={`${label} price`}
+          className="pr-14 text-base tabular-nums"
+          value={value}
+          onChange={(e) => onValue(e.target.value)}
+        />
+        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-fg-subtle">
+          USDT
+        </span>
+      </div>
+
+      <div className="px-0.5">
+        <input
+          type="range"
+          min={0}
+          max={MARKS.length - 1}
+          step={1}
+          value={idx}
+          disabled={!base}
+          aria-label={`${label}, % ${tp ? "above" : "below"} the price now`}
+          aria-valuetext={`${MARKS[idx]}%`}
+          onChange={(e) => pick(MARKS[Number(e.target.value)])}
+          className={thumb(
+            tp
+              ? "[&::-webkit-slider-thumb]:bg-success [&::-moz-range-thumb]:bg-success"
+              : "[&::-webkit-slider-thumb]:bg-danger [&::-moz-range-thumb]:bg-danger",
+          )}
+          style={{
+            background: `linear-gradient(to right, rgb(${color}) ${fill}%, rgb(var(--line-strong)) ${fill}%)`,
+          }}
+        />
+        <div className="relative mt-1.5 h-4">
+          {MARKS.map((m, i) => {
+            const f = (i / (MARKS.length - 1)) * 100;
+            return (
               <button
                 key={m}
                 type="button"
+                tabIndex={-1}
                 disabled={!base}
-                onClick={() =>
-                  base && onValue(String(sig(base * (1 + (sign * m) / 100))))
-                }
+                onClick={() => pick(m)}
+                style={{ left: `calc(${f}% + ${THUMB / 2 - (THUMB * f) / 100}px)` }}
                 className={cx(
-                  "tabular-nums hover:text-fg",
-                  i === idx && away != null && "font-semibold text-fg",
+                  "absolute -translate-x-1/2 text-2xs tabular-nums transition-colors hover:text-fg",
+                  i === idx && away != null && away >= 0
+                    ? "font-semibold text-fg"
+                    : "text-fg-subtle",
                 )}
               >
                 {m}%
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
       </div>
-      <p
-        className={cx(
-          "text-xs",
-          kind === "tp" ? "text-success-text" : "text-danger-text",
-        )}
-      >
-        {n > 0
-          ? `${pct(((n - entry) / entry) * 100)} from the fill · ${pnl(unrealisedPnl(o, n))}`
-          : "\u00a0"}
-      </p>
+
+      <div className="flex items-center justify-between border-t border-line pt-3 text-xs">
+        <span className="text-fg-muted">
+          {n > 0 ? `${pct(((n - entry) / entry) * 100)} from your fill` : "—"}
+        </span>
+        <span className={cx("font-semibold tabular-nums", tone(result))}>
+          {result == null ? "—" : pnl(result)}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function Stat({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-2xs font-medium uppercase tracking-wider text-fg-subtle">
+        {label}
+      </dt>
+      <dd className="mt-0.5 truncate text-sm font-medium tabular-nums">
+        {children}
+      </dd>
     </div>
   );
 }
 
 /**
  * Sets or moves TP / SL of a held position: one OCO sell on the exchange for the coins held, TP a limit above the
- * price, SL a stop-limit below it. Each on its own line, typed or picked on a % slider from the price when the dialog
- * opened; with none set yet, both start at that price.
+ * price, SL a stop-limit below it. Each level is its own block, typed or picked on a % slider from the price when the
+ * dialog opened; with none set yet, both start at that price. The footer shows reward : risk or what to fix.
  */
 function ExitsDialog({
   o,
@@ -316,7 +360,7 @@ function ExitsDialog({
   const entry = o.filledPrice ?? o.price;
   const problem =
     !(tpN > 0) || !(slN > 0)
-      ? null
+      ? "Enter both prices."
       : slN >= tpN
         ? "Stop loss must be below take profit."
         : last != null && tpN <= last
@@ -324,83 +368,91 @@ function ExitsDialog({
           : last != null && slN >= last
             ? `Stop loss must be below the price now (${formatPx(last)}).`
             : null;
+  const ref = last ?? base;
+  const rr = !problem && ref ? (tpN - ref) / (ref - slN) : null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(
       { id: o.id, tp: tpN, sl: slN },
       {
         onSuccess: () => {
-          toast(`TP / SL set on ${coin(o.symbol)}`);
+          toast(`TP / SL placed on ${coin(o.symbol)}`);
           onClose();
         },
         onError: (err) => toast(errorMessage(err), "error"),
       },
     );
   };
+  const set = (f: (v: string) => void) => (v: string) => {
+    f(v);
+    setTouched(true);
+  };
   return (
     <Dialog open onClose={onClose}>
       <form onSubmit={submit} className="space-y-4 p-5">
-        <div className="space-y-1">
-          <h2 className="pr-8 text-base font-semibold">
-            TP / SL for {coin(o.symbol)}
-          </h2>
-          <p className="text-sm text-fg-muted">
-            {formatPx(o.heldQty)} {coin(o.symbol)} held · filled at{" "}
-            {formatPx(entry)} · now {formatPx(last ?? null)}
-          </p>
+        <div className="space-y-3">
+          <div>
+            <h2 className="pr-8 text-base font-semibold">
+              {o.tp != null ? "Move" : "Set"} TP / SL · {coin(o.symbol)}
+            </h2>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              One OCO sell on the exchange for everything held: when one side
+              fills, the other is cancelled.
+              {o.tp != null && " Replaces the TP / SL there now."}
+            </p>
+          </div>
+          <dl className="grid grid-cols-3 gap-3 rounded-lg bg-subtle px-3 py-2.5">
+            <Stat label="Held">
+              {formatPx(o.heldQty)} {coin(o.symbol)}
+            </Stat>
+            <Stat label="Filled at">{formatPx(entry)}</Stat>
+            <Stat label="Now">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                {formatPx(last ?? null)}
+              </span>
+            </Stat>
+          </dl>
         </div>
-        <ExitRow
-          kind="tp"
-          value={tp}
-          onValue={(v) => {
-            setTp(v);
-            setTouched(true);
-          }}
-          base={base}
-          o={o}
-        />
-        <div className="border-t border-line" />
-        <ExitRow
-          kind="sl"
-          value={sl}
-          onValue={(v) => {
-            setSl(v);
-            setTouched(true);
-          }}
-          base={base}
-          o={o}
-        />
-        {!touched && fresh && tpN > 0 ? (
-          <p className="text-xs text-fg-muted">
-            Both start at the price when this opened ({formatPx(base)}): drag
-            the sliders (or type) to set take profit above and stop loss below,
-            then place.
+
+        <ExitBlock kind="tp" value={tp} onValue={set(setTp)} base={base} o={o} />
+        <ExitBlock kind="sl" value={sl} onValue={set(setSl)} base={base} o={o} />
+
+        <div className="flex flex-col-reverse gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">
+          <p className="min-w-0 flex-1 text-xs">
+            {!touched ? (
+              <span className="text-fg-muted">
+                Both start at {formatPx(base)}: pick a % for each, or type a
+                price.
+              </span>
+            ) : problem ? (
+              <span className="text-danger-text">{problem}</span>
+            ) : rr != null ? (
+              <span className="text-fg-muted">
+                Reward : risk{" "}
+                <span className="font-semibold text-fg tabular-nums">
+                  1 : {rr.toFixed(2)}
+                </span>{" "}
+                from the price now · SL may fill a little under its price
+              </span>
+            ) : null}
           </p>
-        ) : (
-          problem && <Alert>{problem}</Alert>
-        )}
-        <p className="text-xs text-fg-subtle">
-          One OCO sell order on the exchange for everything held: TP as a limit
-          sell, SL as a stop-limit (sells a little under the stop if needed);
-          when one fills, the other is cancelled.
-          {o.tp != null && " The TP / SL now on the exchange are replaced."}{" "}
-          Sales by hand on the exchange are no longer counted while it works.
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={save.isPending || !(tpN > 0) || !(slN > 0) || !!problem}
-          >
-            {save.isPending
-              ? "Placing…"
-              : o.tp != null
-                ? "Move TP / SL"
-                : "Place TP / SL"}
-          </Button>
+          <div className="flex shrink-0 justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={save.isPending || !!problem}
+            >
+              {save.isPending
+                ? "Placing…"
+                : o.tp != null
+                  ? "Move TP / SL"
+                  : "Place on exchange"}
+            </Button>
+          </div>
         </div>
       </form>
     </Dialog>
