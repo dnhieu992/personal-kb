@@ -64,7 +64,10 @@ function PriceCell({ o, last }: { o: DtOrder; last: number | undefined }) {
       ? ((last - o.filledPrice) / o.filledPrice) * 100
       : null;
   return (
-    <span title="Last price on the exchange, live" className="inline-flex flex-col items-end">
+    <span
+      title="Last price on the exchange, live"
+      className="inline-flex flex-col items-end"
+    >
       <span>{formatPx(last)}</span>
       {move != null && (
         <span className={cx("text-2xs", tone(move))}>{pct(move)}</span>
@@ -191,7 +194,12 @@ const thumb = (color: string) =>
 
 type ExitKind = "tp" | "sl";
 const EXIT = {
-  tp: { name: "Take profit", short: "TP", dot: "bg-success", chip: "tone-green" },
+  tp: {
+    name: "Take profit",
+    short: "TP",
+    dot: "bg-success",
+    chip: "tone-green",
+  },
   sl: { name: "Stop loss", short: "SL", dot: "bg-danger", chip: "tone-red" },
 } as const;
 
@@ -295,7 +303,9 @@ function ExitBlock({
                 tabIndex={-1}
                 disabled={!base}
                 onClick={() => pick(m)}
-                style={{ left: `calc(${f}% + ${THUMB / 2 - (THUMB * f) / 100}px)` }}
+                style={{
+                  left: `calc(${f}% + ${THUMB / 2 - (THUMB * f) / 100}px)`,
+                }}
                 className={cx(
                   "absolute -translate-x-1/2 text-2xs tabular-nums transition-colors hover:text-fg",
                   i === idx && away != null && away >= 0
@@ -582,13 +592,6 @@ export function OrderHistory({
 
   return (
     <div className="space-y-4">
-      <RangePicker
-        value={range}
-        onChange={(r) => {
-          pager.reset();
-          setRange(r);
-        }}
-      />
       <ReportCards
         summary={summary.data}
         prices={prices.data}
@@ -597,30 +600,39 @@ export function OrderHistory({
       {summary.error && (
         <Alert>Could not load the report: {errorMessage(summary.error)}</Alert>
       )}
-      <div
-        className="inline-flex rounded-lg border border-line bg-surface p-0.5"
-        role="group"
-        aria-label="Order status"
-      >
-        {FILTERS.map(([f, label]) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={filter === f}
-            onClick={() => {
-              pager.reset();
-              onFilter(f);
-            }}
-            className={cx(
-              "rounded-md px-3 py-1 text-[13px]",
-              filter === f
-                ? "bg-accent-soft font-medium text-accent-text"
-                : "text-fg-muted hover:text-fg",
-            )}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex rounded-lg border border-line bg-surface p-0.5"
+          role="group"
+          aria-label="Order status"
+        >
+          {FILTERS.map(([f, label]) => (
+            <button
+              key={f}
+              type="button"
+              aria-pressed={filter === f}
+              onClick={() => {
+                pager.reset();
+                onFilter(f);
+              }}
+              className={cx(
+                "rounded-md px-3 py-1 text-[13px]",
+                filter === f
+                  ? "bg-accent-soft font-medium text-accent-text"
+                  : "text-fg-muted hover:text-fg",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <RangePicker
+          value={range}
+          onChange={(r) => {
+            pager.reset();
+            setRange(r);
+          }}
+        />
       </div>
 
       {q.isLoading ? (
@@ -702,7 +714,10 @@ export function OrderHistory({
                   <th className={cx(th, "text-right")}>Size</th>
                   <th className={cx(th, "text-right")}>Filled</th>
                   <th className={cx(th, "text-right")}>TP / SL</th>
-                  <th className={cx(th, "text-right")} title="Live while open; the sale price once closed">
+                  <th
+                    className={cx(th, "text-right")}
+                    title="Live while open; the sale price once closed"
+                  >
                     Price
                   </th>
                   <th className={cx(th, "text-right")}>P&amp;L</th>

@@ -41,33 +41,9 @@ export function RangePicker({
     if (next.from && next.to && Date.parse(next.from) < Date.parse(next.to))
       onChange({ key: "custom", ...next });
   };
+  // custom times sit left of the presets, so the presets keep their place at the row's end
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div
-        className="inline-flex rounded-lg border border-line bg-surface p-0.5"
-        role="group"
-        aria-label="Time range"
-      >
-        {RANGES.map(([k, label, hint]) => (
-          <button
-            key={k}
-            type="button"
-            title={hint}
-            aria-pressed={value.key === k}
-            onClick={() =>
-              onChange(k === "custom" ? { key: "custom", ...draft } : { key: k })
-            }
-            className={cx(
-              "rounded-md px-3 py-1 text-[13px] tabular-nums",
-              value.key === k
-                ? "bg-accent-soft font-medium text-accent-text"
-                : "text-fg-muted hover:text-fg",
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       {value.key === "custom" && (
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-fg-muted">
@@ -101,6 +77,33 @@ export function RangePicker({
           )}
         </div>
       )}
+      <div
+        className="inline-flex rounded-lg border border-line bg-surface p-0.5"
+        role="group"
+        aria-label="Time range"
+      >
+        {RANGES.map(([k, label, hint]) => (
+          <button
+            key={k}
+            type="button"
+            title={hint}
+            aria-pressed={value.key === k}
+            onClick={() =>
+              onChange(
+                k === "custom" ? { key: "custom", ...draft } : { key: k },
+              )
+            }
+            className={cx(
+              "rounded-md px-3 py-1 text-[13px] tabular-nums",
+              value.key === k
+                ? "bg-accent-soft font-medium text-accent-text"
+                : "text-fg-muted hover:text-fg",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -128,7 +131,12 @@ function Card({
   emphasis?: boolean;
 }) {
   return (
-    <div className={cx("card p-4", emphasis && "ring-1 ring-inset ring-line-strong")}>
+    <div
+      className={cx(
+        "card p-4",
+        emphasis && "ring-1 ring-inset ring-line-strong",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <p className="text-[13px] font-medium text-fg-muted">{label}</p>
         {badge}
@@ -168,7 +176,10 @@ export function ReportCards({
       : null;
   const pricing = !!s?.open.length && priced.length < s.open.length;
   const total = s && unreal != null ? s.realisedUsdt + unreal : null;
-  const ret = total != null && s && s.boughtUsdt > 0 ? (total / s.boughtUsdt) * 100 : null;
+  const ret =
+    total != null && s && s.boughtUsdt > 0
+      ? (total / s.boughtUsdt) * 100
+      : null;
   const winRate = s && s.closed ? Math.round((s.wins / s.closed) * 100) : null;
   return (
     <div
@@ -181,7 +192,12 @@ export function ReportCards({
         value={total}
         badge={
           ret != null && (
-            <span className={cx("chip tabular-nums", ret >= 0 ? "tone-green" : "tone-red")}>
+            <span
+              className={cx(
+                "chip tabular-nums",
+                ret >= 0 ? "tone-green" : "tone-red",
+              )}
+            >
               {ret > 0 ? "+" : ""}
               {ret.toFixed(2)}%
             </span>
@@ -200,7 +216,10 @@ export function ReportCards({
         value={s ? s.realisedUsdt : null}
         badge={
           winRate != null && (
-            <span className="chip tone-gray tabular-nums" title="Sold with a profit">
+            <span
+              className="chip tone-gray tabular-nums"
+              title="Sold with a profit"
+            >
               {winRate}% win
             </span>
           )
