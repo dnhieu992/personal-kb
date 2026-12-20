@@ -69,24 +69,31 @@ export function RangePicker({
         ))}
       </div>
       {value.key === "custom" && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Input
-            type="datetime-local"
-            aria-label="From"
-            className="h-8 w-auto"
-            max={draft.to || undefined}
-            value={draft.from}
-            onChange={(e) => edit("from", e.target.value)}
-          />
-          <span className="text-fg-subtle">→</span>
-          <Input
-            type="datetime-local"
-            aria-label="To"
-            className="h-8 w-auto"
-            min={draft.from || undefined}
-            value={draft.to}
-            onChange={(e) => edit("to", e.target.value)}
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-fg-muted">
+            From
+            <span className="w-[13.5rem]">
+              <Input
+                type="datetime-local"
+                className="h-8 text-[13px] tabular-nums"
+                max={draft.to || undefined}
+                value={draft.from}
+                onChange={(e) => edit("from", e.target.value)}
+              />
+            </span>
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-fg-muted">
+            to
+            <span className="w-[13.5rem]">
+              <Input
+                type="datetime-local"
+                className="h-8 text-[13px] tabular-nums"
+                min={draft.from || undefined}
+                value={draft.to}
+                onChange={(e) => edit("to", e.target.value)}
+              />
+            </span>
+          </label>
           {bad && (
             <span className="text-xs text-danger-text">
               From must be before to
