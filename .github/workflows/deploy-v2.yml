@@ -67,6 +67,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+      - name: Free disk (drop app images no container uses)
+        # Each deploy pulls ~2G of new tags and `image prune` keeps tagged ones, so the 38G disk filled up.
+        # Keeps whatever is running now (the rollback target until the new tag is up).
+        run: |
+          inuse=$(docker ps -a --format '{{.Image}}')
+          docker images --format '{{.Repository}}:{{.Tag}}' | grep 'personal-kb-v2-' | grep -vxF "$inuse" | xargs -r docker rmi || true
+          docker image prune -f
+          docker builder prune -af
       - name: Pull, migrate, restart
         env:
           TAG: ${{ github.sha }}
