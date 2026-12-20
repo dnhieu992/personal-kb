@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtPricesQuery, unrealisedPnl } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtPricesQuery, unrealisedPnl } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -59,6 +59,12 @@ describe('day trading contracts', () => {
     expect(DtAgentSignalQuery.parse({}).state).toBe('all');
     expect(DtAgentSignalQuery.parse({ state: 'to_grade', limit: '100' })).toMatchObject({ state: 'to_grade', limit: 100 });
     expect(DtAgentSignalQuery.safeParse({ state: 'open' }).success).toBe(false);
+  });
+
+  it('signals filter: all by default, or ordering', () => {
+    expect(DtSignalQuery.parse({}).filter).toBe('all');
+    expect(DtSignalQuery.parse({ filter: 'ordering' }).filter).toBe('ordering');
+    expect(DtSignalQuery.safeParse({ filter: 'open' }).success).toBe(false);
   });
 
   it('TP / SL: either or both (null removes one); both need the stop below the take profit', () => {

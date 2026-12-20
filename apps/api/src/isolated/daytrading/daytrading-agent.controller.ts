@@ -65,7 +65,7 @@ export class DaytradingAgentController {
   @Get('orders')
   @AgentRoute('daytrading:read')
   orderList(@Query(new ZodPipe(DtOrderQuery)) q: DtOrderQuery) {
-    return this.orders.list(q);
+    return this.orders.list(q, false);
   }
 
   @Get('setup')

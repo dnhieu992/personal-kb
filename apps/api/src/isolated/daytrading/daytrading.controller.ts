@@ -10,6 +10,7 @@ import {
   DtPlaceOrder,
   DtPricesQuery,
   DtSetExits,
+  DtSignalQuery,
   DtSymbol,
   DtWatchAdd,
   DtWatchSet,
@@ -43,7 +44,7 @@ export class DaytradingController {
   // ---- signals ----
 
   @Get('signals')
-  signalList(@Query(new ZodPipe(DtPageQuery)) q: DtPageQuery) {
+  signalList(@Query(new ZodPipe(DtSignalQuery)) q: DtSignalQuery) {
     return this.signals.list(q);
   }
 

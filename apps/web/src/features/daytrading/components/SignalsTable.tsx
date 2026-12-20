@@ -1,8 +1,19 @@
 import type { DtSignal } from "@pkb/contracts";
 import { useState } from "react";
+import { errorMessage } from "@/shared/http";
+import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
 import { Button, cx } from "@/shared/ui/primitives";
-import { coin, formatPx, formatR, vnTime } from "../api";
+import { toast } from "@/shared/ui/toast";
+import {
+  coin,
+  dtApi,
+  formatPx,
+  formatR,
+  usdt,
+  useDtMutation,
+  vnTime,
+} from "../api";
 import { Chip } from "./Chip";
 import {
   ChartDialog,
@@ -31,6 +42,98 @@ const day = (iso: string) => vnTime(iso).slice(0, 5);
 const live = (s: DtSignal) => Date.parse(s.validTo) > Date.now();
 const result = (s: DtSignal) => s.outcome ?? (live(s) ? "live" : "ended");
 
+const ENDED: Record<string, string> = {
+  cancelled: "Order cancelled",
+  expired: "Order expired",
+  rejected: "Order rejected",
+};
+
+/** A buy waiting (on the book) or a position held / sold: Order history follows the position from its fill. */
+const waiting = (s: DtSignal) => s.order?.status === "pending";
+const held = (s: DtSignal) => s.order?.status === "open";
+
+/**
+ * The signal's latest order: Ordering (its limit, waiting to fill), Bought (held now, or sold; see Order history), or
+ * how an unfilled one ended.
+ */
+function OrderCell({ s }: { s: DtSignal }) {
+  const o = s.order;
+  if (!o) return <span className="text-fg-subtle">—</span>;
+  if (o.status === "pending")
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 whitespace-nowrap"
+        title={`Limit buy at ${formatPx(o.price)} for ${usdt(o.sizeUsdt)}, waiting to fill on the exchange${o.error ? ` · ${o.error}` : ""}`}
+      >
+        <span className="chip tone-sky">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+          Ordering
+        </span>
+        <span className="text-xs tabular-nums text-fg-muted">
+          @ {formatPx(o.price)}
+        </span>
+      </span>
+    );
+  if (o.filled)
+    return (
+      <span
+        className={cx("chip", o.status === "open" ? "tone-violet" : "tone-gray")}
+        title="See the Order history tab"
+      >
+        {o.status === "open" ? "Bought · held" : "Bought · sold"}
+      </span>
+    );
+  return (
+    <span className="text-xs text-fg-subtle" title={o.error ?? undefined}>
+      {ENDED[o.closeReason ?? ""] ?? "Order ended"}
+    </span>
+  );
+}
+
+/** Asks before cancelling a waiting limit buy (anything already bought sells at market). */
+function CancelOrderDialog({ s, onClose }: { s: DtSignal; onClose: () => void }) {
+  const close = useDtMutation(dtApi.close);
+  const o = s.order!;
+  return (
+    <Dialog open onClose={onClose}>
+      <div className="space-y-3 p-5">
+        <h2 className="pr-8 text-base font-semibold">
+          Cancel the {coin(s.symbol)} limit buy?
+        </h2>
+        <p className="text-sm text-fg-muted">
+          The limit buy at {formatPx(o.price)} ({usdt(o.sizeUsdt)}) is cancelled
+          on the exchange. If part of it has already filled, that part is sold
+          at market.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Keep it
+          </Button>
+          <Button
+            variant="danger"
+            disabled={close.isPending}
+            onClick={() =>
+              close.mutate(o.id, {
+                onSuccess: (r) => {
+                  toast(
+                    r.closeReason === "cancelled"
+                      ? "Limit buy cancelled"
+                      : `Closed: ${r.pnlUsdt != null ? usdt(r.pnlUsdt) : "done"}`,
+                  );
+                  onClose();
+                },
+                onError: (e) => toast(errorMessage(e), "error"),
+              })
+            }
+          >
+            Cancel order
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 function IconButton({
   icon,
   label,
@@ -56,7 +159,7 @@ function IconButton({
 /** Setups (the agent's, or made by hand): a row each; chart, note and "Order" open dialogs. */
 export function SignalsTable({ signals }: { signals: DtSignal[] }) {
   const [open, setOpen] = useState<{
-    kind: "chart" | "note" | "order";
+    kind: "chart" | "note" | "order" | "cancel";
     s: DtSignal;
   } | null>(null);
   const actions = (s: DtSignal) => (
@@ -71,15 +174,33 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
         label={`Note for ${coin(s.symbol)}`}
         onClick={() => setOpen({ kind: "note", s })}
       />
-      <span title={live(s) ? "Place a real limit buy" : "This setup has ended"}>
+      {waiting(s) ? (
         <Button
           size="sm"
-          disabled={!live(s)}
-          onClick={() => setOpen({ kind: "order", s })}
+          onClick={() => setOpen({ kind: "cancel", s })}
+          title="Cancel the limit buy on the exchange"
         >
-          Order
+          Cancel
         </Button>
-      </span>
+      ) : (
+        <span
+          title={
+            held(s)
+              ? "Bought: follow it in the Order history tab"
+              : live(s)
+                ? "Place a real limit buy"
+                : "This setup has ended"
+          }
+        >
+          <Button
+            size="sm"
+            disabled={!live(s) || held(s)}
+            onClick={() => setOpen({ kind: "order", s })}
+          >
+            Order
+          </Button>
+        </span>
+      )}
     </span>
   );
   const source = (s: DtSignal) =>
@@ -131,8 +252,11 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
                 <dd className="tabular-nums">{s.rr.toFixed(2)}</dd>
               </div>
             </dl>
-            <div className="mt-2 flex items-center justify-between">
-              <Chip map={CONFIDENCE} k={s.confidence} />
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <Chip map={CONFIDENCE} k={s.confidence} />
+                {s.order && <OrderCell s={s} />}
+              </span>
               {actions(s)}
             </div>
           </div>
@@ -151,6 +275,7 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
               <th className={cx(th, "text-right")}>R:R</th>
               <th className={th}>Confidence</th>
               <th className={th}>Result</th>
+              <th className={th}>Order</th>
               <th className={th}>
                 <span className="sr-only">Actions</span>
               </th>
@@ -189,6 +314,9 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
                     </span>
                   )}
                 </td>
+                <td className="px-4 py-3">
+                  <OrderCell s={s} />
+                </td>
                 <td className="whitespace-nowrap px-2 py-2 text-right">
                   {actions(s)}
                 </td>
@@ -205,6 +333,9 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
       )}
       {open?.kind === "order" && (
         <PlaceOrderDialog signal={open.s} onClose={() => setOpen(null)} />
+      )}
+      {open?.kind === "cancel" && open.s.order && (
+        <CancelOrderDialog s={open.s} onClose={() => setOpen(null)} />
       )}
     </>
   );

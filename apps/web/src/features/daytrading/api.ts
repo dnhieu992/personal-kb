@@ -29,12 +29,14 @@ import { http } from "@/shared/http";
 
 export const PAGE_SIZE = 20;
 export type OrderFilter = "all" | "open" | "closed";
+export type SignalFilter = "all" | "ordering";
 
 export const dtApi = {
   overview: () => http.get<DtOverview>("/daytrading/overview"),
-  signals: (cursor?: string) =>
+  signals: (filter: SignalFilter, cursor?: string) =>
     http.get<Page<DtSignal>>("/daytrading/signals", {
       limit: PAGE_SIZE,
+      filter,
       ...(cursor ? { cursor } : {}),
     }),
   signal: (id: string) => http.get<DtSignalDetail>(`/daytrading/signals/${id}`),
@@ -84,8 +86,8 @@ export const dtApi = {
 export const dtKeys = {
   all: ["daytrading"] as const,
   overview: () => ["daytrading", "overview"] as const,
-  signals: (cursor?: string) =>
-    ["daytrading", "signals", cursor ?? ""] as const,
+  signals: (filter: SignalFilter, cursor?: string) =>
+    ["daytrading", "signals", filter, cursor ?? ""] as const,
   signal: (id: string) => ["daytrading", "signal", id] as const,
   orders: (status: OrderFilter, cursor?: string) =>
     ["daytrading", "orders", status, cursor ?? ""] as const,
@@ -145,11 +147,13 @@ export function useCursorPager() {
   };
 }
 
-export const useDtSignals = (cursor?: string) =>
+export const useDtSignals = (filter: SignalFilter, cursor?: string) =>
   useQuery({
-    queryKey: dtKeys.signals(cursor),
-    queryFn: () => dtApi.signals(cursor),
+    queryKey: dtKeys.signals(filter, cursor),
+    queryFn: () => dtApi.signals(filter, cursor),
     placeholderData: keepPreviousData,
+    // a waiting buy fills on the exchange: the minute sync moves it to the order history
+    refetchInterval: 30_000,
   });
 export const useDtOrders = (status: OrderFilter, cursor?: string) =>
   useQuery({

@@ -602,12 +602,12 @@ export function OrderHistory({
           icon="wallet"
           title={
             filter === "all"
-              ? "No real orders yet"
+              ? "No positions yet"
               : filter === "open"
-                ? "No open orders"
-                : "No closed orders"
+                ? "No open positions"
+                : "No closed positions"
           }
-          description="Place one with Order on a signal (or ask the agent to); orders placed on the exchange by hand show up here too. Everything syncs with the exchange every minute."
+          description="A position shows up here once its buy fills; limit buys still waiting are under Signals → Ordering. Buys placed on the exchange by hand show up here too once filled. Everything syncs with the exchange every minute."
         />
       ) : (
         <>

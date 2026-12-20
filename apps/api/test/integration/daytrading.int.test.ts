@@ -211,7 +211,7 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
   it('stores agent signals with their run, net R:R, sorted chart and analysis; the list leaves the chart out', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
     expect(s).toMatchObject({ source: 'agent', risk: 'medium', confidence: 'medium', chartCandles: 2, rr: expect.closeTo(1.727, 3) });
-    const page = await signals.list({ limit: 20 });
+    const page = await signals.list({ limit: 20, filter: 'all' });
     expect(page.items.map((x) => x.id)).toEqual([s.id]);
     expect(page.items[0]).not.toHaveProperty('chart');
     const d = await signals.detail(s.id);
@@ -225,14 +225,14 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     const first = (await signals.submit(agentSignals(), morning)).signals[0];
     const second = await signals.submit(agentSignals({ entry: 99 }), new Date('2026-12-19T07:57:00Z'));
     expect(second).toMatchObject({ replaced: 1, kept: [] });
-    let all = (await signals.list({ limit: 20 })).items;
+    let all = (await signals.list({ limit: 20, filter: 'all' })).items;
     expect(all.map((x) => [x.id, x.entry])).toEqual([[second.signals[0].id, 99]]);
     expect(all.some((x) => x.id === first.id)).toBe(false);
 
     // a new Vietnam day (00:30 on the 20th = 17:30Z on the 19th) keeps yesterday's
     const nextDay = await signals.submit(agentSignals({ entry: 98.5 }), new Date('2026-12-19T17:30:00Z'));
     expect(nextDay.replaced).toBe(0);
-    expect((await signals.list({ limit: 20 })).items).toHaveLength(2);
+    expect((await signals.list({ limit: 20, filter: 'all' })).items).toHaveLength(2);
 
     // an order on today's signal: a later one that day is dropped, other coins still go in
     await orders.place({ signalId: nextDay.signals[0].id, sizeUsdt: 50 });
@@ -242,7 +242,7 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     );
     expect(later).toMatchObject({ replaced: 0, kept: ['ETHUSDT'] });
     expect(later.signals.map((x) => x.symbol)).toEqual(['SOLUSDT']);
-    all = (await signals.list({ limit: 20 })).items;
+    all = (await signals.list({ limit: 20, filter: 'all' })).items;
     expect(all.filter((x) => x.symbol === 'ETHUSDT').map((x) => x.entry).sort()).toEqual([98.5, 99]);
   });
 
@@ -285,8 +285,14 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     const o = await orders.place({ signalId: s.id });
     expect(o).toMatchObject({ status: 'pending', price: 100, qty: 0.5, exchangeOrderId: '1' });
     expect(await orders.sync()).toBe(0);
+    // waiting to fill: on its signal (Signals → Ordering), not in the order history
+    expect((await signals.list({ limit: 20, filter: 'ordering' })).items).toMatchObject([{ id: s.id, order: { id: o.id, status: 'pending', price: 100, filled: false } }]);
+    expect((await orders.list({ limit: 20, status: 'all' })).items).toHaveLength(0);
     ex.fill('1');
     await orders.sync();
+    expect((await signals.list({ limit: 20, filter: 'ordering' })).items).toHaveLength(0);
+    expect((await signals.list({ limit: 20, filter: 'all' })).items[0].order).toMatchObject({ status: 'open', filled: true });
+    expect((await orders.list({ limit: 20, status: 'open' })).items.map((x) => x.id)).toEqual([o.id]);
     let row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
     expect(row).toMatchObject({ status: 'open', filledQty: 0.5, filledPrice: 100, sellQty: 0.4995 });
     expect(ex.calls).toContain('oco 0.4995 tp 104 stop 98/97.51');

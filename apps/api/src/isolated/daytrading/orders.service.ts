@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtPlaceOrder, DtPrices, DtSetExits, Page } from '@pkb/contracts';
-import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
+import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Not, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
@@ -20,7 +20,8 @@ export const DT_IMPORT_FROM = Symbol('DT_IMPORT_FROM');
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const LIVE = ['pending', 'open'] as const;
-const ORDER_STATUS = { open: In([...LIVE]), closed: 'closed' as const };
+const ORDER_STATUS = { open: 'open' as const, closed: 'closed' as const };
+const AGENT_STATUS = { open: In([...LIVE]), closed: 'closed' as const };
 const base = (symbol: string) => symbol.replace(/USDT$/, '');
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -80,9 +81,14 @@ export class OrdersService {
     return f;
   }
 
-  async list(q: DtOrderQuery): Promise<Page<DtOrder>> {
+  /**
+   * Newest first. positionsOnly (the page's order history): bought ones only, a buy waiting to fill (or one that never
+   * did) is shown on its signal instead; otherwise (the agent) every order, open = waiting or held.
+   */
+  async list(q: DtOrderQuery, positionsOnly = true): Promise<Page<DtOrder>> {
     const where: FindOptionsWhere<DtOrderEntity> = {
-      ...(q.status !== 'all' ? { status: ORDER_STATUS[q.status] } : {}),
+      ...(positionsOnly ? { filledAt: Not(IsNull()) } : {}),
+      ...(q.status !== 'all' ? { status: positionsOnly ? ORDER_STATUS[q.status] : AGENT_STATUS[q.status] } : {}),
       ...(q.cursor ? { id: LessThan(q.cursor) } : {}),
     };
     return page(await this.orders.find({ where, order: { id: 'DESC' }, take: q.limit + 1 }), q.limit, toOrder);

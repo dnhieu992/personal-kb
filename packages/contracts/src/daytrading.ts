@@ -123,7 +123,11 @@ export type DtOrderCloseReason = (typeof DT_ORDER_CLOSE_REASONS)[number];
 export const DT_ORDER_SOURCES = ['app', 'exchange'] as const;
 export type DtOrderSource = (typeof DT_ORDER_SOURCES)[number];
 
-/** open = pending or open (still live on the exchange) · closed · all */
+/** Signals: all, or ordering = with a limit buy waiting to fill. */
+export const DtSignalQuery = DtPageQuery.extend({ filter: z.enum(['all', 'ordering']).default('all') });
+export type DtSignalQuery = z.infer<typeof DtSignalQuery>;
+
+/** Order history holds positions only (bought): open = held now · closed = sold · all. Buys waiting are on Signals. */
 export const DtOrderQuery = DtPageQuery.extend({ status: z.enum(['all', 'open', 'closed']).default('all') });
 export type DtOrderQuery = z.infer<typeof DtOrderQuery>;
 
@@ -234,6 +238,21 @@ export interface DtSignal {
   createdAt: string;
   /** how many 30m candles the chart holds */
   chartCandles: number;
+  /** the latest real order for it (null when none, and on writes) */
+  order: DtSignalOrder | null;
+}
+
+/** What a signal's order is doing, for the Signals tab: waiting to fill (cancel it there), bought, or ended unfilled. */
+export interface DtSignalOrder {
+  id: string;
+  status: DtOrderStatus;
+  /** limit price */
+  price: number;
+  sizeUsdt: number;
+  /** bought (any of it) */
+  filled: boolean;
+  closeReason: DtOrderCloseReason | null;
+  error: string | null;
 }
 
 /** A signal with its 30m chart and what the agent's analysis saw. */

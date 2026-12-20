@@ -8,6 +8,8 @@ import {
   type DtCandle,
   type DtManualSignal,
   type DtPageQuery,
+  type DtSignalOrder,
+  type DtSignalQuery,
   type DtSignal,
   type DtSignalDetail,
   type DtSignalResult,
@@ -191,10 +193,27 @@ export class SignalsService {
     return toSignal(row);
   }
 
-  /** Newest first, keyset-paged (the chart and analysis are left out of the list). */
-  async list(q: DtPageQuery): Promise<Page<DtSignal>> {
-    const rows = await this.signals.find({ where: q.cursor ? { id: LessThan(q.cursor) } : {}, order: { id: 'DESC' }, take: q.limit + 1 });
-    return page(rows, q.limit, toSignal);
+  /**
+   * Newest first, keyset-paged (the chart and analysis are left out of the list), each with its latest order;
+   * ordering = only those with a limit buy waiting to fill.
+   */
+  async list(q: DtSignalQuery): Promise<Page<DtSignal>> {
+    const qb = this.signals.createQueryBuilder('s').orderBy('s.id', 'DESC').take(q.limit + 1);
+    if (q.cursor) qb.andWhere('s.id < :cursor', { cursor: q.cursor });
+    if (q.filter === 'ordering') qb.andWhere("s.id IN (SELECT o.signalId FROM dt_order o WHERE o.status = 'pending')");
+    const rows = await qb.getMany();
+    const orders = rows.length
+      ? ((await this.db.query(
+          'SELECT id, signalId, status, price, sizeUsdt, filledAt, closeReason, error FROM dt_order WHERE signalId IN (?) ORDER BY id DESC',
+          [rows.map((r) => r.id)],
+        )) as { id: string; signalId: string; status: DtSignalOrder['status']; price: string; sizeUsdt: string; filledAt: Date | null; closeReason: DtSignalOrder['closeReason']; error: string | null }[])
+      : [];
+    const latest = new Map<string, DtSignalOrder>();
+    for (const o of orders) {
+      if (latest.has(o.signalId)) continue;
+      latest.set(o.signalId, { id: o.id, status: o.status, price: Number(o.price), sizeUsdt: Number(o.sizeUsdt), filled: o.filledAt !== null, closeReason: o.closeReason, error: o.error });
+    }
+    return page(rows, q.limit, (r) => ({ ...toSignal(r), order: latest.get(r.id) ?? null }));
   }
 
   /**

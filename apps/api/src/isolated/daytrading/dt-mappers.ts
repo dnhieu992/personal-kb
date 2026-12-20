@@ -31,6 +31,7 @@ export const toSignal = (s: DtSignalEntity): DtSignal => ({
   gradedAt: iso(s.gradedAt),
   createdAt: s.createdAt.toISOString(),
   chartCandles: s.chartCandles,
+  order: null,
 });
 
 export const toSignalDetail = (s: DtSignalEntity): DtSignalDetail => ({ ...toSignal(s), analysis: (s.analysis ?? {}) as Record<string, unknown>, chart: s.chart ?? [] });

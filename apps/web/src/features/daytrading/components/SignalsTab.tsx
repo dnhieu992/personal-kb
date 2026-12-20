@@ -1,20 +1,67 @@
+import { useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Alert, EmptyState, Loading } from "@/shared/ui/kit";
-import { useCursorPager, useDtSignals } from "../api";
+import { cx } from "@/shared/ui/primitives";
+import { type SignalFilter, useCursorPager, useDtSignals } from "../api";
 import { Pager } from "./Pager";
 import { SignalsTable } from "./SignalsTable";
 
-/** Every signal the agent has handed in, newest first, page by page. */
+const FILTERS: [SignalFilter, string, string][] = [
+  ["all", "All", "Every setup, newest first"],
+  ["ordering", "Ordering", "Setups with a limit buy waiting to fill on the exchange"],
+];
+
+/** Every signal the agent has handed in, newest first, page by page; Ordering = those with a limit buy waiting. */
 export function SignalsTab({ empty }: { empty: React.ReactNode }) {
   const pager = useCursorPager();
-  const q = useDtSignals(pager.cursor);
-  if (q.isLoading) return <Loading />;
-  if (q.error)
-    return <Alert>Could not load signals: {errorMessage(q.error)}</Alert>;
-  if (!q.data?.items.length && pager.page === 1) return <>{empty}</>;
+  const [filter, setFilter] = useState<SignalFilter>("all");
+  const q = useDtSignals(filter, pager.cursor);
+  const rows = q.data?.items ?? [];
   return (
     <div className="space-y-4">
-      <SignalsTable signals={q.data?.items ?? []} />
+      <div
+        className="inline-flex rounded-lg border border-line bg-surface p-0.5"
+        role="group"
+        aria-label="Signals filter"
+      >
+        {FILTERS.map(([f, label, hint]) => (
+          <button
+            key={f}
+            type="button"
+            title={hint}
+            aria-pressed={filter === f}
+            onClick={() => {
+              pager.reset();
+              setFilter(f);
+            }}
+            className={cx(
+              "rounded-md px-3 py-1 text-[13px]",
+              filter === f
+                ? "bg-accent-soft font-medium text-accent-text"
+                : "text-fg-muted hover:text-fg",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {q.isLoading ? (
+        <Loading />
+      ) : q.error ? (
+        <Alert>Could not load signals: {errorMessage(q.error)}</Alert>
+      ) : !rows.length && pager.page === 1 ? (
+        filter === "all" ? (
+          empty
+        ) : (
+          <EmptyState
+            icon="wallet"
+            title="No limit buys waiting"
+            description="Press Order on a setup to place one; it stays here until it fills, then moves to the order history."
+          />
+        )
+      ) : (
+        <SignalsTable signals={rows} />
+      )}
       <Pager
         page={pager.page}
         hasPrev={pager.hasPrev}
