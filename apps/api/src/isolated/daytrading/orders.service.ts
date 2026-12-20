@@ -24,6 +24,7 @@ const ORDER_STATUS = { open: In([...LIVE]), closed: 'closed' as const };
 const base = (symbol: string) => symbol.replace(/USDT$/, '');
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+const fmtQty = (n: number) => Number(n.toPrecision(10)).toString();
 /** last prices are read from the exchange at most this often, whoever asks */
 const PRICE_TTL = 2_000;
 const addId = (ids: string | null, id: string) => (ids ? (ids.split(',').includes(id) ? ids : `${ids},${id}`) : id);
@@ -43,6 +44,8 @@ export class OrdersService {
   private readonly filterCache = new Map<string, Filters>();
   /** end of the last window of exchange orders read for hand orders (null until the first read) */
   private scannedTo: number | null = null;
+  /** ms between balance reads while coins freed by a cancel still show as locked */
+  freeWaitMs = 750;
   private priceCache: { at: number; map: Promise<Record<string, number>> } | null = null;
 
   constructor(
@@ -229,8 +232,9 @@ export class OrdersService {
           }
         } else {
           const hit = await this.cancelExits(ex, o);
-          if (hit) await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
-          else await this.sellAtMarket(ex, o);
+          // a TP / SL that sold (part of) it before the cancel counts first; the rest sells at market
+          const done = hit ? await this.addExitFill(ex, o, hit) : false;
+          if (!done) await this.sellAtMarket(ex, o);
         }
       } catch (e) {
         await this.orders.update({ id }, { error: msg(e) });
@@ -459,11 +463,39 @@ export class OrdersService {
     return hit;
   }
 
+  /** A cancelled TP / SL that had sold some or all: added as a sale; true when that closed the position. */
+  private async addExitFill(ex: TradeExchange, o: DtOrderEntity, leg: ExOrder): Promise<boolean> {
+    const fees = await ex.fees(o.symbol, leg.orderId);
+    const f = await this.filters(o.symbol);
+    const r = addSale(o, { qty: leg.executedQty, quote: leg.quoteQty, fee: fees.quote }, f, false);
+    const patch = { soldQty: r.soldQty, sellQuote: r.sellQuote, sellQuoteFee: r.sellQuoteFee, exitPrice: r.exitPrice, exitOrderIds: addId(o.exitOrderIds, leg.orderId) };
+    if (r.done) {
+      await this.finish(o, { ...patch, closeReason: isStopLeg(leg.type) ? 'sl' : 'tp', pnlUsdt: r.pnlUsdt, closedAt: new Date(leg.updateTime || Date.now()) });
+      return true;
+    }
+    Object.assign(o, patch);
+    await this.orders.update({ id: o.id }, patch);
+    return false;
+  }
+
+  /**
+   * Sells what is still held at market. Coins just freed by a cancel may show as locked for a moment: it waits a
+   * little for them, and refuses (rather than closing the row) while they are still locked.
+   */
   private async sellAtMarket(ex: TradeExchange, o: DtOrderEntity) {
     const f = await this.filters(o.symbol);
-    const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
-    const qty = floorToStep(Math.min((o.sellQty ?? 0) - (o.soldQty ?? 0), free), f.stepSize);
-    if (qty < f.minQty || qty <= 0) return this.finish(o, { closeReason: 'manual', error: 'Nothing left to sell.' });
+    const coin = base(o.symbol);
+    const want = (o.sellQty ?? 0) - (o.soldQty ?? 0);
+    let bal = (await ex.balances())[coin] ?? { free: 0, locked: 0 };
+    for (let i = 0; i < 4 && bal.free < want - f.stepSize && bal.locked > 0; i++) {
+      await new Promise((r) => setTimeout(r, this.freeWaitMs));
+      bal = (await ex.balances())[coin] ?? { free: 0, locked: 0 };
+    }
+    const qty = floorToStep(Math.min(want, bal.free), f.stepSize);
+    if (qty < f.minQty || qty <= 0) {
+      if (bal.locked > 0) throw new Error(`${fmtQty(bal.locked)} ${coin} is locked by an order on the exchange; cancel that order there, then close again.`);
+      return this.finish(o, { closeReason: 'manual', error: 'Nothing left to sell.' });
+    }
     const sale = await ex.marketSell(o.symbol, qty);
     await this.finishWithSale(ex, o, sale, 'manual');
   }

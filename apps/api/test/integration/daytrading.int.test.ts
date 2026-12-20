@@ -459,6 +459,37 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect(await orders.sync()).toBe(0); // the stop's sale is not a hand sale
   });
 
+  it('closing with a lone TP that sold part first: that part counts as TP, the rest sells at market; locked coins refuse', async () => {
+    const repo = db.ds.getRepository(DtOrderEntity);
+    const id = ex.hand('BUY', 0.2, 100);
+    await orders.sync();
+    const row = await repo.findOneByOrFail({ exchangeOrderId: id });
+    await orders.setExits(row.id, { tp: 110 });
+    const tp = ex.orders.get((await repo.findOneByOrFail({ id: row.id })).exitOrderId!)!;
+    Object.assign(tp, { status: 'PARTIALLY_FILLED', executedQty: 0.05, quoteQty: 5.5 });
+    ex.coin -= 0.05;
+    (ex as unknown as { cancel: (s: string, x: string) => Promise<unknown> }).cancel = async (_s, x) => {
+      ex.calls.push(`cancel ${x}`);
+      ex.orders.get(x)!.status = 'CANCELED';
+      return {};
+    };
+    const closed = await orders.close(row.id);
+    expect(closed).toMatchObject({ status: 'closed', closeReason: 'manual', soldQty: 0.1998 });
+    expect(ex.calls.at(-1)).toBe('sell 0.1498');
+    expect(closed.pnlUsdt).toBeCloseTo(5.5 + 0.1498 * 99 - 20 - 0.0055 - 0.1498 * 99 * 0.001, 6);
+
+    // coins still locked by an order the app does not know: refused, the row stays open
+    const id2 = ex.hand('BUY', 0.2, 100);
+    await orders.sync();
+    const row2 = await repo.findOneByOrFail({ exchangeOrderId: id2 });
+    orders.freeWaitMs = 1;
+    const locked = ex.coin;
+    ex.coin = 0;
+    ex.balances = async () => ({ USDT: { free: 1000, locked: 0 }, ETH: { free: 0, locked: locked } });
+    await expect(orders.close(row2.id)).rejects.toThrow(/locked by an order on the exchange/);
+    expect(await repo.findOneByOrFail({ id: row2.id })).toMatchObject({ status: 'open' });
+  });
+
   it('a lone TP cancelled on the exchange is removed; SL alone, then none, cancels what works', async () => {
     const repo = db.ds.getRepository(DtOrderEntity);
     const id = ex.hand('BUY', 0.2, 100);
