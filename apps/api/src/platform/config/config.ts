@@ -53,7 +53,7 @@ export const Env = z
     // Sync real orders with the exchange (fills, TP/SL, expiry): every minute at :15; empty = off.
     DAYTRADING_SYNC_CRON: z.string().default('15 * * * * *'),
     // Record each coin's daily swing (up to the high / down to the low from the open) for the UTC day just closed,
-    // in UTC: at 00:00:30 every day; empty = off. Missed days are caught up (30 at most), also at start.
+    // in UTC: at 00:00:30 every day; empty = off. Missed days are caught up (90 back at most), also at start.
     DAYTRADING_PRICE_DAY_CRON: z.string().default('30 0 0 * * *'),
     // Orders placed on the exchange by hand from this time on (ISO) are synced into the order history by the same
     // sync; earlier orders and coins held from before are never taken in. Empty = off.

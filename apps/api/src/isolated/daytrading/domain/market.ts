@@ -33,9 +33,12 @@ export function swing(c: { open: number; high: number; low: number }): { upPct: 
   return { upPct: Math.max(0, round(((c.high - c.open) / c.open) * 100)), downPct: Math.min(0, round(((c.low - c.open) / c.open) * 100)) };
 }
 
-/** The first day to record for a coin: the day after its last one, at most `maxDays` back from today. */
-export function firstMissing(lastDay: string | null, today: number, maxDays: number): number {
+/**
+ * The first day to record for a coin, at most `maxDays` back from today: the day after its last one, or the whole
+ * window again when what it has starts later than that (none yet, or the window was widened).
+ */
+export function firstMissing(have: { first: string; last: string } | null, today: number, maxDays: number): number {
   const floor = today - maxDays * DAY;
-  if (!lastDay) return floor;
-  return Math.max(floor, Date.parse(`${lastDay}T00:00:00Z`) + DAY);
+  if (!have || Date.parse(`${have.first}T00:00:00Z`) > floor) return floor;
+  return Math.max(floor, Date.parse(`${have.last}T00:00:00Z`) + DAY);
 }

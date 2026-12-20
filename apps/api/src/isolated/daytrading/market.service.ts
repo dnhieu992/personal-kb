@@ -11,8 +11,8 @@ import { GLOBAL } from './size-setup.service';
 
 /** Stats are read from Binance at most this often for the same coins. */
 const STATS_TTL = 5 * 60_000;
-/** Daily swings caught up at most this many days back. */
-export const PRICE_DAYS_BACK = 30;
+/** Days kept back to: the 90d column's span (older days stay once written). */
+export const PRICE_DAYS_BACK = 90;
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -61,7 +61,7 @@ export class MarketService {
   }
 
   /**
-   * Records the daily swing of every coin of the list for each closed UTC day it lacks (at most 30 back), from
+   * Records the daily swing of every coin of the list for each closed UTC day it lacks (at most 90 back), from
    * Binance's daily candles. Idempotent; a coin that fails is skipped until the next run. Returns the days written.
    */
   async recordDays(now = Date.now()): Promise<number> {
@@ -69,8 +69,13 @@ export class MarketService {
     let written = 0;
     for (const symbol of await this.symbols()) {
       try {
-        const last = await this.days.findOne({ select: ['day'], where: { symbol }, order: { day: 'DESC' } });
-        const from = firstMissing(last?.day ?? null, today, PRICE_DAYS_BACK);
+        const have = (await this.days
+          .createQueryBuilder('d')
+          .select('MIN(d.day)', 'first')
+          .addSelect('MAX(d.day)', 'last')
+          .where('d.symbol = :symbol', { symbol })
+          .getRawOne()) as { first: string | null; last: string | null } | undefined;
+        const from = firstMissing(have?.first && have.last ? { first: have.first, last: have.last } : null, today, PRICE_DAYS_BACK);
         if (from >= today) continue;
         const rows = (await this.binance.range(symbol, '1d', from, today))
           .map((c) => ({ c, s: swing(c) }))

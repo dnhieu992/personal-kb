@@ -7,7 +7,7 @@ const px = { type: 'decimal', precision: 30, scale: 12, transformer: decimal } a
 /**
  * One UTC day of a coin from Binance's daily candle: open, high, low, close, and how far it moved from the open, up to
  * the high and down to the low (%). One row per coin per day, written at 00:00 UTC for the day just closed (missed
- * days caught up, at most 30 back).
+ * days caught up, at most 90 back).
  */
 @Entity('dt_price_day')
 export class DtPriceDayEntity {

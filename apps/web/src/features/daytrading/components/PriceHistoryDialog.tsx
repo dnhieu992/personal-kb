@@ -7,8 +7,10 @@ import { Button, cx } from "@/shared/ui/primitives";
 import { coin, formatPx, useDtPriceDays } from "../api";
 import { Stat } from "./Stat";
 
-/** Days asked for: what the 90d column covers (30 are kept so far; more pile up a day at a time). */
+/** Days asked for: what the 90d column covers. */
 const DAYS = 90;
+/** Drops counted in the summary: days whose low fell more than this % below their open. */
+const DROPS = [5, 10, 15, 20];
 
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 const closePct = (d: DtPriceDay) => ((d.close - d.open) / d.open) * 100;
@@ -124,7 +126,8 @@ function PxPct({ px, p }: { px: number; p: number }) {
 
 /**
  * A coin's daily history, newest first: each UTC day's open, high and low (with their % from that day's open),
- * close, and a bar of the day's move on one scale for all days. Averages on top; the days download as CSV.
+ * close, and a bar of the day's move on one scale for all days. Averages and how many days fell more than 5 / 10 /
+ * 15 / 20 % below their open on top; the days download as CSV.
  */
 export function PriceHistoryDialog({
   symbol,
@@ -192,14 +195,61 @@ export function PriceHistoryDialog({
                   {avg(days.map(rangePct)).toFixed(2)}%
                 </span>
               </Stat>
-              <Stat label="Closed up">
-                {closedUp} / {days.length} days
+              <Stat label="Green days">
+                <span title="Days that closed above their open">
+                  {closedUp} / {days.length}
+                </span>
               </Stat>
-              <Stat label="Widest day">
-                {widest &&
-                  `${dayLabel(widest.day).date} · ${rangePct(widest).toFixed(2)}%`}
+              <Stat label="Widest swing">
+                <span title="The day whose high − low was the biggest, against its open">
+                  {widest &&
+                    `${dayLabel(widest.day).date} · ${rangePct(widest).toFixed(2)}%`}
+                </span>
               </Stat>
             </dl>
+
+            <section className="space-y-2">
+              <p className="text-xs font-medium text-fg-muted">
+                Days the price fell more than … below that day&apos;s open (open
+                → low)
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {DROPS.map((t) => {
+                  const n = days.filter((d) => d.downPct < -t).length;
+                  const share = (n / days.length) * 100;
+                  return (
+                    <div
+                      key={t}
+                      className="rounded-lg border border-line px-3 py-2.5"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs text-fg-muted">&gt; {t}%</span>
+                        <span className="text-2xs tabular-nums text-fg-subtle">
+                          {share.toFixed(0)}% of days
+                        </span>
+                      </div>
+                      <p
+                        className={cx(
+                          "mt-1 text-xl font-semibold tabular-nums",
+                          n > 0 ? "text-danger-text" : "text-fg-subtle",
+                        )}
+                      >
+                        {n}{" "}
+                        <span className="text-xs font-normal text-fg-muted">
+                          {n === 1 ? "day" : "days"}
+                        </span>
+                      </p>
+                      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-line">
+                        <div
+                          className="h-full rounded-full bg-danger/70"
+                          style={{ width: `${share}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-fg-subtle">
               <span className="flex items-center gap-1.5">

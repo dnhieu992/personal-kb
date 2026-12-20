@@ -573,7 +573,7 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     await expect(w.remove('LINKUSDT')).rejects.toThrow(/not on the watchlist/);
   });
 
-  it("daily swings: each closed UTC day a coin of the list lacks (30 back at most), once; 24h / 7d / 30d stats", async () => {
+  it("daily swings: each closed UTC day a coin of the list lacks (90 back at most), once; 24h / 7d / 30d stats", async () => {
     await db.ds.query('DELETE FROM dt_watchlist');
     const w = new WatchlistService(db.ds.getRepository(DtWatchlistEntity));
     await w.add('ETHUSDT');
@@ -596,7 +596,7 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     const m = new MarketService(db.ds.getRepository(DtPriceDayEntity), db.ds.getRepository(DtWatchlistEntity), db.ds.getRepository(DtSizeSetupEntity), binance);
     const now = Date.parse('2026-12-20T00:00:30Z');
     expect(await m.symbols()).toEqual(['BADUSDT', 'ETHUSDT', 'SOLUSDT']);
-    expect(await m.recordDays(now)).toBe(60); // ETH and SOL, 30 days each; BAD skipped
+    expect(await m.recordDays(now)).toBe(180); // ETH and SOL, 90 days each; BAD skipped
     expect(await m.recordDays(now)).toBe(0);
     expect(await m.recordDays(now + DAY)).toBe(2);
     const days = await m.priceDays({ symbol: 'ETHUSDT', days: 3 }, now + DAY);

@@ -28,11 +28,14 @@ describe('market math', () => {
     expect(swing({ open: 0, high: 1, low: 0 })).toBeNull();
   });
 
-  it('the first day missing: after the last one, never more than maxDays back', () => {
+  it('the first day missing: after the last one, never more than maxDays back; the whole window when it starts later', () => {
     const today = Date.parse('2026-12-20T00:00:00Z');
+    const have = (first: string, last: string) => ({ first, last });
     expect(firstMissing(null, today, 30)).toBe(today - 30 * DAY);
-    expect(firstMissing('2026-12-18', today, 30)).toBe(Date.parse('2026-12-19T00:00:00Z'));
-    expect(firstMissing('2026-01-01', today, 30)).toBe(today - 30 * DAY);
-    expect(firstMissing('2026-12-19', today, 30)).toBe(today);
+    expect(firstMissing(have('2026-11-01', '2026-12-18'), today, 30)).toBe(Date.parse('2026-12-19T00:00:00Z'));
+    expect(firstMissing(have('2025-12-01', '2026-01-01'), today, 30)).toBe(today - 30 * DAY);
+    expect(firstMissing(have('2026-11-20', '2026-12-19'), today, 30)).toBe(today);
+    // 30 days kept, the window widened to 90: all 90 again
+    expect(firstMissing(have('2026-11-20', '2026-12-19'), today, 90)).toBe(today - 90 * DAY);
   });
 });
