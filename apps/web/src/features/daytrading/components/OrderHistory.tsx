@@ -217,16 +217,17 @@ function ExitRow({
         )}
       </div>
       <div className="flex items-center gap-3">
-        <Input
-          type="number"
-          inputMode="decimal"
-          min={0}
-          step="any"
-          aria-label={label}
-          className="w-36 shrink-0"
-          value={value}
-          onChange={(e) => onValue(e.target.value)}
-        />
+        <div className="w-32 shrink-0 sm:w-36">
+          <Input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            aria-label={label}
+            value={value}
+            onChange={(e) => onValue(e.target.value)}
+          />
+        </div>
         <div className="min-w-0 flex-1">
           <input
             type="range"
