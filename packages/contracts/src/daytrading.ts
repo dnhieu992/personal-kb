@@ -209,6 +209,36 @@ export function unrealisedPnl(o: { heldQty: number | null; costLeftUsdt: number 
   return Number((o.heldQty * price * (1 - DT_FEE_PCT / 100) - o.costLeftUsdt).toFixed(8));
 }
 
+// ---- market: coin stats and daily swings ----
+
+/** A coin's moves, from Binance's public data: the last 24 hours (rolling), and 7 / 30 days (from the daily closes). */
+export interface DtCoinStats {
+  symbol: string;
+  /** % moves; null when Binance has no data for the pair */
+  change24h: number | null;
+  change7d: number | null;
+  change30d: number | null;
+}
+
+/**
+ * How far a coin moved within one UTC day, from its open: up to the day's high (upPct ≥ 0) and down to its low
+ * (downPct ≤ 0). Recorded every day at 00:00 UTC for the coins of the list.
+ */
+export interface DtPriceDay {
+  symbol: string;
+  /** YYYY-MM-DD, UTC */
+  day: string;
+  upPct: number;
+  downPct: number;
+}
+
+/** Daily swings, newest first: one coin or all, the last `days` days (default 30). */
+export const DtPriceDayQuery = z.object({
+  symbol: DtSymbol.optional(),
+  days: z.coerce.number().int().min(1).max(365).default(30),
+});
+export type DtPriceDayQuery = z.infer<typeof DtPriceDayQuery>;
+
 // ---- size setup ----
 
 const usdt = z.number().min(0).max(1_000_000).finite();

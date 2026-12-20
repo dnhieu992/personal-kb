@@ -1,0 +1,97 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import type { DtCoinStats, DtPriceDay, DtPriceDayQuery } from '@pkb/contracts';
+import { MoreThanOrEqual, Not, Repository } from 'typeorm';
+import { BinanceClient } from './binance.client';
+import { DAY, dayOf, dayStart, firstMissing, longMoves, swing } from './domain/market';
+import { DtPriceDayEntity } from './dt-price-day.entity';
+import { DtSizeSetupEntity } from './dt-size-setup.entity';
+import { DtWatchlistEntity } from './dt-watchlist.entity';
+import { GLOBAL } from './size-setup.service';
+
+/** Stats are read from Binance at most this often for the same coins. */
+const STATS_TTL = 5 * 60_000;
+/** Daily swings caught up at most this many days back. */
+export const PRICE_DAYS_BACK = 30;
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Market data for the coin list (the watchlist and the coins with their own sizes), from Binance's public API: the
+ * 24h / 7d / 30d moves shown in Setup, and each coin's daily swing recorded at 00:00 UTC (dt_price_day).
+ */
+@Injectable()
+export class MarketService {
+  private readonly logger = new Logger('DaytradingMarket');
+  private cache: { key: string; at: number; data: Promise<DtCoinStats[]> } | null = null;
+
+  constructor(
+    @InjectRepository(DtPriceDayEntity) private readonly days: Repository<DtPriceDayEntity>,
+    @InjectRepository(DtWatchlistEntity) private readonly watch: Repository<DtWatchlistEntity>,
+    @InjectRepository(DtSizeSetupEntity) private readonly sizes: Repository<DtSizeSetupEntity>,
+    private readonly binance: BinanceClient,
+  ) {}
+
+  /** The coins of the list, sorted. */
+  async symbols(): Promise<string[]> {
+    const [w, s] = await Promise.all([this.watch.find({ select: ['symbol'] }), this.sizes.find({ select: ['symbol'], where: { symbol: Not(GLOBAL) } })]);
+    return [...new Set([...w, ...s].map((r) => r.symbol))].sort();
+  }
+
+  /** 24h / 7d / 30d moves of every coin of the list (cached a few minutes; a pair Binance lacks gets nulls). */
+  async stats(now = Date.now()): Promise<DtCoinStats[]> {
+    const symbols = await this.symbols();
+    const key = symbols.join(',');
+    if (this.cache && this.cache.key === key && now - this.cache.at < STATS_TTL) return this.cache.data;
+    const data = Promise.all(symbols.map((s) => this.coinStats(s, now)));
+    this.cache = { key, at: now, data };
+    data.catch(() => (this.cache = null));
+    return data;
+  }
+
+  private async coinStats(symbol: string, now: number): Promise<DtCoinStats> {
+    try {
+      const [t, candles] = await Promise.all([this.binance.ticker24h(symbol), this.binance.last(symbol, '1d', 31, dayStart(now))]);
+      return { symbol, change24h: Number.isFinite(t.changePct) ? t.changePct : null, ...longMoves(t.last, candles.map((c) => c.close)) };
+    } catch (e) {
+      this.logger.warn(`no stats for ${symbol}: ${msg(e)}`);
+      return { symbol, change24h: null, change7d: null, change30d: null };
+    }
+  }
+
+  /**
+   * Records the daily swing of every coin of the list for each closed UTC day it lacks (at most 30 back), from
+   * Binance's daily candles. Idempotent; a coin that fails is skipped until the next run. Returns the days written.
+   */
+  async recordDays(now = Date.now()): Promise<number> {
+    const today = dayStart(now);
+    let written = 0;
+    for (const symbol of await this.symbols()) {
+      try {
+        const last = await this.days.findOne({ select: ['day'], where: { symbol }, order: { day: 'DESC' } });
+        const from = firstMissing(last?.day ?? null, today, PRICE_DAYS_BACK);
+        if (from >= today) continue;
+        const rows = (await this.binance.range(symbol, '1d', from, today))
+          .map((c) => ({ c, s: swing(c) }))
+          .filter((x): x is { c: (typeof x)['c']; s: NonNullable<(typeof x)['s']> } => x.s !== null)
+          .map(({ c, s }) => ({ symbol, day: dayOf(c.openTime), ...s, createdAt: new Date() }));
+        if (rows.length) await this.days.upsert(rows, ['symbol', 'day']);
+        written += rows.length;
+      } catch (e) {
+        this.logger.warn(`daily swings of ${symbol} not recorded: ${msg(e)}`);
+      }
+    }
+    if (written) this.logger.log(`recorded ${written} daily swing(s)`);
+    return written;
+  }
+
+  /** Daily swings, newest first: one coin or all, over the last `days` days. */
+  async priceDays(q: DtPriceDayQuery, now = Date.now()): Promise<DtPriceDay[]> {
+    const since = dayOf(dayStart(now) - q.days * DAY);
+    const rows = await this.days.find({
+      where: { ...(q.symbol ? { symbol: q.symbol } : {}), day: MoreThanOrEqual(since) },
+      order: { day: 'DESC', symbol: 'ASC' },
+    });
+    return rows.map((r) => ({ symbol: r.symbol, day: r.day, upPct: r.upPct, downPct: r.downPct }));
+  }
+}

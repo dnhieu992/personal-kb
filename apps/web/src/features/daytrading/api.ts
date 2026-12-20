@@ -2,6 +2,7 @@ import type {
   AgentScope,
   AgentToken,
   AgentTokenCreated,
+  DtCoinStats,
   DtExchangeStatus,
   DtLimitBuy,
   DtManualSignal,
@@ -88,6 +89,8 @@ export const dtApi = {
   prices: (symbols: string[]) =>
     http.get<DtPrices>("/daytrading/prices", { symbols: symbols.join(",") }),
   exchange: () => http.get<DtExchangeStatus>("/daytrading/exchange"),
+  /** 24h / 7d / 30d moves of the coins of the list (from Binance, refreshed every few minutes) */
+  coinStats: () => http.get<DtCoinStats[]>("/daytrading/coins/stats"),
   setup: () => http.get<DtSizeSetup>("/daytrading/setup"),
   putGlobal: (v: { row: DtSizeRow; maxOpenUsdt: number }) =>
     http.put<DtSizeSetup>("/daytrading/setup", v),
@@ -128,6 +131,7 @@ export const dtKeys = {
     ["daytrading", "orders-summary", rangeKey(range)] as const,
   waiting: () => ["daytrading", "orders-waiting"] as const,
   exchange: () => ["daytrading", "exchange"] as const,
+  coinStats: () => ["daytrading", "coin-stats"] as const,
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
@@ -155,6 +159,14 @@ export const useDtExchange = () =>
     queryKey: dtKeys.exchange(),
     queryFn: dtApi.exchange,
     refetchInterval: 60_000,
+  });
+
+export const useDtCoinStats = () =>
+  useQuery({
+    queryKey: dtKeys.coinStats(),
+    queryFn: dtApi.coinStats,
+    refetchInterval: 5 * 60_000,
+    placeholderData: keepPreviousData,
   });
 
 export const useDtSetup = () =>

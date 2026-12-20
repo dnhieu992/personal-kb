@@ -1,8 +1,9 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtSignalResult } from '@pkb/contracts';
+import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
+import { MarketService } from './market.service';
 import { NotesService } from './notes.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
@@ -12,7 +13,7 @@ import { WatchlistService } from './watchlist.service';
  * Agent API for the Day Trader agent (studio-hq): agent token only (`Authorization: Bearer pkb_agt_…`), never the
  * login session; every call is logged in agent_call. The agent keeps no data of its own: its watchlist, journal (the
  * signals with their analysis and results) and notebook are read here.
- * read: watchlist, notebook, signals, orders, size setup · write: signals, their results, lessons into the notebook ·
+ * read: watchlist, notebook, signals, orders, size setup, daily swings · write: signals, their results, lessons into the notebook ·
  * trade: place and close real orders (within the same size caps as the page).
  */
 @Controller('agent/daytrading')
@@ -23,12 +24,20 @@ export class DaytradingAgentController {
     private readonly sizes: SizeSetupService,
     private readonly watchlist: WatchlistService,
     private readonly notes: NotesService,
+    private readonly market: MarketService,
   ) {}
 
   @Get('watchlist')
   @AgentRoute('daytrading:read')
   watch() {
     return this.watchlist.list();
+  }
+
+  /** Each coin's daily swing from the open (up to the high, down to the low, %), newest first. */
+  @Get('price-days')
+  @AgentRoute('daytrading:read')
+  priceDays(@Query(new ZodPipe(DtPriceDayQuery)) q: DtPriceDayQuery) {
+    return this.market.priceDays(q);
   }
 
   @Get('notes')

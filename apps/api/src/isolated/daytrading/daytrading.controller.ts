@@ -9,6 +9,7 @@ import {
   DtOrderQuery,
   DtPageQuery,
   DtPlaceOrder,
+  DtPriceDayQuery,
   DtPricesQuery,
   DtRange,
   DtSetExits,
@@ -20,6 +21,7 @@ import {
 } from '@pkb/contracts';
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
+import { MarketService } from './market.service';
 import { OrdersService } from './orders.service';
 import { NotesService } from './notes.service';
 import { SignalsService } from './signals.service';
@@ -36,6 +38,7 @@ export class DaytradingController {
     private readonly agents: AgentTokenService,
     private readonly watchlist: WatchlistService,
     private readonly notes: NotesService,
+    private readonly market: MarketService,
   ) {}
 
   @Get('overview')
@@ -99,6 +102,18 @@ export class DaytradingController {
   @HttpCode(200)
   setExits(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtSetExits)) dto: DtSetExits) {
     return this.orders.setExits(id, dto);
+  }
+
+  /** 24h / 7d / 30d moves of the coins of the list (Setup). */
+  @Get('coins/stats')
+  coinStats() {
+    return this.market.stats();
+  }
+
+  /** Each coin's daily swing from the open (up to the high, down to the low), newest first. */
+  @Get('price-days')
+  priceDays(@Query(new ZodPipe(DtPriceDayQuery)) q: DtPriceDayQuery) {
+    return this.market.priceDays(q);
   }
 
   @Get('prices')

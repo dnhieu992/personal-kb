@@ -1,7 +1,7 @@
 import { type DtOrdersSummary, unrealisedPnl } from "@pkb/contracts";
 import { type ReactNode, useState } from "react";
 import { Input, cx } from "@/shared/ui/primitives";
-import { type OrderRange, usdt } from "../api";
+import { type OrderRange, useDtExchange, usdt } from "../api";
 
 const RANGES: [OrderRange["key"], string, string][] = [
   ["24h", "24H", "Positions held in the last 24 hours"],
@@ -123,12 +123,15 @@ function Card({
   hint,
   badge,
   emphasis,
+  plain,
 }: {
   label: string;
   value: number | null;
   hint: ReactNode;
   badge?: ReactNode;
   emphasis?: boolean;
+  /** an amount, not a profit: no sign, no colour */
+  plain?: boolean;
 }) {
   return (
     <div
@@ -144,10 +147,10 @@ function Card({
       <p
         className={cx(
           "mt-2 text-[26px] font-semibold leading-none tracking-tight tabular-nums",
-          tone(value),
+          plain ? "text-fg" : tone(value),
         )}
       >
-        {value == null ? "—" : signed(value)}
+        {value == null ? "—" : plain ? usdt(value) : signed(value)}
       </p>
       <p className="mt-2 truncate text-xs text-fg-muted">{hint}</p>
     </div>
@@ -156,7 +159,7 @@ function Card({
 
 /**
  * The range's report: total P&L (realised + unrealised, and on what was bought), realised (positions sold in the
- * range, wins / losses) and unrealised (positions still held, priced live).
+ * range, wins / losses), unrealised (positions still held, priced live), and the USDT free on the exchange now.
  */
 export function ReportCards({
   summary,
@@ -181,9 +184,13 @@ export function ReportCards({
       ? (total / s.boughtUsdt) * 100
       : null;
   const winRate = s && s.closed ? Math.round((s.wins / s.closed) * 100) : null;
+  const ex = useDtExchange().data;
   return (
     <div
-      className={cx("grid gap-3 sm:grid-cols-3", loading && !s && "opacity-60")}
+      className={cx(
+        "grid gap-3 sm:grid-cols-2 lg:grid-cols-4",
+        loading && !s && "opacity-60",
+      )}
       aria-busy={loading}
     >
       <Card
@@ -249,6 +256,32 @@ export function ReportCards({
               ? `${s.open.length} held · at the price now, after fees${pricing ? " (pricing…)" : ""}`
               : "Nothing held"
             : "Loading…"
+        }
+      />
+      <Card
+        plain
+        label="Available USDT"
+        value={ex?.configured ? ex.usdtFree : null}
+        badge={
+          ex?.configured && (
+            <span
+              className={cx("chip", ex.ok ? "tone-gray" : "tone-red")}
+              title={ex.error ?? undefined}
+            >
+              {ex.ok
+                ? ex.exchange === "bingx"
+                  ? "BingX"
+                  : "Binance"
+                : "Error"}
+            </span>
+          )
+        }
+        hint={
+          !ex
+            ? "Loading…"
+            : !ex.configured
+              ? "Exchange not connected"
+              : `Free now · ${usdt(ex.usdtLocked)} locked in orders`
         }
       />
     </div>

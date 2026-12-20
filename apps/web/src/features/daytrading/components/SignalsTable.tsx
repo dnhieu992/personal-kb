@@ -77,7 +77,10 @@ function OrderCell({ s }: { s: DtSignal }) {
   if (o.filled)
     return (
       <span
-        className={cx("chip", o.status === "open" ? "tone-violet" : "tone-gray")}
+        className={cx(
+          "chip",
+          o.status === "open" ? "tone-violet" : "tone-gray",
+        )}
         title="See the Order history tab"
       >
         {o.status === "open" ? "Bought · held" : "Bought · sold"}
@@ -94,7 +97,13 @@ function OrderCell({ s }: { s: DtSignal }) {
 }
 
 /** Asks before cancelling a waiting limit buy (anything already bought sells at market). */
-function CancelOrderDialog({ s, onClose }: { s: DtSignal; onClose: () => void }) {
+function CancelOrderDialog({
+  s,
+  onClose,
+}: {
+  s: DtSignal;
+  onClose: () => void;
+}) {
   const close = useDtMutation(dtApi.close);
   const o = s.order!;
   return (

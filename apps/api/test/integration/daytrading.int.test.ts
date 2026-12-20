@@ -10,6 +10,8 @@ import { DtRunEntity } from '../../src/isolated/daytrading/dt-run.entity';
 import { DtSignalEntity } from '../../src/isolated/daytrading/dt-signal.entity';
 import { DtSizeSetupEntity } from '../../src/isolated/daytrading/dt-size-setup.entity';
 import { DtWatchlistEntity } from '../../src/isolated/daytrading/dt-watchlist.entity';
+import { DtPriceDayEntity } from '../../src/isolated/daytrading/dt-price-day.entity';
+import { MarketService } from '../../src/isolated/daytrading/market.service';
 import { NotesService } from '../../src/isolated/daytrading/notes.service';
 import { OrdersService } from '../../src/isolated/daytrading/orders.service';
 import { SignalsService } from '../../src/isolated/daytrading/signals.service';
@@ -556,7 +558,7 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
   let signals: SignalsService;
 
   beforeAll(async () => {
-    db = await freshDb([DtRunEntity, DtSignalEntity, DtWatchlistEntity, DtNoteEntity]);
+    db = await freshDb([DtRunEntity, DtSignalEntity, DtWatchlistEntity, DtNoteEntity, DtSizeSetupEntity, DtPriceDayEntity]);
     signals = new SignalsService(db.ds, db.ds.getRepository(DtSignalEntity), db.ds.getRepository(DtRunEntity), market);
   });
   afterAll(async () => db?.drop());
@@ -569,6 +571,46 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     expect((await w.add('ETHUSDT')).find((x) => x.symbol === 'ETHUSDT')?.enabled).toBe(true);
     expect((await w.remove('LINKUSDT')).map((x) => x.symbol)).toEqual(['ETHUSDT']);
     await expect(w.remove('LINKUSDT')).rejects.toThrow(/not on the watchlist/);
+  });
+
+  it("daily swings: each closed UTC day a coin of the list lacks (30 back at most), once; 24h / 7d / 30d stats", async () => {
+    await db.ds.query('DELETE FROM dt_watchlist');
+    const w = new WatchlistService(db.ds.getRepository(DtWatchlistEntity));
+    await w.add('ETHUSDT');
+    await w.add('BADUSDT');
+    await new SizeSetupService(db.ds.getRepository(DtSizeSetupEntity)).putCoin('SOLUSDT', { safe: 1, medium: 0, risk: 0, high_risk: 0 });
+    const DAY = 86_400_000;
+    const bad = (s: string) => {
+      if (s === 'BADUSDT') throw new Error('Binance 400 for BADUSDT');
+    };
+    const binance = {
+      range: async (s: string, _i: string, from: number, to: number) => {
+        bad(s);
+        const out = [];
+        for (let t = from; t < to; t += DAY) out.push({ openTime: t, open: 100, high: 105, low: 97, close: 101, volume: 1, quoteVolume: 1, closeTime: t + DAY - 1 });
+        return out;
+      },
+      ticker24h: async (s: string) => (bad(s), { symbol: s, last: 110, changePct: 2.5 }),
+      last: async (s: string, _i: string, n: number) => (bad(s), Array.from({ length: n }, (_, i) => ({ close: 100 + i }))),
+    } as unknown as BinanceClient;
+    const m = new MarketService(db.ds.getRepository(DtPriceDayEntity), db.ds.getRepository(DtWatchlistEntity), db.ds.getRepository(DtSizeSetupEntity), binance);
+    const now = Date.parse('2026-12-20T00:00:30Z');
+    expect(await m.symbols()).toEqual(['BADUSDT', 'ETHUSDT', 'SOLUSDT']);
+    expect(await m.recordDays(now)).toBe(60); // ETH and SOL, 30 days each; BAD skipped
+    expect(await m.recordDays(now)).toBe(0);
+    expect(await m.recordDays(now + DAY)).toBe(2);
+    const days = await m.priceDays({ symbol: 'ETHUSDT', days: 3 }, now + DAY);
+    expect(days).toEqual([
+      { symbol: 'ETHUSDT', day: '2026-12-20', upPct: 5, downPct: -3 },
+      { symbol: 'ETHUSDT', day: '2026-12-19', upPct: 5, downPct: -3 },
+      { symbol: 'ETHUSDT', day: '2026-12-18', upPct: 5, downPct: -3 },
+    ]);
+    expect((await m.priceDays({ days: 1 }, now + DAY)).map((d) => d.symbol)).toEqual(['ETHUSDT', 'SOLUSDT']);
+    expect(await m.stats(now)).toEqual([
+      { symbol: 'BADUSDT', change24h: null, change7d: null, change30d: null },
+      { symbol: 'ETHUSDT', change24h: 2.5, change7d: Number((((110 - 123) / 123) * 100).toFixed(4)), change30d: 10 },
+      { symbol: 'SOLUSDT', change24h: 2.5, change7d: Number((((110 - 123) / 123) * 100).toFixed(4)), change30d: 10 },
+    ]);
   });
 
   it('notebook: yours and lessons in order, edited and removed', async () => {

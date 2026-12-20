@@ -8,7 +8,11 @@ import { SignalsTable } from "./SignalsTable";
 
 const FILTERS: [SignalFilter, string, string][] = [
   ["all", "All", "Every setup, newest first"],
-  ["ordering", "Ordering", "Setups with a limit buy waiting to fill on the exchange"],
+  [
+    "ordering",
+    "Ordering",
+    "Setups with a limit buy waiting to fill on the exchange",
+  ],
 ];
 
 /** Every signal the agent has handed in, newest first, page by page; Ordering = those with a limit buy waiting. */

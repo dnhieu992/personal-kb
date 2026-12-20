@@ -1,4 +1,10 @@
-import type { DtSizeRow, DtSizeSetup, DtWatchItem } from "@pkb/contracts";
+import type {
+  DtCoinStats,
+  DtOrder,
+  DtSizeRow,
+  DtSizeSetup,
+  DtWatchItem,
+} from "@pkb/contracts";
 import { useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
@@ -6,7 +12,18 @@ import { Icon } from "@/shared/ui/icons";
 import { Alert, Loading } from "@/shared/ui/kit";
 import { Button, cx, Input } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
-import { coin, dtApi, useDtMutation, useDtSetup, useDtWatchlist } from "../api";
+import {
+  coin,
+  dtApi,
+  formatPx,
+  useDtCoinStats,
+  useDtMutation,
+  useDtPrices,
+  useDtSetup,
+  useDtWaiting,
+  useDtWatchlist,
+} from "../api";
+import { CancelDialog, LimitDialog } from "./LimitDialog";
 import {
   fromDraft,
   LEVELS,
@@ -16,18 +33,26 @@ import {
   toDraft,
   type Draft,
 } from "./setup-parts";
+import { GlobalSizesDialog } from "./GlobalSizesDialog";
 import { RISK } from "./SignalDialogs";
 
 /**
- * Setup → Coins: every watchlist coin on one row (analysed every morning or not, the order sizes it uses) with a
- * Settings button. A coin with its own size row uses it whole; otherwise it falls back to the global row.
+ * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with its live price, its
+ * 24h / 7d / 30d moves (sortable), the switch for the agent's morning analysis, a limit buy at the price now, and its
+ * order sizes. A coin without its own sizes uses the global ones (Settings at the top).
  */
 
 interface Row {
   symbol: string;
   watch: DtWatchItem | null;
   own: DtSizeRow | null;
+  price: number | null;
+  stats: DtCoinStats | null;
+  waiting: DtOrder[];
 }
+
+type SortKey = "symbol" | "price" | "change24h" | "change7d" | "change30d";
+type Sort = { key: SortKey; dir: 1 | -1 };
 
 const sizes = (r: DtSizeRow) =>
   LEVELS.map((k) => r[k].toLocaleString("en-US")).join(" · ");
@@ -66,6 +91,26 @@ function Switch({
   );
 }
 
+/** A % move, green up / red down; "—" when there is none. */
+function Change({ v }: { v: number | null | undefined }) {
+  if (v == null) return <span className="text-fg-subtle">—</span>;
+  return (
+    <span
+      className={cx(
+        v > 0 ? "text-success-text" : v < 0 ? "text-danger-text" : "",
+      )}
+    >
+      {v > 0 ? "+" : ""}
+      {v.toFixed(2)}%
+    </span>
+  );
+}
+
+/**
+ * One coin's order sizes, edited straight away: they start at what applies now (its own, else the global ones).
+ * Saving gives it its own sizes (unless they are left at the global ones); Use global sizes drops them. Remove takes
+ * the coin off the list.
+ */
 function CoinDialog({
   row,
   setup,
@@ -75,88 +120,74 @@ function CoinDialog({
   setup: DtSizeSetup;
   onClose: () => void;
 }) {
-  const [analysed, setAnalysed] = useState(row.watch?.enabled ?? false);
-  const [own, setOwn] = useState(row.own !== null);
-  const [d, setD] = useState<Draft>(toDraft(row.own ?? setup.global.row));
+  const global = setup.global.row;
+  const [d, setD] = useState<Draft>(toDraft(row.own ?? global));
   const [sure, setSure] = useState(false);
   const parsed = fromDraft(d);
+  const same = !!parsed && LEVELS.every((k) => parsed[k] === global[k]);
   const save = useDtMutation(async () => {
-    if (row.watch && row.watch.enabled !== analysed)
-      await dtApi.watchSet({ symbol: row.symbol, enabled: analysed });
-    if (!row.watch && analysed) await dtApi.watchAdd(row.symbol);
-    if (own && parsed) await dtApi.putCoin({ symbol: row.symbol, row: parsed });
-    if (!own && row.own) await dtApi.removeCoin(row.symbol);
+    if (!parsed) return;
+    // left at the global sizes: no own row (it follows the global ones as they change)
+    if (!row.own && same) return;
+    await dtApi.putCoin({ symbol: row.symbol, row: parsed });
   });
+  const reset = useDtMutation(() => dtApi.removeCoin(row.symbol));
   const remove = useDtMutation(async () => {
     if (row.watch) await dtApi.watchRemove(row.symbol);
     if (row.own) await dtApi.removeCoin(row.symbol);
   });
-  const busy = save.isPending || remove.isPending;
+  const busy = save.isPending || remove.isPending || reset.isPending;
+  const name = coin(row.symbol);
 
   return (
     <Dialog open onClose={onClose}>
-      <div className="space-y-5 p-5">
-        <h2 className="pr-8 text-base font-semibold">
-          {coin(row.symbol)} · settings
-        </h2>
-
-        <label className="flex items-center justify-between gap-4">
-          <span>
-            <span className="block text-sm font-medium">
-              Analyse every morning
+      <form
+        className="space-y-5 p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(undefined, {
+            onSuccess: () => (toast("Saved"), onClose()),
+            onError,
+          });
+        }}
+      >
+        <div className="pr-8">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            {name} · order size
+            <span className={cx("chip", row.own ? "tone-blue" : "tone-gray")}>
+              {row.own ? "Own" : "Global"}
             </span>
-            <span className="block text-xs text-fg-muted">
-              The Day Trader agent makes a setup for this coin each day.
-            </span>
-          </span>
-          <Switch
-            on={analysed}
-            onChange={setAnalysed}
-            label={`Analyse ${coin(row.symbol)}`}
-          />
-        </label>
-
-        <div className="space-y-2">
-          <p className="text-sm font-medium">
-            Order size (USDT per order, by risk level)
-          </p>
-          <div className="flex flex-col gap-1.5 text-sm">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="radio"
-                checked={!own}
-                onChange={() => setOwn(false)}
-              />
-              Use the global sizes{" "}
-              <span className="tabular-nums text-fg-muted">
-                ({sizes(setup.global.row)})
-              </span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="radio" checked={own} onChange={() => setOwn(true)} />
-              Own sizes for {coin(row.symbol)}
-            </label>
-          </div>
-          {own && (
-            <div className="grid grid-cols-4 gap-2 pt-1">
-              {LEVELS.map((k) => (
-                <span
-                  key={k}
-                  className="text-right text-2xs font-semibold uppercase tracking-wider text-fg-subtle"
-                >
-                  {RISK[k].label}
-                </span>
-              ))}
-              <RowInputs draft={d} onChange={setD} label={coin(row.symbol)} />
-            </div>
-          )}
-          <p className="text-xs text-fg-muted">
-            0 turns that risk level off for this coin.
+          </h2>
+          <p className="mt-1 text-xs text-fg-muted">
+            {row.own
+              ? `${name} has its own sizes. Without them it uses the global ones (${sizes(global)}).`
+              : `${name} uses the global sizes. Change them here to give ${name} its own.`}
           </p>
         </div>
 
+        <section className="space-y-2 rounded-xl border border-line p-4">
+          <p className="text-xs font-medium text-fg-muted">
+            Most USDT per order, by risk level
+          </p>
+          <div className="grid grid-cols-4 gap-2">
+            {LEVELS.map((k) => (
+              <span
+                key={k}
+                className="text-right text-2xs font-semibold uppercase tracking-wider text-fg-subtle"
+              >
+                {RISK[k].label}
+              </span>
+            ))}
+            <RowInputs draft={d} onChange={setD} label={name} />
+          </div>
+          <p className="text-xs text-fg-subtle">
+            0 turns that risk level off for {name}.
+          </p>
+        </section>
+
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
           <Button
+            type="button"
             variant="ghost"
             disabled={busy}
             className={cx(sure && "text-danger-text")}
@@ -164,10 +195,7 @@ function CoinDialog({
             onClick={() =>
               sure
                 ? remove.mutate(undefined, {
-                    onSuccess: () => (
-                      toast(`${coin(row.symbol)} removed`),
-                      onClose()
-                    ),
+                    onSuccess: () => (toast(`${name} removed`), onClose()),
                     onError,
                   })
                 : setSure(true)
@@ -176,34 +204,114 @@ function CoinDialog({
             <Icon name="trash" /> {sure ? "Remove? Click again" : "Remove coin"}
           </Button>
           <span className="flex-1" />
-          <Button variant="ghost" onClick={onClose}>
+          {row.own && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              title="Drop its own sizes: it follows the global ones"
+              onClick={() =>
+                reset.mutate(undefined, {
+                  onSuccess: () => (
+                    toast(`${name} uses the global sizes`),
+                    onClose()
+                  ),
+                  onError,
+                })
+              }
+            >
+              Use global sizes
+            </Button>
+          )}
+          <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            disabled={busy || (own && !parsed)}
-            onClick={() =>
-              save.mutate(undefined, {
-                onSuccess: () => (toast("Saved"), onClose()),
-                onError,
-              })
-            }
-          >
+          <Button type="submit" variant="primary" disabled={busy || !parsed}>
             Save
           </Button>
         </div>
-      </div>
+      </form>
     </Dialog>
   );
+}
+
+/** A column head that sorts by it: first click descending (biggest first; A→Z for the symbol), then flips. */
+function SortHead({
+  k,
+  label,
+  sort,
+  onSort,
+  align = "right",
+}: {
+  k: SortKey;
+  label: string;
+  sort: Sort;
+  onSort: (s: Sort) => void;
+  align?: "left" | "right";
+}) {
+  const on = sort.key === k;
+  const first = k === "symbol" ? 1 : -1;
+  return (
+    <th
+      className={align === "right" ? "text-right" : "text-left"}
+      aria-sort={on ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        onClick={() =>
+          onSort({ key: k, dir: on ? (sort.dir === 1 ? -1 : 1) : first })
+        }
+        className={cx(
+          "inline-flex items-center gap-1 uppercase tracking-wider hover:text-fg",
+          on && "text-fg",
+        )}
+      >
+        {label}
+        <span aria-hidden className={cx("text-[9px]", !on && "opacity-30")}>
+          {on ? (sort.dir === 1 ? "▲" : "▼") : "▼"}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+const value = (r: Row, k: SortKey): string | number | null =>
+  k === "symbol" ? r.symbol : k === "price" ? r.price : (r.stats?.[k] ?? null);
+
+/** Sorted by the column; rows without a value go last either way. */
+function sorted(rows: Row[], s: Sort): Row[] {
+  return [...rows].sort((a, b) => {
+    const x = value(a, s.key);
+    const y = value(b, s.key);
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+    return (
+      (x < y ? -1 : x > y ? 1 : 0) * s.dir || a.symbol.localeCompare(b.symbol)
+    );
+  });
 }
 
 export function Coins() {
   const wq = useDtWatchlist();
   const sq = useDtSetup();
+  const stats = useDtCoinStats();
+  const waiting = useDtWaiting();
   const add = useDtMutation(dtApi.watchAdd);
   const set = useDtMutation(dtApi.watchSet);
   const [sym, setSym] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useState<Sort>({ key: "symbol", dir: 1 });
+  const [open, setOpen] = useState<
+    | { kind: "sizes" | "buy"; symbol: string }
+    | { kind: "cancel"; order: DtOrder }
+    | { kind: "global" }
+    | null
+  >(null);
+  const symbols = [
+    ...new Set([
+      ...(wq.data ?? []).map((w) => w.symbol),
+      ...(sq.data?.coins ?? []).map((c) => c.symbol),
+    ]),
+  ].sort();
+  const prices = useDtPrices(symbols).data;
   const coinIn = sym.trim().toUpperCase().replace(/USDT$/, "");
 
   if (wq.isLoading || sq.isLoading) return <Loading />;
@@ -214,118 +322,205 @@ export function Coins() {
       </Alert>
     );
   const setup = sq.data;
-  const symbols = [
-    ...new Set([
-      ...wq.data.map((w) => w.symbol),
-      ...setup.coins.map((c) => c.symbol),
-    ]),
-  ].sort();
-  const rows: Row[] = symbols.map((symbol) => ({
-    symbol,
-    watch: wq.data.find((w) => w.symbol === symbol) ?? null,
-    own: setup.coins.find((c) => c.symbol === symbol)?.row ?? null,
-  }));
-  const current = rows.find((r) => r.symbol === open);
+  const rows: Row[] = sorted(
+    symbols.map((symbol) => ({
+      symbol,
+      watch: wq.data.find((w) => w.symbol === symbol) ?? null,
+      own: setup.coins.find((c) => c.symbol === symbol)?.row ?? null,
+      price: prices?.[symbol] ?? null,
+      stats: stats.data?.find((s) => s.symbol === symbol) ?? null,
+      waiting: (waiting.data ?? []).filter((o) => o.symbol === symbol),
+    })),
+    sort,
+  );
+  const current =
+    open?.kind === "sizes" ? rows.find((r) => r.symbol === open.symbol) : null;
 
   return (
     <Section
       title="Coins"
-      hint="The watchlist the Day Trader agent analyses every morning, and the order sizes each coin uses: its own, or the global ones."
-    >
-      <div className="overflow-hidden rounded-lg border border-line">
-        <div className="hidden grid-cols-[minmax(4rem,1fr)_5.5rem_minmax(10rem,2fr)_auto] items-center gap-3 bg-subtle px-3 py-2 text-2xs font-semibold uppercase tracking-wider text-fg-subtle sm:grid">
-          <span>Coin</span>
-          <span>Analyse</span>
-          <span>
-            Order size · {LEVELS.map((k) => RISK[k].label).join(" / ")}
-          </span>
-          <span className="w-[5.5rem]" />
-        </div>
-        {rows.length === 0 && (
-          <p className="px-3 py-4 text-sm text-fg-muted">
-            No coins yet: the agent has nothing to analyse.
-          </p>
-        )}
-        <ul className="divide-y divide-line">
-          {rows.map((r) => (
-            <li
-              key={r.symbol}
-              className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 sm:grid-cols-[minmax(4rem,1fr)_5.5rem_minmax(10rem,2fr)_auto]"
-            >
-              <span className="font-semibold">
-                {coin(r.symbol)}
-                {!r.watch && (
-                  <span className="ml-2 text-xs font-normal text-fg-muted">
-                    not watched
-                  </span>
-                )}
-              </span>
-              <span className="flex items-center">
-                <Switch
-                  on={!!r.watch?.enabled}
-                  disabled={set.isPending || add.isPending}
-                  label={`Analyse ${coin(r.symbol)}`}
-                  onChange={(on) =>
-                    r.watch
-                      ? set.mutate(
-                          { symbol: r.symbol, enabled: on },
-                          { onError },
-                        )
-                      : add.mutate(r.symbol, { onError })
-                  }
-                />
-              </span>
-              <span className="col-span-full row-start-2 flex items-center gap-2 text-sm tabular-nums sm:col-span-1 sm:row-start-auto">
-                {r.own ? (
-                  <>
-                    <span>{sizes(r.own)}</span>
-                    <span className="chip tone-blue">Own</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-fg-muted">
-                      {sizes(setup.global.row)}
-                    </span>
-                    <span className="chip tone-gray">Global</span>
-                  </>
-                )}
-              </span>
-              <Button
-                size="sm"
-                className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto"
-                onClick={() => setOpen(r.symbol)}
-              >
-                <Icon name="settings" /> Settings
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <form
-        className="flex items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!coinIn) return;
-          add.mutate(`${coinIn}USDT`, {
-            onSuccess: () => (setSym(""), toast(`${coinIn} added`)),
-            onError,
-          });
-        }}
-      >
-        <Input
-          value={sym}
-          onChange={(e) => setSym(e.target.value)}
-          placeholder="Add a coin, e.g. SOL"
-          aria-label="Coin to add"
-          autoCapitalize="characters"
-          className="w-48"
-        />
-        <Button disabled={!coinIn || add.isPending}>
-          <Icon name="plus" /> Add
+      hint="The coins the Day Trader agent may analyse every morning (switched on), with their prices and moves. Buy limit places a limit buy at the price you pick; Settings sets a coin's own order sizes."
+      action={
+        <Button
+          size="sm"
+          className="shrink-0"
+          title="Order size · global: the sizes of every coin without its own, and the most USDT in open orders"
+          onClick={() => setOpen({ kind: "global" })}
+        >
+          <Icon name="settings" /> Settings
         </Button>
-      </form>
+      }
+    >
+      <div className="overflow-x-auto rounded-lg border border-line">
+        <table className="w-full text-sm">
+          <thead className="bg-subtle text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+            <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2">
+              <SortHead
+                k="symbol"
+                label="Symbol"
+                sort={sort}
+                onSort={setSort}
+                align="left"
+              />
+              <SortHead k="price" label="Price" sort={sort} onSort={setSort} />
+              <SortHead
+                k="change24h"
+                label="24h"
+                sort={sort}
+                onSort={setSort}
+              />
+              <SortHead k="change7d" label="7d" sort={sort} onSort={setSort} />
+              <SortHead
+                k="change30d"
+                label="30d"
+                sort={sort}
+                onSort={setSort}
+              />
+              <th
+                className="text-center"
+                title="Switched on: the agent analyses it every morning; off: it skips it"
+              >
+                Analyse
+              </th>
+              <th />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.length === 0 && (
+              <tr>
+                <td
+                  colSpan={7}
+                  className="px-3 py-4 text-center text-sm text-fg-muted"
+                >
+                  No coins yet: add one below.
+                </td>
+              </tr>
+            )}
+            {rows.map((r) => (
+              <tr
+                key={r.symbol}
+                className="[&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2.5"
+              >
+                <td>
+                  <span className="flex items-center gap-2">
+                    <span className="font-semibold">{coin(r.symbol)}</span>
+                    {r.own && (
+                      <span
+                        className="chip tone-blue"
+                        title={`Own order sizes: ${sizes(r.own)}`}
+                      >
+                        Own size
+                      </span>
+                    )}
+                    {r.waiting.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => setOpen({ kind: "cancel", order: o })}
+                        title={`Limit buy of ${formatPx(o.qty)} ${coin(o.symbol)} waiting${o.source === "exchange" ? " (placed on the exchange)" : ""}: click to cancel`}
+                        className="chip tone-sky inline-flex items-center gap-1 tabular-nums hover:opacity-80"
+                      >
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                        Limit @ {formatPx(o.price)}
+                        <Icon name="x" className="h-3 w-3" />
+                      </button>
+                    ))}
+                  </span>
+                </td>
+                <td className="text-right tabular-nums">{formatPx(r.price)}</td>
+                <td className="text-right tabular-nums">
+                  <Change v={r.stats?.change24h} />
+                </td>
+                <td className="text-right tabular-nums">
+                  <Change v={r.stats?.change7d} />
+                </td>
+                <td className="text-right tabular-nums">
+                  <Change v={r.stats?.change30d} />
+                </td>
+                <td>
+                  <span className="flex justify-center">
+                    <Switch
+                      on={!!r.watch?.enabled}
+                      disabled={set.isPending || add.isPending}
+                      label={`Analyse ${coin(r.symbol)}`}
+                      onChange={(on) =>
+                        r.watch
+                          ? set.mutate(
+                              { symbol: r.symbol, enabled: on },
+                              { onError },
+                            )
+                          : add.mutate(r.symbol, { onError })
+                      }
+                    />
+                  </span>
+                </td>
+                <td>
+                  <span className="flex items-center justify-end gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => setOpen({ kind: "buy", symbol: r.symbol })}
+                    >
+                      Buy limit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`${coin(r.symbol)} settings`}
+                      title={`${coin(r.symbol)} order sizes`}
+                      onClick={() =>
+                        setOpen({ kind: "sizes", symbol: r.symbol })
+                      }
+                    >
+                      <Icon name="settings" />
+                    </Button>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!coinIn) return;
+            add.mutate(`${coinIn}USDT`, {
+              onSuccess: () => (setSym(""), toast(`${coinIn} added`)),
+              onError,
+            });
+          }}
+        >
+          <span className="w-48">
+            <Input
+              value={sym}
+              onChange={(e) => setSym(e.target.value)}
+              placeholder="Add a coin, e.g. SOL"
+              aria-label="Coin to add"
+              autoCapitalize="characters"
+            />
+          </span>
+          <Button disabled={!coinIn || add.isPending}>
+            <Icon name="plus" /> Add
+          </Button>
+        </form>
+        <p className="text-xs text-fg-subtle">
+          Price live from the exchange · moves from Binance, every 5 min
+        </p>
+      </div>
       {current && (
         <CoinDialog row={current} setup={setup} onClose={() => setOpen(null)} />
+      )}
+      {open?.kind === "buy" && (
+        <LimitDialog symbol={open.symbol} onClose={() => setOpen(null)} />
+      )}
+      {open?.kind === "cancel" && (
+        <CancelDialog o={open.order} onClose={() => setOpen(null)} />
+      )}
+      {open?.kind === "global" && (
+        <GlobalSizesDialog onClose={() => setOpen(null)} />
       )}
     </Section>
   );

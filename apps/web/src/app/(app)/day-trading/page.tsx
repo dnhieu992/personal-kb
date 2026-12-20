@@ -8,7 +8,7 @@ import {
   useDtOverview,
   vnTime,
 } from "@/features/daytrading/api";
-import { NotebookTab } from "@/features/daytrading/components/NotebookTab";
+import { AgentTokens } from "@/features/daytrading/components/AgentTokens";
 import { OrderHistory } from "@/features/daytrading/components/OrderHistory";
 import { SetupTab } from "@/features/daytrading/components/SetupTab";
 import { ManualSignalDialog } from "@/features/daytrading/components/SignalDialogs";
@@ -23,7 +23,8 @@ import { Button, cx } from "@/shared/ui/primitives";
  * Finance → Day Trading (v3, docs/v2/day-trading-v3.md). The Day Trader agent in studio-hq analyses and writes
  * signals here, and keeps no data of its own: its watchlist and notebook live here too. This page shows the signals
  * (with a 30m chart each), places and follows real orders on Binance, and holds the size setup by risk level.
- * Tabs: Order history (opens first), Signals (both keyset-paged), Notebook, Setup.
+ * Tabs: Order history (opens first), Signals (both keyset-paged), Setup (the coins). The agent's tokens open from the
+ * header. The notebook is the agent's (read and written over the Agent API) and has no tab.
  */
 
 /** Green when the agent called within 26 hours (it hands in signals every morning and grades them hourly). */
@@ -64,11 +65,10 @@ function ExchangeChip() {
   );
 }
 
-type Tab = "signals" | "orders" | "notebook" | "setup";
+type Tab = "signals" | "orders" | "setup";
 const TABS: [Tab, string][] = [
   ["orders", "Order history"],
   ["signals", "Signals"],
-  ["notebook", "Notebook"],
   ["setup", "Setup"],
 ];
 
@@ -76,7 +76,9 @@ export default function DayTradingPage() {
   const q = useDtOverview();
   const [tab, setTab] = useState<Tab>("orders");
   const [filter, setFilter] = useState<OrderFilter>("open");
-  const [dialog, setDialog] = useState<"overview" | "manual" | null>(null);
+  const [dialog, setDialog] = useState<"overview" | "manual" | "tokens" | null>(
+    null,
+  );
   const o = q.data;
   const run = o?.latestRun;
 
@@ -92,8 +94,8 @@ export default function DayTradingPage() {
           o && (
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <AgentStatus seen={o.agentSeenAt} />
-              <Button variant="primary" onClick={() => setDialog("manual")}>
-                <Icon name="plus" /> New setup
+              <Button onClick={() => setDialog("tokens")}>
+                <Icon name="lock" /> Agent tokens
               </Button>
             </div>
           )
@@ -126,6 +128,16 @@ export default function DayTradingPage() {
               ))}
             </div>
             <span className="hidden flex-1 sm:block" />
+            {tab === "signals" && (
+              <Button
+                variant="primary"
+                size="sm"
+                className="mb-1.5"
+                onClick={() => setDialog("manual")}
+              >
+                <Icon name="plus" /> New setup
+              </Button>
+            )}
             {tab === "signals" && run?.overview && (
               <Button
                 variant="ghost"
@@ -150,8 +162,6 @@ export default function DayTradingPage() {
             />
           ) : tab === "orders" ? (
             <OrderHistory filter={filter} onFilter={setFilter} />
-          ) : tab === "notebook" ? (
-            <NotebookTab />
           ) : (
             <SetupTab />
           )}
@@ -161,6 +171,18 @@ export default function DayTradingPage() {
       {dialog === "manual" && (
         <ManualSignalDialog onClose={() => setDialog(null)} />
       )}
+      <Dialog open={dialog === "tokens"} onClose={() => setDialog(null)}>
+        <div className="space-y-3 p-5">
+          <div className="pr-8">
+            <h2 className="text-base font-semibold">Agent tokens</h2>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              The Day Trader agent in studio-hq calls the Agent API with one:
+              download it for studio-hq when you create it.
+            </p>
+          </div>
+          <AgentTokens />
+        </div>
+      </Dialog>
       <Dialog
         open={dialog === "overview" && !!run?.overview}
         onClose={() => setDialog(null)}

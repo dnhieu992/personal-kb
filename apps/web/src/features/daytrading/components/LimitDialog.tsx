@@ -2,12 +2,10 @@ import { DT_RISKS, type DtOrder, type DtRisk } from "@pkb/contracts";
 import { type FormEvent, useEffect, useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
-import { Icon } from "@/shared/ui/icons";
-import { Alert, Loading } from "@/shared/ui/kit";
-import { Button, cx, Input, Select } from "@/shared/ui/primitives";
+import { Alert } from "@/shared/ui/kit";
+import { Button, cx, Input } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
 import {
-  ago,
   capFor,
   coin,
   dtApi,
@@ -16,40 +14,34 @@ import {
   useDtMutation,
   useDtPrices,
   useDtSetup,
-  useDtWaiting,
-  useDtWatchlist,
   usdt,
-  vnTime,
 } from "../api";
 import { PriceSlider, sig } from "./PriceSlider";
-import { Section } from "./setup-parts";
 import { RISK } from "./SignalDialogs";
 import { Stat } from "./Stat";
 
 /** Steps of the limit buy slider: % below the price when the coin was picked. */
 const MARKS = [-10, -7, -5, -2, -1];
-/** where the price box starts: a little under the price now (a limit at it would buy straight away) */
-const START = -1;
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 /**
- * A limit buy placed by hand, with no signal. Top to bottom: the coin, what the account has, the price (typed, or
- * picked on a slider of % below the price now), then the size (by risk level, up to its cap and the room left under
- * the open-orders maximum). GTC on the exchange; TP and SL are set in Order history once it fills.
+ * A limit buy for one coin, placed by hand with no signal (Setup → Buy limit). Top to bottom: what the account has,
+ * the price (starts at the price now; typed, or picked on a slider of % below it), then the size (by risk level, up
+ * to its cap and the room left under the open-orders maximum). GTC on the exchange; TP and SL are set in Order
+ * history once it fills.
  */
-function LimitDialog({
-  symbols,
+export function LimitDialog({
+  symbol,
   onClose,
 }: {
-  symbols: string[];
+  symbol: string;
   onClose: () => void;
 }) {
   const setup = useDtSetup();
   const exchange = useDtExchange();
   const place = useDtMutation(dtApi.limitBuy);
-  const [symbol, setSymbol] = useState(symbols[0] ?? "");
   const last = useDtPrices(symbol ? [symbol] : []).data?.[symbol];
-  // the slider counts from the price when the coin was picked (not the live one, so a level stays put)
+  // the slider counts from the price when the dialog opened (not the live one, so a level stays put)
   const [base, setBase] = useState<number | null>(null);
   const [value, setValue] = useState("");
   const [touched, setTouched] = useState(false);
@@ -59,16 +51,8 @@ function LimitDialog({
   useEffect(() => {
     if (last == null || base != null) return;
     setBase(last);
-    setValue((v) => v || String(sig(last * (1 + START / 100))));
+    setValue((v) => v || String(last));
   }, [last, base]);
-
-  const pickCoin = (s: string) => {
-    setSymbol(s);
-    setBase(null);
-    setValue("");
-    setTouched(false);
-    setSize(null);
-  };
 
   const caps = Object.fromEntries(
     DT_RISKS.map((k) => [k, capFor(setup.data, symbol, k)]),
@@ -144,21 +128,6 @@ function LimitDialog({
               in Order history once it fills.
             </p>
           </div>
-          <label className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-fg-muted">Coin</span>
-            <Select
-              value={symbol}
-              onChange={(e) => pickCoin(e.target.value)}
-              aria-label="Coin"
-              className="w-40"
-            >
-              {symbols.map((s) => (
-                <option key={s} value={s}>
-                  {coin(s)}
-                </option>
-              ))}
-            </Select>
-          </label>
           <dl className="grid grid-cols-3 gap-3 rounded-lg bg-subtle px-3 py-2.5">
             <Stat label="USDT free">
               {usdt(exchange.data?.usdtFree ?? null)}
@@ -296,14 +265,14 @@ function LimitDialog({
           <p className="min-w-0 flex-1 text-xs">
             {problem && (touched || n > 0) ? (
               <span className="text-danger-text">{problem}</span>
+            ) : !touched ? (
+              <span className="text-fg-muted">
+                Starts at the price now ({formatPx(base)}): pick a % below it or
+                type a price.
+              </span>
             ) : atOnce ? (
               <span className="text-warning-text">
                 At or above the price now: it buys straight away.
-              </span>
-            ) : !touched ? (
-              <span className="text-fg-muted">
-                Starts {Math.abs(START)}% under {formatPx(base)}: pick a % or
-                type a price.
               </span>
             ) : null}
           </p>
@@ -328,7 +297,13 @@ function LimitDialog({
 }
 
 /** Asks before cancelling a waiting limit buy on the exchange. */
-function CancelDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
+export function CancelDialog({
+  o,
+  onClose,
+}: {
+  o: DtOrder;
+  onClose: () => void;
+}) {
   const close = useDtMutation(dtApi.close);
   return (
     <Dialog open onClose={onClose}>
@@ -363,123 +338,5 @@ function CancelDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
         </div>
       </div>
     </Dialog>
-  );
-}
-
-/** Placed on the exchange by hand (synced in), or here. */
-const FROM = {
-  app: { label: "Setup", tone: "tone-blue" },
-  exchange: { label: "Exchange", tone: "tone-amber" },
-};
-
-/**
- * Setup → Limit buys: place a limit buy for a coin without a signal, and the ones waiting to fill that no signal
- * shows (placed here, or by hand on the exchange), each with its live distance to the price and a Cancel.
- */
-export function LimitBuys({ symbols }: { symbols: string[] }) {
-  const q = useDtWaiting();
-  const rows = q.data ?? [];
-  const prices = useDtPrices(rows.map((o) => o.symbol)).data;
-  const [open, setOpen] = useState(false);
-  const [cancel, setCancel] = useState<DtOrder | null>(null);
-
-  return (
-    <Section
-      title="Limit buys"
-      hint="A limit buy for any coin of the list, without a signal: it waits on the exchange until it fills, then shows in Order history for TP and SL."
-      action={
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={symbols.length === 0}
-          title={symbols.length === 0 ? "Add a coin below first" : undefined}
-          onClick={() => setOpen(true)}
-          className="shrink-0"
-        >
-          <Icon name="plus" /> Limit buy
-        </Button>
-      }
-    >
-      {q.isLoading ? (
-        <Loading />
-      ) : q.error ? (
-        <Alert>Could not load the limit buys: {errorMessage(q.error)}</Alert>
-      ) : rows.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-sm text-fg-muted">
-          No limit buys waiting.
-        </p>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-line">
-          <table className="w-full text-sm">
-            <thead className="bg-subtle text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
-              <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2">
-                <th className="text-left">Coin</th>
-                <th className="text-right">Buy at</th>
-                <th className="text-right">Now</th>
-                <th className="text-right">Size</th>
-                <th className="text-left">Placed</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {rows.map((o) => {
-                const last = prices?.[o.symbol];
-                const gap =
-                  last != null ? ((o.price - last) / last) * 100 : null;
-                return (
-                  <tr
-                    key={o.id}
-                    className="[&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2.5"
-                  >
-                    <td>
-                      <span className="flex items-center gap-2">
-                        <span className="font-semibold">{coin(o.symbol)}</span>
-                        <span className={cx("chip", FROM[o.source].tone)}>
-                          {FROM[o.source].label}
-                        </span>
-                        {o.error && (
-                          <span className="text-danger-text" title={o.error}>
-                            <Icon name="alert" className="h-3.5 w-3.5" />
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="text-right tabular-nums">
-                      {formatPx(o.price)}
-                    </td>
-                    <td className="text-right tabular-nums">
-                      <span className="inline-flex flex-col items-end">
-                        <span>{formatPx(last ?? null)}</span>
-                        {gap != null && (
-                          <span
-                            className="text-2xs text-fg-subtle"
-                            title="How far the price has to fall to fill it"
-                          >
-                            {pct(gap)}
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="text-right tabular-nums">
-                      {usdt(o.sizeUsdt)}
-                    </td>
-                    <td className="text-fg-muted" title={vnTime(o.createdAt)}>
-                      {ago(o.createdAt)}
-                    </td>
-                    <td className="text-right">
-                      <Button size="sm" onClick={() => setCancel(o)}>
-                        Cancel
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {open && <LimitDialog symbols={symbols} onClose={() => setOpen(false)} />}
-      {cancel && <CancelDialog o={cancel} onClose={() => setCancel(null)} />}
-    </Section>
   );
 }
