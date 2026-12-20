@@ -43,9 +43,9 @@ const live = (s: DtSignal) => Date.parse(s.validTo) > Date.now();
 const result = (s: DtSignal) => s.outcome ?? (live(s) ? "live" : "ended");
 
 const ENDED: Record<string, string> = {
-  cancelled: "Order cancelled",
-  expired: "Order expired",
-  rejected: "Order rejected",
+  cancelled: "Cancelled",
+  expired: "Expired unfilled",
+  rejected: "Rejected",
 };
 
 /** A buy waiting (on the book) or a position held / sold: Order history follows the position from its fill. */
@@ -84,8 +84,11 @@ function OrderCell({ s }: { s: DtSignal }) {
       </span>
     );
   return (
-    <span className="text-xs text-fg-subtle" title={o.error ?? undefined}>
-      {ENDED[o.closeReason ?? ""] ?? "Order ended"}
+    <span
+      className="whitespace-nowrap text-xs text-fg-subtle"
+      title={o.error ?? "The limit buy ended without filling"}
+    >
+      {ENDED[o.closeReason ?? ""] ?? "Ended"}
     </span>
   );
 }
@@ -207,7 +210,7 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
     s.source === "manual" ? (
       <span className="chip tone-gray whitespace-nowrap">Manual</span>
     ) : null;
-  const th = "px-4 py-2.5";
+  const th = "whitespace-nowrap px-4 py-2.5";
   const num = "px-4 py-3 text-right tabular-nums";
   return (
     <>
