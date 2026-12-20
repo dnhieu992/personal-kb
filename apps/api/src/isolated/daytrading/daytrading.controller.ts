@@ -9,6 +9,7 @@ import {
   DtPageQuery,
   DtPlaceOrder,
   DtPricesQuery,
+  DtRange,
   DtSetExits,
   DtSignalQuery,
   DtSymbol,
@@ -59,6 +60,11 @@ export class DaytradingController {
   }
 
   // ---- orders ----
+
+  @Get('orders/summary')
+  orderSummary(@Query(new ZodPipe(DtRange)) r: DtRange) {
+    return this.orders.summary(r);
+  }
 
   @Get('orders')
   orderList(@Query(new ZodPipe(DtOrderQuery)) q: DtOrderQuery) {

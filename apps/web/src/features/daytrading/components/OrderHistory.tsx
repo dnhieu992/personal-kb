@@ -13,12 +13,15 @@ import {
   type OrderFilter,
   useCursorPager,
   useDtMutation,
+  type OrderRange,
   useDtOrders,
   useDtPrices,
+  useDtSummary,
   usdt,
   vnTime,
 } from "../api";
 import { Chip } from "./Chip";
+import { RangePicker, ReportCards } from "./OrdersReport";
 import { Pager } from "./Pager";
 import { ChartDialog, RISK } from "./SignalDialogs";
 
@@ -508,15 +511,19 @@ export function OrderHistory({
   onFilter: (f: OrderFilter) => void;
 }) {
   const pager = useCursorPager();
-  const q = useDtOrders(filter, pager.cursor);
+  const [range, setRange] = useState<OrderRange>({ key: "7d" });
+  const q = useDtOrders(filter, range, pager.cursor);
+  const summary = useDtSummary(range);
   const [open, setOpen] = useState<{
     kind: "chart" | "close" | ExitKind;
     o: DtOrder;
   } | null>(null);
   const rows = q.data?.items ?? [];
-  const prices = useDtPrices(
-    rows.filter((o) => o.status !== "closed").map((o) => o.symbol),
-  );
+  // one live price feed for the report and the table
+  const prices = useDtPrices([
+    ...rows.filter((o) => o.status !== "closed").map((o) => o.symbol),
+    ...(summary.data?.open.map((o) => o.symbol) ?? []),
+  ]);
   const last = (o: DtOrder) => prices.data?.[o.symbol];
   const actions = (o: DtOrder) => (
     <span className="inline-flex items-center gap-1">
@@ -575,6 +582,21 @@ export function OrderHistory({
 
   return (
     <div className="space-y-4">
+      <RangePicker
+        value={range}
+        onChange={(r) => {
+          pager.reset();
+          setRange(r);
+        }}
+      />
+      <ReportCards
+        summary={summary.data}
+        prices={prices.data}
+        loading={summary.isFetching}
+      />
+      {summary.error && (
+        <Alert>Could not load the report: {errorMessage(summary.error)}</Alert>
+      )}
       <div
         className="inline-flex rounded-lg border border-line bg-surface p-0.5"
         role="group"
@@ -610,10 +632,10 @@ export function OrderHistory({
           icon="wallet"
           title={
             filter === "all"
-              ? "No positions yet"
+              ? "No positions in this range"
               : filter === "open"
-                ? "No open positions"
-                : "No closed positions"
+                ? "No open positions in this range"
+                : "No closed positions in this range"
           }
           description="A position shows up here once its buy fills; limit buys still waiting are under Signals → Ordering. Buys placed on the exchange by hand show up here too once filled. Everything syncs with the exchange every minute."
         />

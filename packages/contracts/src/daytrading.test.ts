@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtPricesQuery, unrealisedPnl } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -59,6 +59,14 @@ describe('day trading contracts', () => {
     expect(DtAgentSignalQuery.parse({}).state).toBe('all');
     expect(DtAgentSignalQuery.parse({ state: 'to_grade', limit: '100' })).toMatchObject({ state: 'to_grade', limit: 100 });
     expect(DtAgentSignalQuery.safeParse({ state: 'open' }).success).toBe(false);
+  });
+
+  it('a range: either end optional, from before to', () => {
+    expect(DtRange.parse({})).toEqual({});
+    expect(DtRange.parse({ from: '2026-12-19T00:00:00.000Z' })).toEqual({ from: '2026-12-19T00:00:00.000Z' });
+    expect(DtRange.safeParse({ from: '2026-12-20T00:00:00Z', to: '2026-12-19T00:00:00Z' }).success).toBe(false);
+    expect(DtRange.safeParse({ from: 'yesterday' }).success).toBe(false);
+    expect(DtOrderQuery.parse({ status: 'open', from: '2026-12-19T00:00:00+07:00' })).toMatchObject({ status: 'open', limit: 20 });
   });
 
   it('signals filter: all by default, or ordering', () => {

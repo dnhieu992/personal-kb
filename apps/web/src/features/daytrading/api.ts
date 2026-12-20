@@ -7,6 +7,7 @@ import type {
   DtNote,
   DtNoteInput,
   DtOrder,
+  DtOrdersSummary,
   DtOverview,
   DtPlaceOrder,
   DtPrices,
@@ -31,6 +32,19 @@ export const PAGE_SIZE = 20;
 export type OrderFilter = "all" | "open" | "closed";
 export type SignalFilter = "all" | "ordering";
 
+/** The Order history range: the last 24 hours / 7 / 30 days up to now, or two local times picked by hand. */
+export type OrderRange =
+  | { key: "24h" | "7d" | "30d" }
+  | { key: "custom"; from: string; to: string };
+const SPAN = { "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000 };
+/** The range as the API takes it, worked out when asked (a relative one moves with the clock). */
+export function rangeQuery(r: OrderRange, now = Date.now()): { from?: string; to?: string } {
+  if (r.key !== "custom") return { from: new Date(now - SPAN[r.key]).toISOString() };
+  return { from: new Date(r.from).toISOString(), to: new Date(r.to).toISOString() };
+}
+const rangeKey = (r: OrderRange) =>
+  r.key === "custom" ? `${r.from}|${r.to}` : r.key;
+
 export const dtApi = {
   overview: () => http.get<DtOverview>("/daytrading/overview"),
   signals: (filter: SignalFilter, cursor?: string) =>
@@ -41,12 +55,15 @@ export const dtApi = {
     }),
   signal: (id: string) => http.get<DtSignalDetail>(`/daytrading/signals/${id}`),
   manual: (v: DtManualSignal) => http.post<DtSignal>("/daytrading/signals", v),
-  orders: (status: OrderFilter, cursor?: string) =>
+  orders: (status: OrderFilter, range: OrderRange, cursor?: string) =>
     http.get<Page<DtOrder>>("/daytrading/orders", {
       status,
       limit: PAGE_SIZE,
+      ...rangeQuery(range),
       ...(cursor ? { cursor } : {}),
     }),
+  summary: (range: OrderRange) =>
+    http.get<DtOrdersSummary>("/daytrading/orders/summary", rangeQuery(range)),
   place: (v: DtPlaceOrder) => http.post<DtOrder>("/daytrading/orders", v),
   close: (id: string) => http.post<DtOrder>(`/daytrading/orders/${id}/close`),
   /** only the exit given changes: a price sets it, null removes it */
@@ -89,8 +106,10 @@ export const dtKeys = {
   signals: (filter: SignalFilter, cursor?: string) =>
     ["daytrading", "signals", filter, cursor ?? ""] as const,
   signal: (id: string) => ["daytrading", "signal", id] as const,
-  orders: (status: OrderFilter, cursor?: string) =>
-    ["daytrading", "orders", status, cursor ?? ""] as const,
+  orders: (status: OrderFilter, range: OrderRange, cursor?: string) =>
+    ["daytrading", "orders", status, rangeKey(range), cursor ?? ""] as const,
+  summary: (range: OrderRange) =>
+    ["daytrading", "orders-summary", rangeKey(range)] as const,
   exchange: () => ["daytrading", "exchange"] as const,
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
@@ -155,10 +174,22 @@ export const useDtSignals = (filter: SignalFilter, cursor?: string) =>
     // a waiting buy fills on the exchange: the minute sync moves it to the order history
     refetchInterval: 30_000,
   });
-export const useDtOrders = (status: OrderFilter, cursor?: string) =>
+export const useDtOrders = (
+  status: OrderFilter,
+  range: OrderRange,
+  cursor?: string,
+) =>
   useQuery({
-    queryKey: dtKeys.orders(status, cursor),
-    queryFn: () => dtApi.orders(status, cursor),
+    queryKey: dtKeys.orders(status, range, cursor),
+    queryFn: () => dtApi.orders(status, range, cursor),
+    placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  });
+
+export const useDtSummary = (range: OrderRange) =>
+  useQuery({
+    queryKey: dtKeys.summary(range),
+    queryFn: () => dtApi.summary(range),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });

@@ -293,6 +293,10 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await signals.list({ limit: 20, filter: 'ordering' })).items).toHaveLength(0);
     expect((await signals.list({ limit: 20, filter: 'all' })).items[0].order).toMatchObject({ status: 'open', filled: true });
     expect((await orders.list({ limit: 20, status: 'open' })).items.map((x) => x.id)).toEqual([o.id]);
+    // a range ending before the fill leaves it out; one from now on still has it (held now)
+    expect((await orders.list({ limit: 20, status: 'all', to: new Date(Date.now() - 3_600_000).toISOString() })).items).toHaveLength(0);
+    expect((await orders.list({ limit: 20, status: 'all', from: new Date().toISOString() })).items).toHaveLength(1);
+    expect(await orders.summary({})).toMatchObject({ realisedUsdt: 0, closed: 0, boughtUsdt: 50, open: [{ id: o.id, heldQty: 0.4995, costLeftUsdt: 50 }] });
     let row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
     expect(row).toMatchObject({ status: 'open', filledQty: 0.5, filledPrice: 100, sellQty: 0.4995 });
     expect(ex.calls).toContain('oco 0.4995 tp 104 stop 98/97.51');
@@ -306,6 +310,9 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await signals.detail(s.id)).chartCandles).toBe(3);
     expect((await orders.list({ limit: 20, status: 'closed' })).items).toHaveLength(1);
     expect((await orders.list({ limit: 20, status: 'open' })).items).toHaveLength(0);
+    // sold now: in a range from an hour ago, not in one from a minute ahead
+    expect(await orders.summary({ from: new Date(Date.now() - 3_600_000).toISOString() })).toMatchObject({ closed: 1, wins: 1, losses: 0, open: [], realisedUsdt: expect.closeTo(51.948 - 50 - 0.051948, 6) });
+    expect((await orders.summary({ from: new Date(Date.now() + 60_000).toISOString() })).closed).toBe(0);
   });
 
   it('closing: a waiting buy is cancelled; a held position has its OCO cancelled and sells at market', async () => {

@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtPlaceOrder, DtPrices, DtSetExits, Page } from '@pkb/contracts';
-import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Not, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
+import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtOrdersSummary, DtPlaceOrder, DtPrices, DtRange, DtSetExits, Page } from '@pkb/contracts';
+import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
+import { summarise } from './domain/report';
 import { addSale, buyPlan, capFor, checkSize, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { toOrder } from './dt-mappers';
@@ -86,12 +87,35 @@ export class OrdersService {
    * did) is shown on its signal instead; otherwise (the agent) every order, open = waiting or held.
    */
   async list(q: DtOrderQuery, positionsOnly = true): Promise<Page<DtOrder>> {
+    if (positionsOnly) {
+      const qb = this.held(q).orderBy('o.id', 'DESC').take(q.limit + 1);
+      if (q.status !== 'all') qb.andWhere('o.status = :status', { status: ORDER_STATUS[q.status] });
+      if (q.cursor) qb.andWhere('o.id < :cursor', { cursor: q.cursor });
+      return page(await qb.getMany(), q.limit, toOrder);
+    }
     const where: FindOptionsWhere<DtOrderEntity> = {
-      ...(positionsOnly ? { filledAt: Not(IsNull()) } : {}),
-      ...(q.status !== 'all' ? { status: positionsOnly ? ORDER_STATUS[q.status] : AGENT_STATUS[q.status] } : {}),
+      ...(q.status !== 'all' ? { status: AGENT_STATUS[q.status] } : {}),
       ...(q.cursor ? { id: LessThan(q.cursor) } : {}),
     };
     return page(await this.orders.find({ where, order: { id: 'DESC' }, take: q.limit + 1 }), q.limit, toOrder);
+  }
+
+  /** Positions (bought) held at some point in the range: bought by `to`, and still open or sold after `from`. */
+  private held(r: DtRange) {
+    const qb = this.orders.createQueryBuilder('o').where('o.filledAt IS NOT NULL');
+    if (r.to) qb.andWhere('o.filledAt <= :to', { to: new Date(r.to) });
+    if (r.from) qb.andWhere('(o.closedAt IS NULL OR o.closedAt >= :from)', { from: new Date(r.from) });
+    return qb;
+  }
+
+  /** The Order history report over a range (see summarise). */
+  async summary(r: DtRange, now = Date.now()): Promise<DtOrdersSummary> {
+    const rows = await this.held(r).getMany();
+    return summarise(
+      rows.map((o) => ({ ...o, ...toOrder(o), closedAt: o.closedAt })),
+      r.from ? Date.parse(r.from) : 0,
+      r.to ? Date.parse(r.to) : now,
+    );
   }
 
   async openUsdt(): Promise<number> {

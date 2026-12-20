@@ -128,8 +128,35 @@ export const DtSignalQuery = DtPageQuery.extend({ filter: z.enum(['all', 'orderi
 export type DtSignalQuery = z.infer<typeof DtSignalQuery>;
 
 /** Order history holds positions only (bought): open = held now · closed = sold · all. Buys waiting are on Signals. */
-export const DtOrderQuery = DtPageQuery.extend({ status: z.enum(['all', 'open', 'closed']).default('all') });
+/**
+ * A time range over positions: those held at some point in [from, to] (bought by `to`, and still open or sold after
+ * `from`). Either end may be left out (from = the start, to = now).
+ */
+export const DtRange = z
+  .object({ from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional() })
+  .refine((v) => !v.from || !v.to || Date.parse(v.from) < Date.parse(v.to), { message: 'From must be before to', path: ['to'] });
+export type DtRange = z.infer<typeof DtRange>;
+
+export const DtOrderQuery = DtPageQuery.extend({
+  status: z.enum(['all', 'open', 'closed']).default('all'),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+}).refine((v) => !v.from || !v.to || Date.parse(v.from) < Date.parse(v.to), { message: 'From must be before to', path: ['to'] });
 export type DtOrderQuery = z.infer<typeof DtOrderQuery>;
+
+/** The report over a range of positions (Order history cards); unrealised P&L is priced live on the page from `open`. */
+export interface DtOrdersSummary {
+  /** P&L of positions sold in the range */
+  realisedUsdt: number;
+  /** positions sold in the range: all, with a profit, with a loss */
+  closed: number;
+  wins: number;
+  losses: number;
+  /** USDT spent on the positions in the range (open and sold) */
+  boughtUsdt: number;
+  /** positions in the range still held: what the page needs to price them */
+  open: { id: string; symbol: string; heldQty: number; costLeftUsdt: number }[];
+}
 
 /** Place a real limit buy for a signal; size defaults to the cap for its risk level and may not exceed it. */
 export const DtPlaceOrder = z.object({

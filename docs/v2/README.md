@@ -94,7 +94,7 @@ app runs; AI endpoints answer 503.
   `BINANCE_TRADE_URL` for the testnet; not both), never in the DB. **Size caps** (`dt_size_setup`): a global
   row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole
   row per coin that overrides it; every order (page or agent) is checked under a lock on the global row. Order math is
-  pure (`domain/orders.ts`). Page tabs: **Order history** (positions only: bought; keyset-paged on the UUID v7 id), **Signals** (filter Ordering = a limit buy waiting; each row shows its latest order, cancel from there), **Notebook**, **Setup** (exchange,
+  pure (`domain/orders.ts`). Page tabs: **Order history** (positions only: bought; a range 24H / 7D / 30D / custom = positions held in it, with report cards from `GET /daytrading/orders/summary`: total, realised, unrealised priced live; keyset-paged on the UUID v7 id), **Signals** (filter Ordering = a limit buy waiting; each row shows its latest order, cancel from there), **Notebook**, **Setup** (exchange,
   watchlist, sizes, agent tokens). No
   model calls here. `dt_plan`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
   `dt_setting` and `ai_credit_topup` are left from earlier versions (unused, no data dropped).
