@@ -1,5 +1,5 @@
 import { DT_FEE_PCT, type DtOrder, unrealisedPnl } from "@pkb/contracts";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
@@ -170,7 +170,8 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
 
 /**
  * Sets or moves TP / SL of a held position: one OCO sell on the exchange for the coins held, TP a limit above the
- * price, SL a stop-limit below it. Shows what each would bring at today's fill.
+ * price, SL a stop-limit below it. Shows what each would bring at today's fill. With none set yet, both start at the
+ * price when it opens, to be nudged up / down and sent.
  */
 function ExitsDialog({
   o,
@@ -182,8 +183,17 @@ function ExitsDialog({
   onClose: () => void;
 }) {
   const save = useDtMutation(dtApi.setExits);
-  const [tp, setTp] = useState(o.tp != null ? String(o.tp) : "");
-  const [sl, setSl] = useState(o.sl != null ? String(o.sl) : "");
+  const fresh = o.tp == null && o.sl == null;
+  const now = last != null ? String(last) : "";
+  const [tp, setTp] = useState(o.tp != null ? String(o.tp) : now);
+  const [sl, setSl] = useState(o.sl != null ? String(o.sl) : now);
+  const [touched, setTouched] = useState(!fresh);
+  // the price may arrive after the dialog opens: fill what is still empty, once
+  useEffect(() => {
+    if (!fresh || last == null) return;
+    setTp((v) => v || String(last));
+    setSl((v) => v || String(last));
+  }, [fresh, last]);
   const tpN = Number(tp);
   const slN = Number(sl);
   const entry = o.filledPrice ?? o.price;
@@ -235,7 +245,10 @@ function ExitsDialog({
               step="any"
               autoFocus
               value={tp}
-              onChange={(e) => setTp(e.target.value)}
+              onChange={(e) => {
+                setTp(e.target.value);
+                setTouched(true);
+              }}
             />
             <span className="block text-xs text-success-text">{line(tpN)}</span>
           </label>
@@ -247,12 +260,22 @@ function ExitsDialog({
               min={0}
               step="any"
               value={sl}
-              onChange={(e) => setSl(e.target.value)}
+              onChange={(e) => {
+                setSl(e.target.value);
+                setTouched(true);
+              }}
             />
             <span className="block text-xs text-danger-text">{line(slN)}</span>
           </label>
         </div>
-        {problem && <Alert>{problem}</Alert>}
+        {!touched && fresh && tpN > 0 ? (
+          <p className="text-xs text-fg-muted">
+            Both start at the price when this opened ({formatPx(tpN)}): raise
+            take profit, lower stop loss, then place.
+          </p>
+        ) : (
+          problem && <Alert>{problem}</Alert>
+        )}
         <p className="text-xs text-fg-subtle">
           One OCO sell order on the exchange for everything held: TP as a limit
           sell, SL as a stop-limit (sells a little under the stop if needed);
