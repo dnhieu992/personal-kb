@@ -30,6 +30,7 @@ const REASON: Record<string, string> = {
   tp: "TP hit",
   sl: "SL hit",
   manual: "Closed by hand",
+  sold: "Sold on exchange",
   cancelled: "Cancelled",
   expired: "Expired",
   rejected: "Rejected",
@@ -43,12 +44,34 @@ const FILTERS: [OrderFilter, string][] = [
 const pnl = (v: number | null) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)} USDT`;
 
+/** Placed on the exchange by hand and synced in: no risk level, the badge says where it came from. */
+const SOURCE = { exchange: { label: "From exchange", tone: "tone-amber" } };
+
+function RiskCell({ o }: { o: DtOrder }) {
+  return o.source === "exchange" ? (
+    <span title="Placed on the exchange by hand; synced in every minute">
+      <Chip map={SOURCE} k="exchange" />
+    </span>
+  ) : (
+    <Chip map={RISK} k={o.risk} />
+  );
+}
+
+/** Share of a held position already sold (a position from the exchange can be sold there in parts). */
+const soldPct = (o: DtOrder) =>
+  o.status === "open" && o.soldQty && o.filledQty
+    ? Math.min(100, Math.round((o.soldQty / o.filledQty) * 100))
+    : null;
+
 function StatusCell({ o }: { o: DtOrder }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <Chip map={STATUS} k={o.status} />
       {o.closeReason && (
         <span className="text-xs text-fg-muted">{REASON[o.closeReason]}</span>
+      )}
+      {soldPct(o) != null && (
+        <span className="text-xs text-fg-muted">{soldPct(o)}% sold</span>
       )}
       {o.error && (
         <span className="text-danger-text" title={o.error} aria-label={o.error}>
@@ -71,7 +94,7 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
         <p className="text-sm text-fg-muted">
           {o.status === "pending"
             ? `The limit buy at ${formatPx(o.price)} is cancelled on the exchange (anything already filled is sold at market).`
-            : `TP/SL are cancelled and ${formatPx(o.filledQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
+            : `${o.source === "app" ? "TP/SL are cancelled and " : ""}${formatPx((o.filledQty ?? 0) - (o.soldQty ?? 0))} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
@@ -182,7 +205,7 @@ export function OrderHistory({
                 ? "No open orders"
                 : "No closed orders"
           }
-          description="Place one with Order on a signal (or ask the agent to); it shows up here and syncs with the exchange every minute."
+          description="Place one with Order on a signal (or ask the agent to); orders placed on the exchange by hand show up here too. Everything syncs with the exchange every minute."
         />
       ) : (
         <>
@@ -194,7 +217,7 @@ export function OrderHistory({
                   <span className="text-xs text-fg-subtle">
                     {vnTime(o.createdAt)}
                   </span>
-                  <Chip map={RISK} k={o.risk} />
+                  <RiskCell o={o} />
                   <span className="flex-1" />
                   <StatusCell o={o} />
                 </div>
@@ -271,7 +294,7 @@ export function OrderHistory({
                     </td>
                     <td className={num}>{formatPx(o.price)}</td>
                     <td className="px-4 py-3">
-                      <Chip map={RISK} k={o.risk} />
+                      <RiskCell o={o} />
                     </td>
                     <td
                       className={cx(num, "whitespace-nowrap")}
@@ -281,11 +304,24 @@ export function OrderHistory({
                     </td>
                     <td className={num}>{formatPx(o.filledPrice)}</td>
                     <td className={cx(num, "whitespace-nowrap")}>
-                      <span className="text-success-text">
-                        {formatPx(o.tp)}
-                      </span>{" "}
-                      /{" "}
-                      <span className="text-danger-text">{formatPx(o.sl)}</span>
+                      {o.tp == null && o.sl == null ? (
+                        <span
+                          className="text-fg-subtle"
+                          title="Set on the exchange, if at all"
+                        >
+                          —
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-success-text">
+                            {formatPx(o.tp)}
+                          </span>{" "}
+                          /{" "}
+                          <span className="text-danger-text">
+                            {formatPx(o.sl)}
+                          </span>
+                        </>
+                      )}
                     </td>
                     <td className={num}>{formatPx(o.exitPrice)}</td>
                     <td

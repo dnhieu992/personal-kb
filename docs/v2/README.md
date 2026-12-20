@@ -78,7 +78,12 @@ app runs; AI endpoints answer 503.
   overview), lets you make a setup by hand (it fetches public 30m candles for the chart), and places **real spot orders
   on BingX or Binance** (`dt_order`, one exchange: whichever keys are set; `exchange.ts` is the shared interface): a GTC limit buy, then an OCO with TP (limit maker) and SL (stop-limit) for the coins
   received after fees; `DAYTRADING_SYNC_CRON` (every minute) follows fills, TP/SL and expiry at the signal's
-  `validTo`; closing cancels a waiting buy or sells a held position at market. Keys only in env (`BINGX_API_KEY` /
+  `validTo`; closing cancels a waiting buy or sells a held position at market. The same sync takes in **orders placed
+  on the exchange by hand** from `DAYTRADING_IMPORT_FROM` on (BingX only: it lists every pair's orders; empty = off):
+  a hand buy becomes a `dt_order` row with `source = 'exchange'` (no signal, risk, TP/SL or expiry; the app never
+  places TP/SL for it), and hand sales close such positions oldest first, in parts if need be (`soldQty`,
+  `closeReason = 'sold'`); the part of a sale covering coins held from before is left out, and each hand sale is
+  counted once (`dt_exchange_sell`). The app's own sell orders are known by `exitOrderIds`. Keys only in env (`BINGX_API_KEY` /
   `BINGX_API_SECRET` + `BINGX_TRADE_URL` for simulated trading, or `BINANCE_API_KEY` / `BINANCE_API_SECRET` +
   `BINANCE_TRADE_URL` for the testnet; not both), never in the DB. **Size caps** (`dt_size_setup`): a global
   row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole

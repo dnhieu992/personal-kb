@@ -97,3 +97,41 @@ export function realisedPnl(a: { buyQuote: number; buyQty: number; soldQty: numb
   const cost = (a.buyQuote * a.soldQty) / a.buyQty;
   return Number((a.sellQuote - cost - a.quoteFees).toFixed(8));
 }
+
+/** What a position has bought and sold so far (sales add up: one market sale, an OCO leg, or hand sales in parts). */
+export interface Position {
+  buyQuote: number | null;
+  buyQuoteFee: number | null;
+  filledQty: number | null;
+  /** coins the buy left to sell (bought less a fee in the coin) */
+  sellQty: number | null;
+  soldQty: number | null;
+  sellQuote: number | null;
+  sellQuoteFee: number | null;
+}
+
+const r12 = (n: number) => Number(n.toPrecision(15));
+
+/**
+ * Adds (part of) a sale to a position. It is done when `final` (the app sold it all, or an OCO leg filled) or when
+ * what is left is too few to sell; then its profit counts the whole buy cost over the coins it could sell, so a buy
+ * fee taken in the coin is a cost too.
+ */
+export function addSale(
+  p: Position,
+  sale: { qty: number; quote: number; fee: number },
+  f: Pick<Filters, 'stepSize' | 'minQty'>,
+  final: boolean,
+): { soldQty: number; sellQuote: number; sellQuoteFee: number; exitPrice: number | null; done: boolean; pnlUsdt: number | null } {
+  const soldQty = r12((p.soldQty ?? 0) + sale.qty);
+  const sellQuote = r12((p.sellQuote ?? 0) + sale.quote);
+  const sellQuoteFee = r12((p.sellQuoteFee ?? 0) + sale.fee);
+  const exitPrice = soldQty > 0 ? Number((sellQuote / soldQty).toPrecision(12)) : null;
+  const held = p.sellQty ?? p.filledQty ?? 0;
+  const left = held - soldQty;
+  const done = final || left <= 1e-12 || left < f.stepSize - 1e-12 || left < f.minQty - 1e-12;
+  if (!done) return { soldQty, sellQuote, sellQuoteFee, exitPrice, done, pnlUsdt: null };
+  const share = held > 0 ? Math.min(1, soldQty / held) : 0;
+  const pnlUsdt = realisedPnl({ buyQuote: p.buyQuote ?? 0, buyQty: held, soldQty: Math.min(soldQty, held), sellQuote, quoteFees: (p.buyQuoteFee ?? 0) * share + sellQuoteFee });
+  return { soldQty, sellQuote, sellQuoteFee, exitPrice, done, pnlUsdt };
+}

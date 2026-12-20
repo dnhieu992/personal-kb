@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DtAgentSignals } from '@pkb/contracts';
-import { ExchangeError as BinanceError, type ExOrder, type ExOrderList } from '../../src/isolated/daytrading/exchange';
+import { ExchangeError as BinanceError, type ExListedOrder, type ExOrder, type ExOrderList, type OrderStatus } from '../../src/isolated/daytrading/exchange';
 import type { BinanceClient } from '../../src/isolated/daytrading/binance.client';
+import { DtExchangeSellEntity } from '../../src/isolated/daytrading/dt-exchange-sell.entity';
 import { DtNoteEntity } from '../../src/isolated/daytrading/dt-note.entity';
 import { DtOrderEntity } from '../../src/isolated/daytrading/dt-order.entity';
 import { DtRunEntity } from '../../src/isolated/daytrading/dt-run.entity';
@@ -17,6 +18,7 @@ import { WatchlistService } from '../../src/isolated/daytrading/watchlist.servic
 import { freshDb, IT_URL } from './db';
 
 const T = 1_800_000;
+const START = Date.now() - 3_600_000;
 
 /** Undoes migrations, newest first, down to and including `name`. */
 async function undoThrough(ds: { query: (q: string) => Promise<unknown>; undoLastMigration: (o: { transaction: 'each' }) => Promise<void> }, name: string) {
@@ -27,11 +29,13 @@ async function undoThrough(ds: { query: (q: string) => Promise<unknown>; undoLas
   }
 }
 
-/** A tiny in-memory Binance spot: limit buys rest until `fill`, the OCO until `hit`. */
+type FakeOrder = ExOrder & { clientId?: string; symbol: string; side?: 'BUY' | 'SELL'; time?: number; qty?: number };
+
+/** A tiny in-memory spot exchange: limit buys rest until `fill`, the OCO until `hit`; `hand` places an order "on the exchange". */
 class FakeExchange {
   testnet = true;
   name = 'binance' as const;
-  orders = new Map<string, ExOrder & { clientId?: string; symbol: string }>();
+  orders = new Map<string, FakeOrder>();
   lists = new Map<string, ExOrderList & { qty: number; tp: number; stopLimit: number }>();
   coin = 0;
   next = 1;
@@ -47,7 +51,7 @@ class FakeExchange {
   async limitBuy(symbol: string, qty: number, price: number, clientId: string) {
     this.calls.push(`buy ${qty}@${price}`);
     if (this.failBuy) throw this.failBuy;
-    const o = { orderId: String(this.next++), status: 'NEW' as const, type: 'LIMIT', price, executedQty: 0, quoteQty: 0, updateTime: 1, clientId, symbol, qty };
+    const o = { orderId: String(this.next++), status: 'NEW' as const, type: 'LIMIT', price, executedQty: 0, quoteQty: 0, updateTime: 1, clientId, symbol, qty, side: 'BUY' as const, time: Date.now() };
     this.orders.set(o.orderId, o);
     return o;
   }
@@ -74,8 +78,9 @@ class FakeExchange {
   }
   async ocoSell(symbol: string, qty: number, tp: number, stop: number, stopLimit: number) {
     this.calls.push(`oco ${qty} tp ${tp} stop ${stop}/${stopLimit}`);
-    const a = { orderId: String(this.next++), status: 'NEW' as const, type: 'LIMIT_MAKER', price: tp, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
-    const b = { orderId: String(this.next++), status: 'NEW' as const, type: 'STOP_LOSS_LIMIT', price: stopLimit, executedQty: 0, quoteQty: 0, updateTime: 1, symbol };
+    const leg = { executedQty: 0, quoteQty: 0, updateTime: 1, symbol, side: 'SELL' as const, time: Date.now(), qty };
+    const a = { ...leg, orderId: String(this.next++), status: 'NEW' as const, type: 'LIMIT_MAKER', price: tp };
+    const b = { ...leg, orderId: String(this.next++), status: 'NEW' as const, type: 'STOP_LOSS_LIMIT', price: stopLimit };
     this.orders.set(a.orderId, a);
     this.orders.set(b.orderId, b);
     const l = { orderListId: String(this.next++), listOrderStatus: 'EXECUTING' as const, orderIds: [a.orderId, b.orderId], qty, tp, stopLimit };
@@ -104,13 +109,26 @@ class FakeExchange {
   async marketSell(symbol: string, qty: number) {
     this.calls.push(`sell ${qty}`);
     this.coin -= qty;
-    const o = { orderId: String(this.next++), status: 'FILLED' as const, type: 'MARKET', price: 0, executedQty: qty, quoteQty: qty * 99, updateTime: Date.now(), symbol };
+    const o = { orderId: String(this.next++), status: 'FILLED' as const, type: 'MARKET', price: 0, executedQty: qty, quoteQty: qty * 99, updateTime: Date.now(), symbol, side: 'SELL' as const, time: Date.now() };
     this.orders.set(o.orderId, o);
     return o;
   }
   async fees(_s: string, id: string) {
     const o = this.orders.get(id)!;
-    return o.type === 'LIMIT' ? { base: o.executedQty * 0.001, quote: 0 } : { base: 0, quote: o.quoteQty * 0.001 };
+    return o.side === 'BUY' ? { base: o.executedQty * 0.001, quote: 0 } : { base: 0, quote: o.quoteQty * 0.001 };
+  }
+  /** An order placed on the exchange by hand (no client id); a filled buy brings the coins less the fee, a sale takes them. */
+  hand(side: 'BUY' | 'SELL', qty: number, price: number, a: { status?: OrderStatus; type?: string; time?: number } = {}) {
+    const status = a.status ?? 'FILLED';
+    const executedQty = status === 'FILLED' ? qty : 0;
+    const o: FakeOrder = { orderId: String(this.next++), status, type: a.type ?? 'LIMIT', price, executedQty, quoteQty: executedQty * price, updateTime: Date.now(), symbol: 'ETHUSDT', side, time: a.time ?? Date.now(), qty, clientId: '' };
+    this.orders.set(o.orderId, o);
+    this.coin += side === 'BUY' ? executedQty * 0.999 : -executedQty;
+    return o.orderId;
+  }
+  /** Every order, ours included (the sync must tell them apart). */
+  async recentOrders(): Promise<ExListedOrder[]> {
+    return [...this.orders.values()].map((o) => ({ ...o, side: o.side ?? 'BUY', clientOrderId: o.clientId ?? '', origQty: o.qty ?? o.executedQty, origQuoteQty: 0, time: o.time ?? 0 }));
   }
 }
 
@@ -150,18 +168,20 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
   let orders: OrdersService;
 
   beforeAll(async () => {
-    db = await freshDb([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity]);
+    db = await freshDb([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtExchangeSellEntity]);
   });
   afterAll(async () => db?.drop());
 
   beforeEach(async () => {
     await db.ds.query('DELETE FROM dt_order');
+    await db.ds.query('DELETE FROM dt_exchange_sell');
     await db.ds.query('DELETE FROM dt_signal');
     await db.ds.query("DELETE FROM dt_size_setup WHERE symbol <> '*'");
     ex = new FakeExchange();
     signals = new SignalsService(db.ds, db.ds.getRepository(DtSignalEntity), db.ds.getRepository(DtRunEntity), market);
     sizes = new SizeSetupService(db.ds.getRepository(DtSizeSetupEntity));
-    orders = new OrdersService(db.ds, db.ds.getRepository(DtOrderEntity), signals, sizes, ex as never);
+    // hand orders are synced in from an hour ago: the app's own orders must never be taken for them
+    orders = new OrdersService(db.ds, db.ds.getRepository(DtOrderEntity), signals, sizes, ex as never, START);
     await sizes.putGlobal({ row: { safe: 100, medium: 50, risk: 20, high_risk: 0 }, maxOpenUsdt: 120 });
   });
 
@@ -250,9 +270,9 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     ex.hit(row.ocoListId!, 'tp');
     await orders.sync();
     row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
-    expect(row).toMatchObject({ status: 'closed', closeReason: 'tp', exitPrice: 104 });
-    // 0.4995 × 104 = 51.948 for 0.4995 of the 0.5 bought for 50 (49.95), less 0.051948 sell fee
-    expect(row.pnlUsdt).toBeCloseTo(51.948 - 49.95 - 0.051948, 6);
+    expect(row).toMatchObject({ status: 'closed', closeReason: 'tp', exitPrice: 104, soldQty: 0.4995 });
+    // 0.4995 × 104 = 51.948 for all the coins the 50 USDT buy left after its fee in the coin, less 0.051948 sell fee
+    expect(row.pnlUsdt).toBeCloseTo(51.948 - 50 - 0.051948, 6);
     await new Promise((r) => setTimeout(r, 50));
     expect((await signals.detail(s.id)).chartCandles).toBe(3);
     expect((await orders.list({ limit: 20, status: 'closed' })).items).toHaveLength(1);
@@ -280,6 +300,70 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     ex.failBuy = new BinanceError('Binance 400 (-2010): insufficient balance', 400, -2010);
     await expect(orders.place({ signalId: s.id })).rejects.toThrow(/insufficient/);
     expect(await orders.openUsdt()).toBe(0);
+  });
+
+  it('hand orders: a buy placed on the exchange is followed without TP/SL; hand sales close it in parts; earlier orders stay out', async () => {
+    const repo = db.ds.getRepository(DtOrderEntity);
+    ex.hand('BUY', 1, 90, { time: START - 60_000 }); // before the start: never synced, its coins are "old"
+    ex.hand('BUY', 0.3, 95, { status: 'CANCELED' }); // cancelled unfilled: not worth a row
+    ex.hand('SELL', 0.5, 100); // sells old coins: counted once, changes nothing
+    const buy = ex.hand('BUY', 0.2, 100, { status: 'NEW' });
+    expect(await orders.sync()).toBe(2);
+    let row = await repo.findOneByOrFail({ exchangeOrderId: buy });
+    expect(row).toMatchObject({ source: 'exchange', status: 'pending', signalId: null, risk: null, tp: null, sl: null, validTo: null, price: 100, qty: 0.2, sizeUsdt: 20 });
+    expect(await repo.count()).toBe(1);
+    expect(await db.ds.getRepository(DtExchangeSellEntity).findBy({})).toMatchObject([{ qty: 0.5, appliedQty: 0 }]);
+    expect(await orders.openUsdt()).toBe(0); // the size caps are for the app's own orders
+
+    // an app order alongside, filled with its OCO: never taken for a hand order
+    const { signals: [s] } = await signals.submit(agentSignals());
+    const app = await orders.place({ signalId: s.id });
+    ex.fill(app.exchangeOrderId!);
+    ex.fill(buy);
+    await orders.sync(Date.now() + 365 * 86_400_000); // no expiry for a hand buy, even much later
+    row = await repo.findOneByOrFail({ id: row.id });
+    expect(row).toMatchObject({ status: 'open', filledQty: 0.2, filledPrice: 100, sellQty: 0.1998, ocoListId: null });
+    expect(ex.calls.filter((c) => c.startsWith('oco'))).toHaveLength(1); // the app order's only
+    expect(await repo.count()).toBe(2);
+
+    ex.hand('SELL', 0.1, 110, { type: 'MARKET' });
+    await orders.sync();
+    row = await repo.findOneByOrFail({ id: row.id });
+    expect(row).toMatchObject({ status: 'open', soldQty: 0.1, exitPrice: 110, pnlUsdt: null });
+
+    // the app order's TP fills: it closes as before, its leg is not a hand sale
+    const appRow = await repo.findOneByOrFail({ id: app.id });
+    ex.hit(appRow.ocoListId!, 'tp');
+    // sells 1 ETH: 0.0998 closes the hand position, the rest were old coins
+    ex.hand('SELL', 1, 120, { type: 'MARKET' });
+    await orders.sync();
+    row = await repo.findOneByOrFail({ id: row.id });
+    expect(row).toMatchObject({ status: 'closed', closeReason: 'sold', soldQty: 0.1998, sellQuote: 22.976 });
+    expect(row.pnlUsdt).toBeCloseTo(22.976 - 20 - 0.011 - 0.011976, 6);
+    expect(await repo.findOneByOrFail({ id: app.id })).toMatchObject({ status: 'closed', closeReason: 'tp', soldQty: 0.4995 });
+    expect((await db.ds.getRepository(DtExchangeSellEntity).findBy({})).map((x) => x.appliedQty).sort()).toEqual([0, 0.0998, 0.1]);
+
+    // nothing counts twice
+    expect(await orders.sync()).toBe(0);
+    expect(await repo.findOneByOrFail({ id: row.id })).toMatchObject({ soldQty: 0.1998, sellQuote: 22.976 });
+    const listed = (await orders.list({ limit: 20, status: 'all' })).items;
+    expect(listed.map((o) => o.source).sort()).toEqual(['app', 'exchange']);
+  });
+
+  it('a hand market buy filled at once is held straight away; closing it from the app sells what is left at market', async () => {
+    const id = ex.hand('BUY', 0.2, 100, { type: 'MARKET' });
+    ex.orders.get(id)!.price = 0; // a market order has no price: the average fill is used
+    await orders.sync();
+    const row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ exchangeOrderId: id });
+    expect(row).toMatchObject({ source: 'exchange', status: 'open', price: 100, filledPrice: 100, sellQty: 0.1998 });
+    ex.hand('SELL', 0.05, 110, { type: 'MARKET' });
+    await orders.sync();
+    const closed = await orders.close(row.id);
+    expect(closed).toMatchObject({ status: 'closed', closeReason: 'manual', soldQty: 0.1998 });
+    expect(ex.calls.at(-1)).toBe('sell 0.1498');
+    // 0.05 × 110 + 0.1498 × 99 for the 20 USDT, less 0.1% fees on each sale
+    expect(closed.pnlUsdt).toBeCloseTo(5.5 + 14.8302 - 20 - 0.0055 - 0.0148302, 6);
+    expect(await orders.sync()).toBe(0); // the app's market sale is not a hand sale
   });
 
   it('an expired signal cannot be ordered', async () => {

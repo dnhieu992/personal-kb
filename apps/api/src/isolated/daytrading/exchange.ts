@@ -28,6 +28,20 @@ export interface ExOrderList {
   orderIds: string[];
 }
 
+/** An order of any pair as the exchange lists it (to sync orders placed there by hand). */
+export interface ExListedOrder extends ExOrder {
+  /** Binance-style (ETHUSDT) */
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  /** '' when none was given */
+  clientOrderId: string;
+  origQty: number;
+  /** USDT asked for by a market buy by amount (0 otherwise) */
+  origQuoteQty: number;
+  /** when it was placed */
+  time: number;
+}
+
 export class ExchangeError extends Error {
   constructor(
     message: string,
@@ -64,4 +78,9 @@ export interface TradeExchange {
   cancelOrderList(symbol: string, orderListId: string): Promise<void>;
   /** fees of an order's fills: in the coin (`base`), in USDT (`quote`); other assets (BNB) are left out */
   fees(symbol: string, orderId: string): Promise<{ base: number; quote: number }>;
+  /**
+   * Every USDT-pair order working now, and every one finished (filled, cancelled…) with its last update in
+   * [from, to]. Only where the exchange lists orders of all pairs at once (BingX); without it nothing is synced in.
+   */
+  recentOrders?(from: number, to: number): Promise<ExListedOrder[]>;
 }

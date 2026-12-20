@@ -116,8 +116,12 @@ export type DtPageQuery = z.infer<typeof DtPageQuery>;
 /** pending = limit buy on the book · open = filled, TP/SL (OCO) working · closed = done (see closeReason). */
 export const DT_ORDER_STATUSES = ['pending', 'open', 'closed'] as const;
 export type DtOrderStatus = (typeof DT_ORDER_STATUSES)[number];
-export const DT_ORDER_CLOSE_REASONS = ['tp', 'sl', 'manual', 'cancelled', 'expired', 'rejected'] as const;
+/** sold = sold on the exchange by hand (an order placed there, not from this app) */
+export const DT_ORDER_CLOSE_REASONS = ['tp', 'sl', 'manual', 'sold', 'cancelled', 'expired', 'rejected'] as const;
 export type DtOrderCloseReason = (typeof DT_ORDER_CLOSE_REASONS)[number];
+/** app = placed here from a signal · exchange = placed on the exchange by hand, synced in (no signal, risk, TP/SL) */
+export const DT_ORDER_SOURCES = ['app', 'exchange'] as const;
+export type DtOrderSource = (typeof DT_ORDER_SOURCES)[number];
 
 /** open = pending or open (still live on the exchange) · closed · all */
 export const DtOrderQuery = DtPageQuery.extend({ status: z.enum(['all', 'open', 'closed']).default('all') });
@@ -230,20 +234,26 @@ export interface DtNote {
 
 export interface DtOrder {
   id: string;
+  source: DtOrderSource;
   signalId: string | null;
   symbol: string;
   status: DtOrderStatus;
-  risk: DtRisk;
+  /** null for an order synced from the exchange */
+  risk: DtRisk | null;
   /** USDT committed to the limit buy */
   sizeUsdt: number;
   /** limit price */
   price: number;
   qty: number;
-  tp: number;
-  sl: number;
+  /** null for an order synced from the exchange (its TP / SL, if any, are orders there) */
+  tp: number | null;
+  sl: number | null;
   filledQty: number | null;
   filledPrice: number | null;
   filledAt: string | null;
+  /** coins sold so far (a position synced from the exchange may be sold in parts there) */
+  soldQty: number | null;
+  /** average sale price */
   exitPrice: number | null;
   closedAt: string | null;
   closeReason: DtOrderCloseReason | null;
@@ -252,7 +262,8 @@ export interface DtOrder {
   exchangeOrderId: string | null;
   /** the last problem syncing with the exchange (retried every minute) */
   error: string | null;
-  validTo: string;
+  /** null = no expiry (an order synced from the exchange) */
+  validTo: string | null;
   createdAt: string;
 }
 
@@ -269,7 +280,7 @@ export interface DtExchangeStatus {
   ok: boolean;
   usdtFree: number | null;
   usdtLocked: number | null;
-  /** USDT in pending and open orders */
+  /** USDT in pending and open orders placed from this app (orders synced from the exchange are left out) */
   openUsdt: number;
   error: string | null;
 }

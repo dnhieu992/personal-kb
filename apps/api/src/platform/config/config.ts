@@ -52,6 +52,12 @@ export const Env = z
     BINANCE_TRADE_URL: z.string().url().default('https://api.binance.com'),
     // Sync real orders with the exchange (fills, TP/SL, expiry): every minute at :15; empty = off.
     DAYTRADING_SYNC_CRON: z.string().default('15 * * * * *'),
+    // Orders placed on the exchange by hand from this time on (ISO) are synced into the order history by the same
+    // sync; earlier orders and coins held from before are never taken in. Empty = off.
+    DAYTRADING_IMPORT_FROM: z
+      .string()
+      .default('2026-12-20T00:00:00Z')
+      .refine((v) => v === '' || !Number.isNaN(Date.parse(v)), 'an ISO date-time, or empty to turn it off'),
   })
   .superRefine((e, ctx) => {
     if (e.STORAGE_DRIVER === 'r2') {

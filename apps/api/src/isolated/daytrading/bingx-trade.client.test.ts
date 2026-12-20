@@ -95,4 +95,41 @@ describe('BingxTradeClient', () => {
   it('keeps only integers of 16+ digits as text', () => {
     expect(parseBig(`{"a":${BIG},"b":[${BIG}, 12],"c":1.5,"d":"x"}`)).toEqual({ a: BIG, b: [BIG, 12], c: 1.5, d: 'x' });
   });
+
+  it('lists every pair: open orders, then history pages until a short one; USDT pairs only, each order once', async () => {
+    const calls: Call[] = [];
+    const row = (id: string, symbol = 'NEAR-USDT', extra = '') =>
+      `{"symbol":"${symbol}","orderId":${id},"price":"2.385","origQty":"10.482","executedQty":"10.482","cummulativeQuoteQty":"24.99957","status":"FILLED","type":"LIMIT","side":"BUY","time":1797733848198,"updateTime":1797733848217,"origQuoteOrderQty":"25","clientOrderId":""${extra}}`;
+    const page1 = Array.from({ length: 100 }, (_, i) => row(`21344765808842${17000 + i}`)).join(',');
+    const c = client((x) => {
+      if (x.url.pathname.endsWith('/openOrders')) return ok(`{"orders":[${row(BIG, 'ETH-USDT', ',"side":"SELL"').replace('"side":"BUY",', '').replace('"FILLED"', '"PENDING"')}]}`);
+      const page = x.url.searchParams.get('pageIndex');
+      return ok(`{"orders":[${page === '1' ? page1 : `${row(BIG, 'ETH-USDT')},${row('2134476580884219999', 'NEAR-BTC')}`}]}`);
+    }, calls);
+    const list = await c.recentOrders(1_000, 2_000);
+    expect(calls.map((x) => `${x.url.pathname} ${x.url.searchParams.get('pageIndex') ?? ''}`)).toEqual([
+      '/openApi/spot/v1/trade/openOrders ',
+      '/openApi/spot/v1/trade/historyOrders 1',
+      '/openApi/spot/v1/trade/historyOrders 2',
+    ]);
+    const h = calls[1].url.searchParams;
+    expect([h.get('startTime'), h.get('endTime'), h.get('pageSize'), h.get('symbol')]).toEqual(['1000', '2000', '100', null]);
+    expect(list).toHaveLength(101);
+    expect(list[0]).toMatchObject({ orderId: BIG, symbol: 'ETHUSDT', side: 'SELL', status: 'NEW' });
+    expect(list[1]).toEqual({
+      orderId: '2134476580884217000',
+      symbol: 'NEARUSDT',
+      side: 'BUY',
+      status: 'FILLED',
+      type: 'LIMIT',
+      price: 2.385,
+      origQty: 10.482,
+      origQuoteQty: 25,
+      executedQty: 10.482,
+      quoteQty: 24.99957,
+      clientOrderId: '',
+      time: 1797733848198,
+      updateTime: 1797733848217,
+    });
+  });
 });

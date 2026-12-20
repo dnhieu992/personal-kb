@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { Filters } from './domain/orders';
 import { fmt } from './domain/orders';
-import { ExchangeError, type ExOrder, type ExOrderList, type OrderStatus, type TradeExchange } from './exchange';
+import { ExchangeError, type ExListedOrder, type ExOrder, type ExOrderList, type OrderStatus, type TradeExchange } from './exchange';
 import type { TradeDeps } from './binance-trade.client';
 
 /**
@@ -45,6 +45,24 @@ const toOrder = (o: Raw): ExOrder => ({
   quoteQty: Number(o.cummulativeQuoteQty ?? 0),
   updateTime: Number(o.updateTime ?? o.transactTime ?? o.time ?? 0),
 });
+
+/** Pages of order history read per sync at most (100 orders each). */
+const MAX_PAGES = 20;
+
+/** A listed order of a USDT pair (others are left out: the app trades against USDT only). */
+const toListed = (o: Raw): ExListedOrder | null => {
+  const pair = String(o.symbol ?? '');
+  if (!pair.endsWith('-USDT')) return null;
+  return {
+    ...toOrder(o),
+    symbol: pair.replace('-USDT', 'USDT'),
+    side: String(o.side) === 'SELL' ? 'SELL' : 'BUY',
+    clientOrderId: String(o.clientOrderId ?? o.origClientOrderId ?? ''),
+    origQty: Number(o.origQty ?? 0),
+    origQuoteQty: Number(o.origQuoteOrderQty ?? 0),
+    time: Number(o.time ?? 0),
+  };
+};
 
 export class BingxTradeClient implements TradeExchange {
   readonly name = 'bingx' as const;
@@ -170,6 +188,26 @@ export class BingxTradeClient implements TradeExchange {
     const leg = d.orders?.[0]?.orderId;
     if (leg === undefined) throw new ExchangeError(`BingX OCO ${orderListId} has no legs`, 400, null, true);
     await this.call('POST', '/openApi/spot/v1/oco/cancel', { orderId: String(leg) }, true, true);
+  }
+
+  /** Open orders, then history pages (filtered by last update on BingX) newest first; both without a symbol = every pair. */
+  async recentOrders(from: number, to: number): Promise<ExListedOrder[]> {
+    const open = await this.call<{ orders?: Raw[] }>('GET', '/openApi/spot/v1/trade/openOrders', {});
+    const all = [...(open.orders ?? [])];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const d = await this.call<{ orders?: Raw[] }>('GET', '/openApi/spot/v1/trade/historyOrders', { startTime: from, endTime: to, pageIndex: page, pageSize: 100 });
+      all.push(...(d.orders ?? []));
+      if ((d.orders?.length ?? 0) < 100) break;
+    }
+    const seen = new Set<string>();
+    const out: ExListedOrder[] = [];
+    for (const raw of all) {
+      const o = toListed(raw);
+      if (!o || seen.has(o.orderId)) continue;
+      seen.add(o.orderId);
+      out.push(o);
+    }
+    return out;
   }
 
   async fees(symbol: string, orderId: string): Promise<{ base: number; quote: number }> {

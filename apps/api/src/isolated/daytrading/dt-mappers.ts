@@ -50,6 +50,7 @@ export const toNote = (n: DtNoteEntity): DtNote => ({
 
 export const toOrder = (o: DtOrderEntity): DtOrder => ({
   id: o.id,
+  source: o.source,
   signalId: o.signalId,
   symbol: o.symbol,
   status: o.status,
@@ -62,13 +63,14 @@ export const toOrder = (o: DtOrderEntity): DtOrder => ({
   filledQty: o.filledQty,
   filledPrice: o.filledPrice,
   filledAt: iso(o.filledAt),
+  soldQty: o.soldQty,
   exitPrice: o.exitPrice,
   closedAt: iso(o.closedAt),
   closeReason: o.closeReason,
   pnlUsdt: o.pnlUsdt,
   exchangeOrderId: o.exchangeOrderId,
   error: o.error,
-  validTo: o.validTo.toISOString(),
+  validTo: iso(o.validTo),
   createdAt: o.createdAt.toISOString(),
 });
 

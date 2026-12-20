@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buyPlan, capFor, checkSize, exitPlan, floorToStep, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
+import { addSale, buyPlan, capFor, checkSize, exitPlan, floorToStep, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
 
 const row = (safe: number, medium: number, risk: number, high_risk: number) => ({ safe, medium, risk, high_risk });
 const setup = { global: { row: row(100, 60, 30, 0), maxOpenUsdt: 300 }, coins: [{ symbol: 'ETHUSDT', row: row(150, 100, 50, 10) }] };
@@ -51,3 +51,35 @@ describe('order math', () => {
     expect(netRR(100, 104, 98, 0.1)).toBeCloseTo(1.727, 3);
   });
 });
+
+describe('addSale', () => {
+  const f = { stepSize: 0.0001, minQty: 0.0001 };
+  // bought 0.2 for 20 USDT, 0.0002 fee taken in the coin: 0.1998 left to sell
+  const pos = { buyQuote: 20, buyQuoteFee: 0, filledQty: 0.2, sellQty: 0.1998, soldQty: null, sellQuote: null, sellQuoteFee: null };
+
+  it('a part sale adds up and leaves the position open, no profit yet', () => {
+    expect(addSale(pos, { qty: 0.1, quote: 11, fee: 0.011 }, f, false)).toEqual({
+      soldQty: 0.1,
+      sellQuote: 11,
+      sellQuoteFee: 0.011,
+      exitPrice: 110,
+      done: false,
+      pnlUsdt: null,
+    });
+  });
+
+  it('the last part closes it; the profit counts the whole buy (the coin fee is a cost) and every fee', () => {
+    const r = addSale({ ...pos, soldQty: 0.1, sellQuote: 11, sellQuoteFee: 0.011 }, { qty: 0.0998, quote: 11.976, fee: 0.011976 }, f, false);
+    expect(r).toMatchObject({ soldQty: 0.1998, sellQuote: 22.976, done: true });
+    expect(r.pnlUsdt).toBeCloseTo(22.976 - 20 - 0.022976, 8);
+    expect(r.exitPrice).toBeCloseTo(22.976 / 0.1998, 8);
+  });
+
+  it('closes when what is left is under a step; `final` closes it whatever is left', () => {
+    expect(addSale(pos, { qty: 0.19975, quote: 20, fee: 0 }, f, false).done).toBe(true);
+    const r = addSale(pos, { qty: 0.1, quote: 11, fee: 0 }, f, true);
+    expect(r.done).toBe(true);
+    expect(r.pnlUsdt).toBeCloseTo(11 - 10.01001, 5);
+  });
+});
+

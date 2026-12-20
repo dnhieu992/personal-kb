@@ -1,10 +1,12 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtPlaceOrder, Page } from '@pkb/contracts';
-import { DataSource, In, LessThan, Repository, type FindOptionsWhere } from 'typeorm';
+import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
-import { ExchangeError, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
-import { buyPlan, capFor, checkSize, exitPlan, type Filters, realisedPnl, sellableQty } from './domain/orders';
+import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
+import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
+import { addSale, buyPlan, capFor, checkSize, exitPlan, type Filters, floorToStep, sellableQty } from './domain/orders';
+import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
 import { DtSizeSetupEntity } from './dt-size-setup.entity';
@@ -13,22 +15,32 @@ import { SignalsService } from './signals.service';
 import { GLOBAL, SizeSetupService } from './size-setup.service';
 
 export const DT_TRADE = Symbol('DT_TRADE');
+/** ms: orders placed on the exchange by hand from then on are synced in; null = off */
+export const DT_IMPORT_FROM = Symbol('DT_IMPORT_FROM');
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const LIVE = ['pending', 'open'] as const;
 const ORDER_STATUS = { open: In([...LIVE]), closed: 'closed' as const };
 const base = (symbol: string) => symbol.replace(/USDT$/, '');
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+const addId = (ids: string | null, id: string) => (ids ? (ids.split(',').includes(id) ? ids : `${ids},${id}`) : id);
+type CloseReason = NonNullable<DtOrderEntity['closeReason']>;
 
 /**
  * Real spot orders on the exchange set in env (BingX or Binance). A limit buy for a signal (size capped by its risk level), then, once filled, an OCO with
- * the signal's TP and SL; a minute sync follows the exchange. Every write runs one at a time (sync, place, close),
- * so a size check, a fill and a close never interleave.
+ * the signal's TP and SL; a minute sync follows the exchange. The same sync takes in the orders placed on the exchange
+ * by hand since DT_IMPORT_FROM: a hand buy becomes a row (source 'exchange') that is followed like ours but never
+ * given TP/SL or an expiry; hand sales close such positions, oldest first. Every write runs one at a time (sync,
+ * place, close), so a size check, a fill and a close never interleave.
  */
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger('DaytradingOrders');
   private chain: Promise<unknown> = Promise.resolve();
   private readonly filterCache = new Map<string, Filters>();
+  /** end of the last window of exchange orders read for hand orders (null until the first read) */
+  private scannedTo: number | null = null;
 
   constructor(
     private readonly db: DataSource,
@@ -36,6 +48,7 @@ export class OrdersService {
     private readonly signals: SignalsService,
     private readonly sizes: SizeSetupService,
     @Inject(DT_TRADE) private readonly ex: TradeExchange | null,
+    @Optional() @Inject(DT_IMPORT_FROM) private readonly importFrom: number | null = null,
   ) {}
 
   get configured(): boolean {
@@ -70,7 +83,12 @@ export class OrdersService {
   }
 
   async openUsdt(): Promise<number> {
-    const r = (await this.orders.createQueryBuilder('o').select('COALESCE(SUM(o.sizeUsdt), 0)', 'n').where('o.status IN (:...s)', { s: LIVE }).getRawOne()) as { n: string };
+    const r = (await this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
+      .where('o.status IN (:...s)', { s: LIVE })
+      .andWhere("o.source = 'app'")
+      .getRawOne()) as { n: string };
     return Number(r.n);
   }
 
@@ -101,6 +119,7 @@ export class OrdersService {
           .createQueryBuilder('o')
           .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
           .where('o.status IN (:...s)', { s: LIVE })
+          .andWhere("o.source = 'app'")
           .getRawOne()) as { n: string };
         const size = checkSize({
           requested: dto.sizeUsdt,
@@ -115,6 +134,7 @@ export class OrdersService {
         if (!plan.ok) throw new BadRequestException(plan.reason);
         const o: DtOrderEntity = {
           id,
+          source: 'app',
           signalId: signal.id,
           symbol: signal.symbol,
           status: 'pending',
@@ -130,12 +150,16 @@ export class OrdersService {
           buyQuoteFee: null,
           filledAt: null,
           sellQty: null,
+          soldQty: null,
+          sellQuote: null,
+          sellQuoteFee: null,
           ocoListId: null,
           exitPrice: null,
           closedAt: null,
           closeReason: null,
           pnlUsdt: null,
           exchangeOrderId: null,
+          exitOrderIds: null,
           error: null,
           validTo: new Date(signal.validTo),
           createdAt: new Date(),
@@ -205,6 +229,11 @@ export class OrdersService {
           await this.orders.update({ id: o.id }, { error: msg(e) });
         }
       }
+      try {
+        changed += await this.syncHandOrders(ex, now);
+      } catch (e) {
+        this.logger.warn(`hand orders: ${msg(e)}`);
+      }
       return changed;
     });
   }
@@ -225,20 +254,22 @@ export class OrdersService {
     if (!buy) return this.finish(o, { closeReason: 'rejected', error: 'The exchange has no such order.' });
     if (!o.exchangeOrderId) await this.orders.update({ id: o.id }, { exchangeOrderId: String(buy.orderId), error: null });
     o.exchangeOrderId = String(buy.orderId);
+    const expired = o.validTo !== null && now >= o.validTo.getTime();
     const working = buy.status === 'NEW' || buy.status === 'PARTIALLY_FILLED';
-    if (working && now >= o.validTo.getTime()) buy = (await this.cancelBuy(ex, o)) ?? buy;
+    if (working && expired) buy = (await this.cancelBuy(ex, o)) ?? buy;
     if (buy.status === 'FILLED' || (!(buy.status === 'NEW' || buy.status === 'PARTIALLY_FILLED') && buy.executedQty > 0)) {
       await this.recordFill(ex, o, buy);
-      return this.protect(ex, o);
+      // a hand buy gets no TP/SL from the app: its sales are read from the exchange
+      return o.source === 'app' ? this.protect(ex, o) : undefined;
     }
     if (buy.status === 'CANCELED' || buy.status === 'EXPIRED' || buy.status === 'EXPIRED_IN_MATCH') {
-      return this.finish(o, { closeReason: now >= o.validTo.getTime() ? 'expired' : 'cancelled' });
+      return this.finish(o, { closeReason: expired ? 'expired' : 'cancelled' });
     }
     if (buy.status === 'REJECTED') return this.finish(o, { closeReason: 'rejected', error: 'Rejected by the exchange.' });
   }
 
   private async syncOpen(ex: TradeExchange, o: DtOrderEntity) {
-    if (o.ocoListId === null) return this.protect(ex, o);
+    if (o.ocoListId === null) return o.source === 'app' ? this.protect(ex, o) : undefined;
     const list = await ex.orderList(o.symbol, o.ocoListId);
     if (list.listOrderStatus !== 'ALL_DONE') return;
     const legs = await Promise.all(list.orderIds.map((id) => ex.order(o.symbol, id)));
@@ -271,7 +302,11 @@ export class OrdersService {
       sellQty: sellableQty(buy.executedQty, fees.base, free, f.stepSize),
       error: null,
     });
+    // a market buy (placed by hand) has no price until it fills
+    if (!(o.price > 0)) Object.assign(o, { price: o.filledPrice, sizeUsdt: Number(buy.quoteQty.toFixed(8)) });
     await this.orders.update({ id: o.id }, {
+      price: o.price,
+      sizeUsdt: o.sizeUsdt,
       status: o.status,
       filledQty: o.filledQty,
       buyQuote: o.buyQuote,
@@ -286,7 +321,8 @@ export class OrdersService {
   /** Places the OCO for a filled buy; a position too small to protect is flagged for a manual close. */
   private async protect(ex: TradeExchange, o: DtOrderEntity) {
     const f = await this.filters(o.symbol);
-    const qty = o.sellQty ?? 0;
+    if (o.tp === null || o.sl === null) return;
+    const qty = floorToStep((o.sellQty ?? 0) - (o.soldQty ?? 0), f.stepSize);
     const p = exitPlan(o.tp, o.sl, f);
     if (qty < f.minQty || qty * p.stopLimit < f.minNotional) {
       await this.orders.update({ id: o.id }, { error: `Filled ${qty}: too small for a TP/SL order on the exchange; close it by hand.` });
@@ -294,13 +330,14 @@ export class OrdersService {
     }
     const list = await ex.ocoSell(o.symbol, qty, p.tp, p.stop, p.stopLimit);
     o.ocoListId = list.orderListId;
-    await this.orders.update({ id: o.id }, { ocoListId: list.orderListId, error: null });
+    o.exitOrderIds = list.orderIds.reduce(addId, o.exitOrderIds);
+    await this.orders.update({ id: o.id }, { ocoListId: list.orderListId, exitOrderIds: o.exitOrderIds, error: null });
   }
 
   private async sellAtMarket(ex: TradeExchange, o: DtOrderEntity) {
     const f = await this.filters(o.symbol);
     const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
-    const qty = Math.min(o.sellQty ?? 0, Math.floor(free / f.stepSize) * f.stepSize);
+    const qty = floorToStep(Math.min((o.sellQty ?? 0) - (o.soldQty ?? 0), free), f.stepSize);
     if (qty < f.minQty || qty <= 0) return this.finish(o, { closeReason: 'manual', error: 'Nothing left to sell.' });
     const sale = await ex.marketSell(o.symbol, qty);
     await this.finishWithSale(ex, o, sale, 'manual');
@@ -308,24 +345,153 @@ export class OrdersService {
 
   private async finishWithSale(ex: TradeExchange, o: DtOrderEntity, sale: ExOrder, reason: 'tp' | 'sl' | 'manual') {
     const sellFees = await ex.fees(o.symbol, sale.orderId);
-    const filled = o.filledQty ?? 0;
-    const pnl = realisedPnl({
-      buyQuote: o.buyQuote ?? 0,
-      buyQty: filled,
-      soldQty: sale.executedQty,
-      sellQuote: sale.quoteQty,
-      quoteFees: (o.buyQuoteFee ?? 0) * (filled ? sale.executedQty / filled : 0) + sellFees.quote,
+    const f = await this.filters(o.symbol);
+    const r = addSale(o, { qty: sale.executedQty, quote: sale.quoteQty, fee: sellFees.quote }, f, true);
+    await this.finish(o, {
+      closeReason: reason,
+      soldQty: r.soldQty,
+      sellQuote: r.sellQuote,
+      sellQuoteFee: r.sellQuoteFee,
+      exitOrderIds: addId(o.exitOrderIds, sale.orderId),
+      exitPrice: r.exitPrice,
+      pnlUsdt: r.pnlUsdt,
+      closedAt: new Date(sale.updateTime || Date.now()),
     });
-    const exitPrice = sale.executedQty ? Number((sale.quoteQty / sale.executedQty).toPrecision(12)) : null;
-    await this.finish(o, { closeReason: reason, exitPrice, pnlUsdt: pnl, closedAt: new Date(sale.updateTime || Date.now()) });
   }
 
-  private async finish(o: DtOrderEntity, patch: Partial<DtOrderEntity> & { closeReason: DtOrderEntity['closeReason'] }) {
+  private async finish(o: DtOrderEntity, patch: Partial<DtOrderEntity> & { closeReason: DtOrderEntity['closeReason'] }, m?: EntityManager) {
     const closedAt = patch.closedAt ?? new Date();
     Object.assign(o, { status: 'closed', closedAt, error: null, ...patch });
-    await this.orders.update({ id: o.id }, { status: 'closed', closedAt, error: null, ...patch });
+    await (m?.getRepository(DtOrderEntity) ?? this.orders).update({ id: o.id }, { status: 'closed', closedAt, error: null, ...patch });
     this.logger.log(`closed ${o.symbol} ${o.id}: ${patch.closeReason}${patch.pnlUsdt != null ? ` ${patch.pnlUsdt} USDT` : ''}`);
     if (o.signalId && o.filledAt) void this.signals.extendChart(o.signalId, closedAt.getTime());
+  }
+
+  // ---- orders placed on the exchange by hand ----
+
+  /**
+   * Reads the exchange's orders since the last read (the first time: since DT_IMPORT_FROM, at most 30 days back)
+   * and takes in the hand ones placed from DT_IMPORT_FROM on, oldest update first: buys become rows, sales are
+   * shared out over the positions held. Orders of this app and orders placed earlier are left alone.
+   */
+  private async syncHandOrders(ex: TradeExchange, now: number): Promise<number> {
+    if (this.importFrom === null || !ex.recentOrders || now < this.importFrom) return 0;
+    const from = Math.max(this.importFrom, this.scannedTo !== null ? this.scannedTo - 10 * MINUTE : now - 30 * DAY);
+    const listed = await ex.recentOrders(from, now);
+    if (!listed.length) {
+      this.scannedTo = now;
+      return 0;
+    }
+    const ids = listed.map((o) => o.orderId);
+    const rows = await this.orders.find({ select: ['id', 'exchangeOrderId', 'exitOrderIds'], where: { createdAt: MoreThanOrEqual(new Date(this.importFrom - 8 * DAY)) } });
+    const done = await this.db.getRepository(DtExchangeSellEntity).find({ select: ['exchangeOrderId'], where: { exchangeOrderId: In(ids) } });
+    const ours = { exchangeIds: new Set<string>(done.map((d) => d.exchangeOrderId)), clientIds: new Set<string>() };
+    for (const r of rows) {
+      if (r.exchangeOrderId) ours.exchangeIds.add(r.exchangeOrderId);
+      for (const id of r.exitOrderIds?.split(',') ?? []) ours.exchangeIds.add(id);
+      ours.clientIds.add(r.id).add(r.id.replace(/-/g, ''));
+    }
+    let changed = 0;
+    for (const o of [...listed].sort((a, b) => a.updateTime - b.updateTime || a.time - b.time)) {
+      const action = classify(o, this.importFrom, ours);
+      if (action === 'skip') continue;
+      try {
+        if (action === 'track-buy') await this.trackHandBuy(ex, o);
+        else await this.applyHandSale(ex, o);
+        ours.exchangeIds.add(o.orderId);
+        changed++;
+      } catch (e) {
+        // stop here, in order: the next read reaches back over this window and carries on from this order
+        throw new Error(`${o.side} ${o.symbol} ${o.orderId}: ${msg(e)}`);
+      }
+    }
+    this.scannedTo = now;
+    return changed;
+  }
+
+  /** A hand buy becomes a row: waiting while on the book (the sync follows it like ours), held once filled. */
+  private async trackHandBuy(ex: TradeExchange, o: ExListedOrder) {
+    const shape = buyShape(o);
+    const row: DtOrderEntity = {
+      id: newId(o.time),
+      source: 'exchange',
+      signalId: null,
+      symbol: o.symbol,
+      status: 'pending',
+      risk: null,
+      sizeUsdt: shape.sizeUsdt,
+      price: shape.price,
+      qty: shape.qty,
+      tp: null,
+      sl: null,
+      filledQty: null,
+      filledPrice: null,
+      buyQuote: null,
+      buyQuoteFee: null,
+      filledAt: null,
+      sellQty: null,
+      soldQty: null,
+      sellQuote: null,
+      sellQuoteFee: null,
+      ocoListId: null,
+      exitPrice: null,
+      closedAt: null,
+      closeReason: null,
+      pnlUsdt: null,
+      exchangeOrderId: o.orderId,
+      exitOrderIds: null,
+      error: null,
+      validTo: null,
+      createdAt: new Date(o.time),
+    };
+    await this.orders.insert(row);
+    this.logger.log(`synced hand buy ${o.symbol} ${o.orderId} (${o.status})`);
+    if (!isWorking(o.status)) await this.recordFill(ex, row, o);
+  }
+
+  /**
+   * A hand sale, shared out over the positions of its coin held when it sold that have no TP/SL working (oldest
+   * first); what is left sold coins from before the sync started. Written in one transaction with its record, so it
+   * counts once.
+   */
+  private async applyHandSale(ex: TradeExchange, sale: ExListedOrder) {
+    const fees = await ex.fees(sale.symbol, sale.orderId);
+    const f = await this.filters(sale.symbol);
+    const soldAt = new Date(sale.updateTime || Date.now());
+    const held = await this.orders.find({
+      where: { symbol: sale.symbol, status: 'open', ocoListId: IsNull(), filledAt: LessThanOrEqual(soldAt) },
+      order: { filledAt: 'ASC', id: 'ASC' },
+    });
+    const { parts } = allocateSale(
+      held.map((h) => ({ id: h.id, left: (h.sellQty ?? h.filledQty ?? 0) - (h.soldQty ?? 0) })),
+      sale.executedQty,
+    );
+    const reason: CloseReason = isStopLeg(sale.type) ? 'sl' : 'sold';
+    const closed: DtOrderEntity[] = [];
+    await this.db.transaction(async (m) => {
+      for (const part of parts) {
+        const o = held.find((h) => h.id === part.id)!;
+        const share = part.qty / sale.executedQty;
+        const r = addSale(o, { qty: part.qty, quote: sale.quoteQty * share, fee: fees.quote * share }, f, false);
+        const patch = { soldQty: r.soldQty, sellQuote: r.sellQuote, sellQuoteFee: r.sellQuoteFee, exitPrice: r.exitPrice, exitOrderIds: addId(o.exitOrderIds, sale.orderId) };
+        if (r.done) {
+          await this.finish(o, { ...patch, closeReason: reason, pnlUsdt: r.pnlUsdt, closedAt: soldAt }, m);
+          closed.push(o);
+        } else {
+          Object.assign(o, patch);
+          await m.getRepository(DtOrderEntity).update({ id: o.id }, patch);
+        }
+      }
+      await m.getRepository(DtExchangeSellEntity).insert({
+        exchangeOrderId: sale.orderId,
+        symbol: sale.symbol,
+        qty: sale.executedQty,
+        appliedQty: parts.reduce((n, p) => n + p.qty, 0),
+        soldAt,
+        createdAt: new Date(),
+      });
+    });
+    this.logger.log(`synced hand sale ${sale.symbol} ${sale.orderId}: ${sale.executedQty} sold, ${parts.length} position(s), ${closed.length} closed`);
   }
 
   private async ignoreUnknown(fn: () => Promise<unknown>) {
