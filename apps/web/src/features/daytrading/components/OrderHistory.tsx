@@ -1,10 +1,10 @@
-import type { DtOrder } from "@pkb/contracts";
-import { useState } from "react";
+import { DT_FEE_PCT, type DtOrder, unrealisedPnl } from "@pkb/contracts";
+import { type FormEvent, useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
 import { Alert, EmptyState, Loading } from "@/shared/ui/kit";
-import { Button, cx } from "@/shared/ui/primitives";
+import { Button, cx, Input } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
 import {
   coin,
@@ -14,6 +14,7 @@ import {
   useCursorPager,
   useDtMutation,
   useDtOrders,
+  useDtPrices,
   usdt,
   vnTime,
 } from "../api";
@@ -43,6 +44,48 @@ const FILTERS: [OrderFilter, string][] = [
 
 const pnl = (v: number | null) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)} USDT`;
+const tone = (v: number | null) =>
+  (v ?? 0) > 0 ? "text-success-text" : (v ?? 0) < 0 ? "text-danger-text" : "";
+const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+
+/**
+ * Price: the live last price while the order is live (with the move from the fill once held), the average sale
+ * price once closed.
+ */
+function PriceCell({ o, last }: { o: DtOrder; last: number | undefined }) {
+  if (o.status === "closed")
+    return <span title="Average sale price">{formatPx(o.exitPrice)}</span>;
+  if (last == null) return <span className="text-fg-subtle">—</span>;
+  const move =
+    o.status === "open" && o.filledPrice
+      ? ((last - o.filledPrice) / o.filledPrice) * 100
+      : null;
+  return (
+    <span title="Last price on the exchange, live" className="inline-flex flex-col items-end">
+      <span>{formatPx(last)}</span>
+      {move != null && (
+        <span className={cx("text-2xs", tone(move))}>{pct(move)}</span>
+      )}
+    </span>
+  );
+}
+
+/** P&L: realised once closed; while held, unrealised at the live price (fees in, the sale's estimated). */
+function PnlCell({ o, last }: { o: DtOrder; last: number | undefined }) {
+  if (o.status === "closed")
+    return <span className={tone(o.pnlUsdt)}>{pnl(o.pnlUsdt)}</span>;
+  const u = o.status === "open" && last != null ? unrealisedPnl(o, last) : null;
+  if (u == null) return <span className="text-fg-subtle">—</span>;
+  return (
+    <span
+      className="inline-flex flex-col items-end"
+      title={`If the ${formatPx(o.heldQty)} ${coin(o.symbol)} held sold at ${formatPx(last ?? null)} now, after fees (the sale's estimated at ${DT_FEE_PCT}%)`}
+    >
+      <span className={tone(u)}>{pnl(u)}</span>
+      <span className="text-2xs text-fg-subtle">unrealised</span>
+    </span>
+  );
+}
 
 /** Placed on the exchange by hand and synced in: no risk level, the badge says where it came from. */
 const SOURCE = { exchange: { label: "From exchange", tone: "tone-amber" } };
@@ -94,7 +137,7 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
         <p className="text-sm text-fg-muted">
           {o.status === "pending"
             ? `The limit buy at ${formatPx(o.price)} is cancelled on the exchange (anything already filled is sold at market).`
-            : `${o.source === "app" ? "TP/SL are cancelled and " : ""}${formatPx((o.filledQty ?? 0) - (o.soldQty ?? 0))} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
+            : `${o.tp != null ? "TP/SL are cancelled and " : ""}${formatPx(o.heldQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
@@ -125,6 +168,115 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
   );
 }
 
+/**
+ * Sets or moves TP / SL of a held position: one OCO sell on the exchange for the coins held, TP a limit above the
+ * price, SL a stop-limit below it. Shows what each would bring at today's fill.
+ */
+function ExitsDialog({
+  o,
+  last,
+  onClose,
+}: {
+  o: DtOrder;
+  last: number | undefined;
+  onClose: () => void;
+}) {
+  const save = useDtMutation(dtApi.setExits);
+  const [tp, setTp] = useState(o.tp != null ? String(o.tp) : "");
+  const [sl, setSl] = useState(o.sl != null ? String(o.sl) : "");
+  const tpN = Number(tp);
+  const slN = Number(sl);
+  const entry = o.filledPrice ?? o.price;
+  const problem =
+    !(tpN > 0) || !(slN > 0)
+      ? null
+      : slN >= tpN
+        ? "Stop loss must be below take profit."
+        : last != null && tpN <= last
+          ? `Take profit must be above the price now (${formatPx(last)}).`
+          : last != null && slN >= last
+            ? `Stop loss must be below the price now (${formatPx(last)}).`
+            : null;
+  const at = (p: number) => (p > 0 ? unrealisedPnl(o, p) : null);
+  const line = (p: number) =>
+    p > 0
+      ? `${pct(((p - entry) / entry) * 100)} from the fill · ${pnl(at(p))}`
+      : "";
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate(
+      { id: o.id, tp: tpN, sl: slN },
+      {
+        onSuccess: () => {
+          toast(`TP / SL set on ${coin(o.symbol)}`);
+          onClose();
+        },
+        onError: (err) => toast(errorMessage(err), "error"),
+      },
+    );
+  };
+  return (
+    <Dialog open onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3 p-5">
+        <h2 className="pr-8 text-base font-semibold">
+          TP / SL for {coin(o.symbol)}
+        </h2>
+        <p className="text-sm text-fg-muted">
+          {formatPx(o.heldQty)} {coin(o.symbol)} held · filled at{" "}
+          {formatPx(entry)} · now {formatPx(last ?? null)}
+        </p>
+        <div className="grid grid-cols-2 gap-3 text-sm">
+          <label className="space-y-1">
+            <span className="text-fg-muted">Take profit</span>
+            <Input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="any"
+              autoFocus
+              value={tp}
+              onChange={(e) => setTp(e.target.value)}
+            />
+            <span className="block text-xs text-success-text">{line(tpN)}</span>
+          </label>
+          <label className="space-y-1">
+            <span className="text-fg-muted">Stop loss</span>
+            <Input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="any"
+              value={sl}
+              onChange={(e) => setSl(e.target.value)}
+            />
+            <span className="block text-xs text-danger-text">{line(slN)}</span>
+          </label>
+        </div>
+        {problem && <Alert>{problem}</Alert>}
+        <p className="text-xs text-fg-subtle">
+          One OCO sell order on the exchange for everything held: TP as a limit
+          sell, SL as a stop-limit (sells a little under the stop if needed);
+          when one fills, the other is cancelled.
+          {o.tp != null && " The TP / SL now on the exchange are replaced."}{" "}
+          Sales by hand on the exchange are no longer counted while it works.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={save.isPending || !(tpN > 0) || !(slN > 0) || !!problem}
+          >
+            {save.isPending ? "Placing…" : o.tp != null ? "Move TP / SL" : "Place TP / SL"}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 /** Real exchange orders, newest first: filter by open / closed, page by page. */
 export function OrderHistory({
   filter,
@@ -136,9 +288,14 @@ export function OrderHistory({
   const pager = useCursorPager();
   const q = useDtOrders(filter, pager.cursor);
   const [open, setOpen] = useState<{
-    kind: "chart" | "close";
+    kind: "chart" | "close" | "exits";
     o: DtOrder;
   } | null>(null);
+  const rows = q.data?.items ?? [];
+  const prices = useDtPrices(
+    rows.filter((o) => o.status !== "closed").map((o) => o.symbol),
+  );
+  const last = (o: DtOrder) => prices.data?.[o.symbol];
   const actions = (o: DtOrder) => (
     <span className="inline-flex items-center gap-1">
       {o.signalId && (
@@ -152,14 +309,31 @@ export function OrderHistory({
           <Icon name="chart" className="h-4 w-4" />
         </button>
       )}
+      {o.status === "open" && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setOpen({ kind: "exits", o })}
+          title={o.tp != null ? "Move TP / SL" : "Place TP / SL on the exchange"}
+        >
+          TP/SL
+        </Button>
+      )}
       {o.status !== "closed" && (
-        <Button size="sm" onClick={() => setOpen({ kind: "close", o })}>
+        <Button
+          size="sm"
+          onClick={() => setOpen({ kind: "close", o })}
+          title={
+            o.status === "pending"
+              ? "Cancel the limit buy on the exchange"
+              : "Sell everything held at market now"
+          }
+        >
           {o.status === "pending" ? "Cancel" : "Close"}
         </Button>
       )}
     </span>
   );
-  const rows = q.data?.items ?? [];
   const th = "px-4 py-2.5";
   const num = "px-4 py-3 text-right tabular-nums";
 
@@ -235,20 +409,17 @@ export function OrderHistory({
                     <dd className="tabular-nums">{formatPx(o.filledPrice)}</dd>
                   </div>
                   <div>
-                    <dt className="text-fg-subtle">Exit</dt>
-                    <dd className="tabular-nums">{formatPx(o.exitPrice)}</dd>
+                    <dt className="text-fg-subtle">
+                      {o.status === "closed" ? "Exit" : "Price"}
+                    </dt>
+                    <dd className="tabular-nums">
+                      <PriceCell o={o} last={last(o)} />
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-fg-subtle">P&amp;L</dt>
-                    <dd
-                      className={cx(
-                        "tabular-nums",
-                        (o.pnlUsdt ?? 0) > 0
-                          ? "text-success-text"
-                          : (o.pnlUsdt ?? 0) < 0 && "text-danger-text",
-                      )}
-                    >
-                      {pnl(o.pnlUsdt)}
+                    <dd className="tabular-nums">
+                      <PnlCell o={o} last={last(o)} />
                     </dd>
                   </div>
                   <div className="flex items-end justify-end">{actions(o)}</div>
@@ -273,7 +444,9 @@ export function OrderHistory({
                   <th className={cx(th, "text-right")}>Size</th>
                   <th className={cx(th, "text-right")}>Filled</th>
                   <th className={cx(th, "text-right")}>TP / SL</th>
-                  <th className={cx(th, "text-right")}>Exit</th>
+                  <th className={cx(th, "text-right")} title="Live while open; the sale price once closed">
+                    Price
+                  </th>
                   <th className={cx(th, "text-right")}>P&amp;L</th>
                   <th className={th}>
                     <span className="sr-only">Actions</span>
@@ -307,7 +480,7 @@ export function OrderHistory({
                       {o.tp == null && o.sl == null ? (
                         <span
                           className="text-fg-subtle"
-                          title="Set on the exchange, if at all"
+                          title="None set: place them with TP/SL (or on the exchange)"
                         >
                           —
                         </span>
@@ -323,16 +496,11 @@ export function OrderHistory({
                         </>
                       )}
                     </td>
-                    <td className={num}>{formatPx(o.exitPrice)}</td>
-                    <td
-                      className={cx(
-                        num,
-                        (o.pnlUsdt ?? 0) > 0
-                          ? "text-success-text"
-                          : (o.pnlUsdt ?? 0) < 0 && "text-danger-text",
-                      )}
-                    >
-                      {pnl(o.pnlUsdt)}
+                    <td className={num}>
+                      <PriceCell o={o} last={last(o)} />
+                    </td>
+                    <td className={num}>
+                      <PnlCell o={o} last={last(o)} />
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right">
                       {actions(o)}
@@ -361,6 +529,13 @@ export function OrderHistory({
       )}
       {open?.kind === "close" && (
         <CloseDialog o={open.o} onClose={() => setOpen(null)} />
+      )}
+      {open?.kind === "exits" && (
+        <ExitsDialog
+          o={open.o}
+          last={last(open.o)}
+          onClose={() => setOpen(null)}
+        />
       )}
     </div>
   );

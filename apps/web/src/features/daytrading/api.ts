@@ -9,6 +9,8 @@ import type {
   DtOrder,
   DtOverview,
   DtPlaceOrder,
+  DtPrices,
+  DtSetExits,
   DtSignal,
   DtSignalDetail,
   DtSizeRow,
@@ -45,6 +47,13 @@ export const dtApi = {
     }),
   place: (v: DtPlaceOrder) => http.post<DtOrder>("/daytrading/orders", v),
   close: (id: string) => http.post<DtOrder>(`/daytrading/orders/${id}/close`),
+  setExits: (v: DtSetExits & { id: string }) =>
+    http.post<DtOrder>(`/daytrading/orders/${v.id}/exits`, {
+      tp: v.tp,
+      sl: v.sl,
+    }),
+  prices: (symbols: string[]) =>
+    http.get<DtPrices>("/daytrading/prices", { symbols: symbols.join(",") }),
   exchange: () => http.get<DtExchangeStatus>("/daytrading/exchange"),
   setup: () => http.get<DtSizeSetup>("/daytrading/setup"),
   putGlobal: (v: { row: DtSizeRow; maxOpenUsdt: number }) =>
@@ -83,6 +92,7 @@ export const dtKeys = {
   orders: (status: OrderFilter, cursor?: string) =>
     ["daytrading", "orders", status, cursor ?? ""] as const,
   exchange: () => ["daytrading", "exchange"] as const,
+  prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
   notes: () => ["daytrading", "notes"] as const,
@@ -150,6 +160,19 @@ export const useDtOrders = (status: OrderFilter, cursor?: string) =>
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });
+
+/** Live last prices of these pairs from the exchange, every 3 s while the page is open (none asked: no request). */
+export function useDtPrices(symbols: string[]) {
+  const list = [...new Set(symbols)].sort();
+  return useQuery({
+    queryKey: dtKeys.prices(list),
+    queryFn: () => dtApi.prices(list),
+    enabled: list.length > 0,
+    refetchInterval: 3_000,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
 
 export const useAgentTokens = () =>
   useQuery({ queryKey: dtKeys.tokens(), queryFn: dtApi.tokens });

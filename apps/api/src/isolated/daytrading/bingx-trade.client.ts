@@ -125,6 +125,13 @@ export class BingxTradeClient implements TradeExchange {
     return { tickSize: Number(s.tickSize ?? 0), stepSize: Number(s.stepSize ?? 0), minQty: Number(s.minQty ?? 0), minNotional: Number(s.minNotional ?? 0) };
   }
 
+  async prices(): Promise<Record<string, number>> {
+    const d = await this.call<{ symbol: string; price: string }[]>('GET', '/openApi/spot/v2/ticker/price', {}, false);
+    const out: Record<string, number> = {};
+    for (const t of d ?? []) if (t.symbol.endsWith('-USDT') && Number(t.price) > 0) out[t.symbol.replace('-USDT', 'USDT')] = Number(t.price);
+    return out;
+  }
+
   async balances(): Promise<Record<string, { free: number; locked: number }>> {
     const d = await this.call<{ balances: { asset: string; free: string; locked: string }[] }>('GET', '/openApi/spot/v1/account/balance', {});
     return Object.fromEntries((d.balances ?? []).map((b) => [b.asset, { free: Number(b.free), locked: Number(b.locked) }]));

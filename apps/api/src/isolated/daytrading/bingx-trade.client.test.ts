@@ -132,4 +132,13 @@ describe('BingxTradeClient', () => {
       updateTime: 1797733848217,
     });
   });
+
+  it('reads every last price in one public call (unsigned), USDT pairs only, Binance-style symbols', async () => {
+    const calls: Call[] = [];
+    const c = client(() => ok('[{"symbol":"NEAR-USDT","timestamp":0,"price":"2.382"},{"symbol":"ETH-BTC","price":"0.03"},{"symbol":"X-USDT","price":"0"}]'), calls);
+    expect(await c.prices()).toEqual({ NEARUSDT: 2.382 });
+    expect(calls[0].url.pathname).toBe('/openApi/spot/v2/ticker/price');
+    expect(calls[0].url.searchParams.has('signature')).toBe(false);
+  });
 });
+

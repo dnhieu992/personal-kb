@@ -45,6 +45,10 @@ class FakeExchange {
   async filters() {
     return { tickSize: 0.01, stepSize: 0.0001, minQty: 0.0001, minNotional: 5 };
   }
+  price = 100;
+  async prices() {
+    return { ETHUSDT: this.price };
+  }
   async balances() {
     return { USDT: { free: 1000, locked: 0 }, ETH: { free: this.coin, locked: 0 } };
   }
@@ -364,6 +368,43 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     // 0.05 × 110 + 0.1498 × 99 for the 20 USDT, less 0.1% fees on each sale
     expect(closed.pnlUsdt).toBeCloseTo(5.5 + 14.8302 - 20 - 0.0055 - 0.0148302, 6);
     expect(await orders.sync()).toBe(0); // the app's market sale is not a hand sale
+  });
+
+  it('TP / SL set from the app on a hand position: an OCO for what is held, moved, cancelled on the exchange, then hit', async () => {
+    const repo = db.ds.getRepository(DtOrderEntity);
+    const id = ex.hand('BUY', 0.2, 100);
+    await orders.sync();
+    const row = await repo.findOneByOrFail({ exchangeOrderId: id });
+    ex.hand('SELL', 0.05, 110, { type: 'MARKET' });
+    await orders.sync();
+    expect(await orders.prices(['ETHUSDT', 'XRPUSDT'])).toEqual({ ETHUSDT: 100 });
+    expect((await orders.list({ limit: 20, status: 'open' })).items[0]).toMatchObject({ heldQty: 0.1498, costLeftUsdt: expect.closeTo(20 - (5.5 - 0.0055), 8) });
+
+    await expect(orders.setExits(row.id, { tp: 99, sl: 90 })).rejects.toThrow(/above the price now/);
+    await expect(orders.setExits(row.id, { tp: 110, sl: 100 })).rejects.toThrow(/below the price now/);
+    let set = await orders.setExits(row.id, { tp: 110, sl: 95 });
+    expect(set).toMatchObject({ status: 'open', tp: 110, sl: 95, error: null });
+    expect(ex.calls.at(-1)).toBe('oco 0.1498 tp 110 stop 95/94.52');
+    const first = (await repo.findOneByOrFail({ id: row.id })).ocoListId!;
+
+    set = await orders.setExits(row.id, { tp: 112, sl: 96 });
+    expect(ex.calls.slice(-2)).toEqual([`cancel oco ${first}`, 'oco 0.1498 tp 112 stop 96/95.52']);
+    expect(await orders.sync()).toBe(0); // working: nothing to do, no second OCO
+    expect(ex.calls.filter((c) => c.startsWith('oco'))).toHaveLength(2);
+
+    // cancelled on the exchange: the position is followed by its hand sales again
+    await ex.cancelOrderList('ETHUSDT', (await repo.findOneByOrFail({ id: row.id })).ocoListId!);
+    await orders.sync();
+    expect(await repo.findOneByOrFail({ id: row.id })).toMatchObject({ status: 'open', tp: null, sl: null, ocoListId: null });
+
+    await orders.setExits(row.id, { tp: 110, sl: 95 });
+    ex.hit((await repo.findOneByOrFail({ id: row.id })).ocoListId!, 'tp');
+    await orders.sync();
+    const closed = await repo.findOneByOrFail({ id: row.id });
+    expect(closed).toMatchObject({ status: 'closed', closeReason: 'tp', soldQty: 0.1998 });
+    expect(closed.pnlUsdt).toBeCloseTo(5.5 + 16.478 - 20 - 0.0055 - 0.016478, 6);
+    expect(await orders.sync()).toBe(0); // its legs are not hand sales
+    await expect(orders.setExits(row.id, { tp: 110, sl: 95 })).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('an expired signal cannot be ordered', async () => {

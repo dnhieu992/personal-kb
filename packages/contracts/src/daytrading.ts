@@ -134,6 +134,33 @@ export const DtPlaceOrder = z.object({
 });
 export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
 
+/** TP / SL for a held position: an OCO sell on the exchange (TP limit above the price, SL stop-limit below it). */
+export const DtSetExits = z
+  .object({ tp: price, sl: price })
+  .refine((v) => v.sl < v.tp, { message: 'Stop loss must be below take profit', path: ['sl'] });
+export type DtSetExits = z.infer<typeof DtSetExits>;
+
+/** Last prices of up to 50 pairs: `symbols=ETHUSDT,NEARUSDT`. */
+export const DtPricesQuery = z.object({
+  symbols: z
+    .string()
+    .transform((v) => [...new Set(v.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean))])
+    .pipe(z.array(DtSymbol).min(1).max(50)),
+});
+export type DtPricesQuery = z.infer<typeof DtPricesQuery>;
+/** symbol → last traded price on the exchange (a pair it does not list is left out) */
+export type DtPrices = Record<string, number>;
+
+/**
+ * Profit of an open position if what is still held sold at `price` now: held coins at that price less an estimated
+ * sale fee (DT_FEE_PCT), less what the position still has to earn back (buy cost and fees, less what partial sales
+ * brought). null when nothing is held.
+ */
+export function unrealisedPnl(o: { heldQty: number | null; costLeftUsdt: number | null }, price: number): number | null {
+  if (o.heldQty == null || o.costLeftUsdt == null || !(price > 0)) return null;
+  return Number((o.heldQty * price * (1 - DT_FEE_PCT / 100) - o.costLeftUsdt).toFixed(8));
+}
+
 // ---- size setup ----
 
 const usdt = z.number().min(0).max(1_000_000).finite();
@@ -253,6 +280,10 @@ export interface DtOrder {
   filledAt: string | null;
   /** coins sold so far (a position synced from the exchange may be sold in parts there) */
   soldQty: number | null;
+  /** coins still held, while open (bought less fees in the coin, less what was sold); null otherwise */
+  heldQty: number | null;
+  /** USDT the open position still has to earn back: buy cost and fees less what sales brought; null unless open */
+  costLeftUsdt: number | null;
   /** average sale price */
   exitPrice: number | null;
   closedAt: string | null;

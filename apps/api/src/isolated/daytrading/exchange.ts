@@ -66,6 +66,8 @@ export interface TradeExchange {
   /** symbols are Binance-style (ETHUSDT) everywhere in this app; each client converts */
   filters(symbol: string): Promise<Filters>;
   balances(): Promise<Record<string, { free: number; locked: number }>>;
+  /** last traded price of every USDT pair (Binance-style symbols), in one public call */
+  prices(): Promise<Record<string, number>>;
   limitBuy(symbol: string, qty: number, price: number, clientOrderId: string): Promise<ExOrder>;
   marketSell(symbol: string, qty: number): Promise<ExOrder>;
   order(symbol: string, orderId: string): Promise<ExOrder>;

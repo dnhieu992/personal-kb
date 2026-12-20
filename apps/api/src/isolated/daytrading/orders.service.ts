@@ -1,11 +1,11 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtPlaceOrder, Page } from '@pkb/contracts';
+import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtPlaceOrder, DtPrices, DtSetExits, Page } from '@pkb/contracts';
 import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
-import { addSale, buyPlan, capFor, checkSize, exitPlan, type Filters, floorToStep, sellableQty } from './domain/orders';
+import { addSale, buyPlan, capFor, checkExits, checkSize, exitPlan, type Filters, floorToStep, sellableQty } from './domain/orders';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
@@ -24,6 +24,8 @@ const ORDER_STATUS = { open: In([...LIVE]), closed: 'closed' as const };
 const base = (symbol: string) => symbol.replace(/USDT$/, '');
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+/** last prices are read from the exchange at most this often, whoever asks */
+const PRICE_TTL = 2_000;
 const addId = (ids: string | null, id: string) => (ids ? (ids.split(',').includes(id) ? ids : `${ids},${id}`) : id);
 type CloseReason = NonNullable<DtOrderEntity['closeReason']>;
 
@@ -31,7 +33,7 @@ type CloseReason = NonNullable<DtOrderEntity['closeReason']>;
  * Real spot orders on the exchange set in env (BingX or Binance). A limit buy for a signal (size capped by its risk level), then, once filled, an OCO with
  * the signal's TP and SL; a minute sync follows the exchange. The same sync takes in the orders placed on the exchange
  * by hand since DT_IMPORT_FROM: a hand buy becomes a row (source 'exchange') that is followed like ours but never
- * given TP/SL or an expiry; hand sales close such positions, oldest first. Every write runs one at a time (sync,
+ * given an expiry, nor TP/SL unless you set them (setExits); hand sales close such positions, oldest first. Every write runs one at a time (sync,
  * place, close), so a size check, a fill and a close never interleave.
  */
 @Injectable()
@@ -41,6 +43,7 @@ export class OrdersService {
   private readonly filterCache = new Map<string, Filters>();
   /** end of the last window of exchange orders read for hand orders (null until the first read) */
   private scannedTo: number | null = null;
+  private priceCache: { at: number; map: Promise<Record<string, number>> } | null = null;
 
   constructor(
     private readonly db: DataSource,
@@ -101,6 +104,30 @@ export class OrdersService {
     } catch (e) {
       return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: msg(e) };
     }
+  }
+
+  /** Every pair's last price, read once per PRICE_TTL however many pages ask (a failed read is not kept). */
+  private lastPrices(now = Date.now()): Promise<Record<string, number>> {
+    if (this.priceCache && now - this.priceCache.at < PRICE_TTL) return this.priceCache.map;
+    const map = this.client().prices();
+    const entry = { at: now, map };
+    this.priceCache = entry;
+    map.catch(() => {
+      if (this.priceCache === entry) this.priceCache = null;
+    });
+    return map;
+  }
+
+  /** Last prices of some pairs (for the unrealised P&L of open positions); {} with no exchange connected. */
+  async prices(symbols: string[]): Promise<DtPrices> {
+    if (!this.ex) return {};
+    let all: Record<string, number>;
+    try {
+      all = await this.lastPrices();
+    } catch (e) {
+      throw new ServiceUnavailableException(`Could not read prices: ${msg(e)}`);
+    }
+    return Object.fromEntries(symbols.filter((s) => all[s] !== undefined).map((s) => [s, all[s]]));
   }
 
   /** A limit buy for a signal: size within the cap for its risk level and the open-orders maximum. */
@@ -211,6 +238,50 @@ export class OrdersService {
     });
   }
 
+  /**
+   * Sets or moves TP / SL of a held position (ours or one from the exchange): its OCO, if any, is cancelled, then a
+   * new OCO sells the coins still held, TP as a limit above the price, SL as a stop-limit below it. If the new one is
+   * refused, the row keeps its old TP / SL (an order of ours gets them back on the next sync).
+   */
+  setExits(id: string, dto: DtSetExits): Promise<DtOrder> {
+    return this.exclusive(async () => {
+      const ex = this.client();
+      const o = await this.orders.findOneBy({ id });
+      if (!o) throw new NotFoundException('Order not found.');
+      if (o.status === 'closed') throw new ConflictException('This order is already closed.');
+      if (o.status !== 'open') throw new BadRequestException('TP / SL can be set once the buy has filled.');
+      const f = await this.filters(o.symbol);
+      const held = (o.sellQty ?? o.filledQty ?? 0) - (o.soldQty ?? 0);
+      // checked before the old OCO is touched (with its coins counted as still held)
+      const first = checkExits({ ...dto, last: (await this.lastPrices())[o.symbol], qty: held, coin: base(o.symbol) }, f);
+      if (!first.ok) throw new BadRequestException(first.reason);
+      if (o.ocoListId !== null) {
+        await this.ignoreUnknown(() => ex.cancelOrderList(o.symbol, o.ocoListId!));
+        const list = await ex.orderList(o.symbol, o.ocoListId);
+        const legs = await Promise.all(list.orderIds.map((x) => ex.order(o.symbol, x)));
+        const hit = legs.find((l) => l.executedQty > 0);
+        if (hit) {
+          await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
+          throw new ConflictException('The old TP / SL filled before it could be moved: the position is closed.');
+        }
+        o.ocoListId = null;
+        await this.orders.update({ id }, { ocoListId: null });
+      }
+      const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
+      const c = checkExits({ ...dto, last: (await this.lastPrices())[o.symbol], qty: Math.min(held, free), coin: base(o.symbol) }, f);
+      try {
+        if (!c.ok) throw new Error(c.reason);
+        const list = await ex.ocoSell(o.symbol, c.qty, c.tp, c.stop, c.stopLimit);
+        await this.orders.update({ id }, { tp: c.tp, sl: c.stop, ocoListId: list.orderListId, exitOrderIds: list.orderIds.reduce(addId, o.exitOrderIds), error: null });
+        this.logger.log(`TP/SL set ${o.symbol} ${o.id}: ${c.qty} TP ${c.tp} SL ${c.stop}`);
+      } catch (e) {
+        await this.orders.update({ id }, { error: `Could not set TP / SL: ${msg(e)}` });
+        throw new BadRequestException(`Could not set TP / SL: ${msg(e)}`);
+      }
+      return toOrder((await this.orders.findOneByOrFail({ id }))!);
+    });
+  }
+
   /** Every minute: follows each live order on the exchange (fills, expiry, TP / SL). */
   sync(now = Date.now()): Promise<number> {
     if (!this.ex) return Promise.resolve(0);
@@ -259,8 +330,8 @@ export class OrdersService {
     if (working && expired) buy = (await this.cancelBuy(ex, o)) ?? buy;
     if (buy.status === 'FILLED' || (!(buy.status === 'NEW' || buy.status === 'PARTIALLY_FILLED') && buy.executedQty > 0)) {
       await this.recordFill(ex, o, buy);
-      // a hand buy gets no TP/SL from the app: its sales are read from the exchange
-      return o.source === 'app' ? this.protect(ex, o) : undefined;
+      // a hand buy has no TP/SL until they are set (its sales are read from the exchange meanwhile)
+      return this.protect(ex, o);
     }
     if (buy.status === 'CANCELED' || buy.status === 'EXPIRED' || buy.status === 'EXPIRED_IN_MATCH') {
       return this.finish(o, { closeReason: expired ? 'expired' : 'cancelled' });
@@ -269,11 +340,19 @@ export class OrdersService {
   }
 
   private async syncOpen(ex: TradeExchange, o: DtOrderEntity) {
-    if (o.ocoListId === null) return o.source === 'app' ? this.protect(ex, o) : undefined;
+    // protect() leaves alone a position without TP/SL (one from the exchange until they are set)
+    if (o.ocoListId === null) return this.protect(ex, o);
     const list = await ex.orderList(o.symbol, o.ocoListId);
     if (list.listOrderStatus !== 'ALL_DONE') return;
     const legs = await Promise.all(list.orderIds.map((id) => ex.order(o.symbol, id)));
     const hit = legs.find((l) => l.executedQty > 0);
+    if (!hit && o.source === 'exchange') {
+      // cancelled on the exchange: back to a position followed by its hand sales
+      Object.assign(o, { ocoListId: null, tp: null, sl: null });
+      await this.orders.update({ id: o.id }, { ocoListId: null, tp: null, sl: null, error: null });
+      this.logger.log(`TP/SL of ${o.symbol} ${o.id} cancelled on the exchange; following its hand sales again`);
+      return;
+    }
     if (!hit) return this.finish(o, { closeReason: 'manual', error: 'TP / SL were cancelled outside the app; the coins are still in the account.' });
     await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
   }

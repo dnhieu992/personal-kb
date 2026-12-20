@@ -8,6 +8,8 @@ import {
   DtOrderQuery,
   DtPageQuery,
   DtPlaceOrder,
+  DtPricesQuery,
+  DtSetExits,
   DtSymbol,
   DtWatchAdd,
   DtWatchSet,
@@ -71,6 +73,17 @@ export class DaytradingController {
   @HttpCode(200)
   close(@Param('id', ParseUUIDPipe) id: string) {
     return this.orders.close(id);
+  }
+
+  @Post('orders/:id/exits')
+  @HttpCode(200)
+  setExits(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtSetExits)) dto: DtSetExits) {
+    return this.orders.setExits(id, dto);
+  }
+
+  @Get('prices')
+  prices(@Query(new ZodPipe(DtPricesQuery)) q: DtPricesQuery) {
+    return this.orders.prices(q.symbols);
   }
 
   @Get('exchange')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSale, buyPlan, capFor, checkSize, exitPlan, floorToStep, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
+import { addSale, buyPlan, capFor, checkExits, checkSize, exitPlan, floorToStep, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
 
 const row = (safe: number, medium: number, risk: number, high_risk: number) => ({ safe, medium, risk, high_risk });
 const setup = { global: { row: row(100, 60, 30, 0), maxOpenUsdt: 300 }, coins: [{ symbol: 'ETHUSDT', row: row(150, 100, 50, 10) }] };
@@ -80,6 +80,20 @@ describe('addSale', () => {
     const r = addSale(pos, { qty: 0.1, quote: 11, fee: 0 }, f, true);
     expect(r.done).toBe(true);
     expect(r.pnlUsdt).toBeCloseTo(11 - 10.01001, 5);
+  });
+});
+
+describe('checkExits', () => {
+  const base = { tp: 1700, sl: 1500, last: 1600, qty: 0.12345, coin: 'ETH' };
+  it('plans the OCO for the coins held, floored to the step', () => {
+    expect(checkExits(base, F)).toEqual({ ok: true, qty: 0.1234, tp: 1700, stop: 1500, stopLimit: 1492.5 });
+  });
+  it('needs TP above and the stop below the price now, a price, and enough coins', () => {
+    expect(checkExits({ ...base, tp: 1600 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('above the price now') });
+    expect(checkExits({ ...base, sl: 1600 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('below the price now') });
+    expect(checkExits({ ...base, last: undefined }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('No price') });
+    expect(checkExits({ ...base, qty: 0.001 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('too little') });
+    expect(checkExits({ ...base, sl: 1800 }, F)).toMatchObject({ ok: false, reason: 'Stop loss must be below take profit.' });
   });
 });
 

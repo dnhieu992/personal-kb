@@ -91,6 +91,13 @@ export class BinanceTradeClient implements TradeExchange {
     };
   }
 
+  async prices(): Promise<Record<string, number>> {
+    const all = await this.call<{ symbol: string; price: string }[]>('GET', '/api/v3/ticker/price', {}, false);
+    const out: Record<string, number> = {};
+    for (const t of all) if (t.symbol.endsWith('USDT') && Number(t.price) > 0) out[t.symbol] = Number(t.price);
+    return out;
+  }
+
   /** Free and locked balance of each asset (only those with any). */
   async balances(): Promise<Record<string, { free: number; locked: number }>> {
     const a = await this.call<{ balances: { asset: string; free: string; locked: string }[] }>('GET', '/api/v3/account', { omitZeroBalances: 'true' });

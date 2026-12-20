@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtPricesQuery, unrealisedPnl } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -59,5 +59,26 @@ describe('day trading contracts', () => {
     expect(DtAgentSignalQuery.parse({}).state).toBe('all');
     expect(DtAgentSignalQuery.parse({ state: 'to_grade', limit: '100' })).toMatchObject({ state: 'to_grade', limit: 100 });
     expect(DtAgentSignalQuery.safeParse({ state: 'open' }).success).toBe(false);
+  });
+
+  it('TP / SL need the stop below the take profit', () => {
+    expect(DtSetExits.parse({ tp: 3, sl: 2 })).toEqual({ tp: 3, sl: 2 });
+    expect(DtSetExits.safeParse({ tp: 2, sl: 3 }).success).toBe(false);
+    expect(DtSetExits.safeParse({ tp: 3, sl: 0 }).success).toBe(false);
+  });
+
+  it('prices are asked for a comma list of pairs, deduplicated and upper-cased', () => {
+    expect(DtPricesQuery.parse({ symbols: 'nearusdt, ETHUSDT,NEARUSDT' }).symbols).toEqual(['NEARUSDT', 'ETHUSDT']);
+    expect(DtPricesQuery.safeParse({ symbols: '' }).success).toBe(false);
+    expect(DtPricesQuery.safeParse({ symbols: 'ETHBTC' }).success).toBe(false);
+  });
+
+  it('unrealised P&L: held coins at the price less a 0.1% sale fee, less the cost still to earn back', () => {
+    // 10.471 NEAR held, 24.99957 USDT spent: at 2.5 → 26.1775 × 0.999 − 24.99957
+    expect(unrealisedPnl({ heldQty: 10.471, costLeftUsdt: 24.99957 }, 2.5)).toBeCloseTo(26.1775 * 0.999 - 24.99957, 8);
+    // half already sold for 15: the cost left is 25 − 15
+    expect(unrealisedPnl({ heldQty: 5, costLeftUsdt: 10 }, 2)).toBeCloseTo(10 * 0.999 - 10, 8);
+    expect(unrealisedPnl({ heldQty: null, costLeftUsdt: null }, 2)).toBeNull();
+    expect(unrealisedPnl({ heldQty: 1, costLeftUsdt: 1 }, 0)).toBeNull();
   });
 });

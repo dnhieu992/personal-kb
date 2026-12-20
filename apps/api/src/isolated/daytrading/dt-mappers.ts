@@ -48,6 +48,15 @@ export const toNote = (n: DtNoteEntity): DtNote => ({
   updatedAt: n.updatedAt.toISOString(),
 });
 
+/** What an open position still holds and has to earn back (the web prices it live for its unrealised P&L). */
+const held = (o: DtOrderEntity): Pick<DtOrder, 'heldQty' | 'costLeftUsdt'> =>
+  o.status !== 'open'
+    ? { heldQty: null, costLeftUsdt: null }
+    : {
+        heldQty: Math.max(0, Number(((o.sellQty ?? o.filledQty ?? 0) - (o.soldQty ?? 0)).toPrecision(12))),
+        costLeftUsdt: Number(((o.buyQuote ?? 0) + (o.buyQuoteFee ?? 0) - ((o.sellQuote ?? 0) - (o.sellQuoteFee ?? 0))).toFixed(8)),
+      };
+
 export const toOrder = (o: DtOrderEntity): DtOrder => ({
   id: o.id,
   source: o.source,
@@ -64,6 +73,7 @@ export const toOrder = (o: DtOrderEntity): DtOrder => ({
   filledPrice: o.filledPrice,
   filledAt: iso(o.filledAt),
   soldQty: o.soldQty,
+  ...held(o),
   exitPrice: o.exitPrice,
   closedAt: iso(o.closedAt),
   closeReason: o.closeReason,
