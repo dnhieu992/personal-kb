@@ -5,7 +5,7 @@ import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Rep
 import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
-import { addSale, buyPlan, capFor, checkExits, checkSize, exitPlan, type Filters, floorToStep, sellableQty } from './domain/orders';
+import { addSale, buyPlan, capFor, checkSize, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
@@ -181,6 +181,7 @@ export class OrdersService {
           sellQuote: null,
           sellQuoteFee: null,
           ocoListId: null,
+          exitOrderId: null,
           exitPrice: null,
           closedAt: null,
           closeReason: null,
@@ -227,8 +228,9 @@ export class OrdersService {
             await this.finish(o, { closeReason: 'cancelled' });
           }
         } else {
-          if (o.ocoListId !== null) await this.ignoreUnknown(() => ex.cancelOrderList(o.symbol, o.ocoListId!));
-          await this.sellAtMarket(ex, o);
+          const hit = await this.cancelExits(ex, o);
+          if (hit) await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
+          else await this.sellAtMarket(ex, o);
         }
       } catch (e) {
         await this.orders.update({ id }, { error: msg(e) });
@@ -239,9 +241,10 @@ export class OrdersService {
   }
 
   /**
-   * Sets or moves TP / SL of a held position (ours or one from the exchange): its OCO, if any, is cancelled, then a
-   * new OCO sells the coins still held, TP as a limit above the price, SL as a stop-limit below it. If the new one is
-   * refused, the row keeps its old TP / SL (an order of ours gets them back on the next sync).
+   * Sets, moves or removes TP and / or SL of a held position (ours or one from the exchange); what the request leaves
+   * out stays. The exit working now is cancelled, then the new one placed for the coins still held: TP alone a limit
+   * sell, SL alone a stop-limit sell, both one OCO. If the new one is refused, the row keeps its old TP / SL and the
+   * next sync puts them back.
    */
   setExits(id: string, dto: DtSetExits): Promise<DtOrder> {
     return this.exclusive(async () => {
@@ -251,29 +254,29 @@ export class OrdersService {
       if (o.status === 'closed') throw new ConflictException('This order is already closed.');
       if (o.status !== 'open') throw new BadRequestException('TP / SL can be set once the buy has filled.');
       const f = await this.filters(o.symbol);
+      const next = { tp: dto.tp === undefined ? o.tp : dto.tp, sl: dto.sl === undefined ? o.sl : dto.sl };
       const held = (o.sellQty ?? o.filledQty ?? 0) - (o.soldQty ?? 0);
-      // checked before the old OCO is touched (with its coins counted as still held)
-      const first = checkExits({ ...dto, last: (await this.lastPrices())[o.symbol], qty: held, coin: base(o.symbol) }, f);
+      const coin = base(o.symbol);
+      // checked before the exit working now is touched (its coins counted as still held)
+      const first = planExits({ ...next, qty: held, coin, live: { last: (await this.lastPrices())[o.symbol] } }, f);
       if (!first.ok) throw new BadRequestException(first.reason);
-      if (o.ocoListId !== null) {
-        await this.ignoreUnknown(() => ex.cancelOrderList(o.symbol, o.ocoListId!));
-        const list = await ex.orderList(o.symbol, o.ocoListId);
-        const legs = await Promise.all(list.orderIds.map((x) => ex.order(o.symbol, x)));
-        const hit = legs.find((l) => l.executedQty > 0);
-        if (hit) {
-          await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
-          throw new ConflictException('The old TP / SL filled before it could be moved: the position is closed.');
-        }
-        o.ocoListId = null;
-        await this.orders.update({ id }, { ocoListId: null });
+      const hit = await this.cancelExits(ex, o);
+      if (hit) {
+        await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
+        throw new ConflictException('The TP / SL there filled before it could be changed: the position is closed.');
       }
-      const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
-      const c = checkExits({ ...dto, last: (await this.lastPrices())[o.symbol], qty: Math.min(held, free), coin: base(o.symbol) }, f);
+      if (next.tp === null && next.sl === null) {
+        await this.orders.update({ id }, { tp: null, sl: null, error: null });
+        this.logger.log(`TP/SL removed ${o.symbol} ${o.id}`);
+        return toOrder((await this.orders.findOneByOrFail({ id }))!);
+      }
+      const free = (await ex.balances())[coin]?.free ?? 0;
+      const p = planExits({ ...next, qty: Math.min(held, free), coin, live: { last: (await this.lastPrices())[o.symbol] } }, f);
       try {
-        if (!c.ok) throw new Error(c.reason);
-        const list = await ex.ocoSell(o.symbol, c.qty, c.tp, c.stop, c.stopLimit);
-        await this.orders.update({ id }, { tp: c.tp, sl: c.stop, ocoListId: list.orderListId, exitOrderIds: list.orderIds.reduce(addId, o.exitOrderIds), error: null });
-        this.logger.log(`TP/SL set ${o.symbol} ${o.id}: ${c.qty} TP ${c.tp} SL ${c.stop}`);
+        if (!p.ok) throw new Error(p.reason);
+        const placed = await this.placeExits(ex, o, p);
+        await this.orders.update({ id }, { tp: p.tp, sl: p.stop, ...placed, error: null });
+        this.logger.log(`TP/SL set ${o.symbol} ${o.id}: ${p.qty} TP ${p.tp ?? '-'} SL ${p.stop ?? '-'}`);
       } catch (e) {
         await this.orders.update({ id }, { error: `Could not set TP / SL: ${msg(e)}` });
         throw new BadRequestException(`Could not set TP / SL: ${msg(e)}`);
@@ -341,8 +344,19 @@ export class OrdersService {
 
   private async syncOpen(ex: TradeExchange, o: DtOrderEntity) {
     // protect() leaves alone a position without TP/SL (one from the exchange until they are set)
-    if (o.ocoListId === null) return this.protect(ex, o);
-    const list = await ex.orderList(o.symbol, o.ocoListId);
+    if (o.ocoListId === null && o.exitOrderId === null) return this.protect(ex, o);
+    if (o.exitOrderId !== null) {
+      const leg = await ex.order(o.symbol, o.exitOrderId);
+      if (isWorking(leg.status)) return;
+      if (leg.executedQty > 0) return this.finishWithSale(ex, o, leg, isStopLeg(leg.type) ? 'sl' : 'tp');
+      // cancelled on the exchange: that TP / SL is gone, the position goes on without it
+      const gone = isStopLeg(leg.type) ? { sl: null } : { tp: null };
+      Object.assign(o, { exitOrderId: null, ...gone });
+      await this.orders.update({ id: o.id }, { exitOrderId: null, ...gone, error: null });
+      this.logger.log(`${isStopLeg(leg.type) ? 'SL' : 'TP'} of ${o.symbol} ${o.id} cancelled on the exchange; removed`);
+      return;
+    }
+    const list = await ex.orderList(o.symbol, o.ocoListId!);
     if (list.listOrderStatus !== 'ALL_DONE') return;
     const legs = await Promise.all(list.orderIds.map((id) => ex.order(o.symbol, id)));
     const hit = legs.find((l) => l.executedQty > 0);
@@ -397,20 +411,52 @@ export class OrdersService {
     });
   }
 
-  /** Places the OCO for a filled buy; a position too small to protect is flagged for a manual close. */
+  /** Puts the row's TP / SL on the exchange for the coins held; one that cannot go on is flagged for a manual close. */
   private async protect(ex: TradeExchange, o: DtOrderEntity) {
+    if (o.tp === null && o.sl === null) return;
     const f = await this.filters(o.symbol);
-    if (o.tp === null || o.sl === null) return;
-    const qty = floorToStep((o.sellQty ?? 0) - (o.soldQty ?? 0), f.stepSize);
-    const p = exitPlan(o.tp, o.sl, f);
-    if (qty < f.minQty || qty * p.stopLimit < f.minNotional) {
-      await this.orders.update({ id: o.id }, { error: `Filled ${qty}: too small for a TP/SL order on the exchange; close it by hand.` });
+    const p = planExits({ tp: o.tp, sl: o.sl, qty: (o.sellQty ?? 0) - (o.soldQty ?? 0), coin: base(o.symbol) }, f);
+    if (!p.ok) {
+      await this.orders.update({ id: o.id }, { error: p.reason });
       return;
     }
-    const list = await ex.ocoSell(o.symbol, qty, p.tp, p.stop, p.stopLimit);
-    o.ocoListId = list.orderListId;
-    o.exitOrderIds = list.orderIds.reduce(addId, o.exitOrderIds);
-    await this.orders.update({ id: o.id }, { ocoListId: list.orderListId, exitOrderIds: o.exitOrderIds, error: null });
+    const placed = await this.placeExits(ex, o, p);
+    Object.assign(o, placed);
+    await this.orders.update({ id: o.id }, { ...placed, error: null });
+  }
+
+  /** TP and SL: one OCO; TP alone: a limit sell; SL alone: a stop-limit sell. Their ids join exitOrderIds. */
+  private async placeExits(ex: TradeExchange, o: DtOrderEntity, p: ExitPlan): Promise<Pick<DtOrderEntity, 'ocoListId' | 'exitOrderId' | 'exitOrderIds'>> {
+    if (p.tp !== null && p.stop !== null) {
+      const list = await ex.ocoSell(o.symbol, p.qty, p.tp, p.stop, p.stopLimit!);
+      return { ocoListId: list.orderListId, exitOrderId: null, exitOrderIds: list.orderIds.reduce(addId, o.exitOrderIds) };
+    }
+    const one = p.tp !== null ? await ex.limitSell(o.symbol, p.qty, p.tp) : await ex.stopSell(o.symbol, p.qty, p.stop!, p.stopLimit!);
+    return { ocoListId: null, exitOrderId: one.orderId, exitOrderIds: addId(o.exitOrderIds, one.orderId) };
+  }
+
+  /**
+   * Cancels the exit working now (OCO or a lone TP / SL order). Returns the leg that had already sold, if one did (the
+   * position is then left as it is for the caller to close); otherwise the row has no exit on the exchange any more.
+   */
+  private async cancelExits(ex: TradeExchange, o: DtOrderEntity): Promise<ExOrder | null> {
+    let legs: ExOrder[];
+    if (o.ocoListId !== null) {
+      await this.ignoreUnknown(() => ex.cancelOrderList(o.symbol, o.ocoListId!));
+      const list = await ex.orderList(o.symbol, o.ocoListId);
+      legs = await Promise.all(list.orderIds.map((x) => ex.order(o.symbol, x)));
+    } else if (o.exitOrderId !== null) {
+      await this.ignoreUnknown(() => ex.cancel(o.symbol, o.exitOrderId!));
+      legs = [await ex.order(o.symbol, o.exitOrderId)];
+    } else {
+      return null;
+    }
+    const hit = legs.find((l) => l.executedQty > 0) ?? null;
+    if (!hit) {
+      Object.assign(o, { ocoListId: null, exitOrderId: null });
+      await this.orders.update({ id: o.id }, { ocoListId: null, exitOrderId: null });
+    }
+    return hit;
   }
 
   private async sellAtMarket(ex: TradeExchange, o: DtOrderEntity) {
@@ -513,6 +559,7 @@ export class OrdersService {
       sellQuote: null,
       sellQuoteFee: null,
       ocoListId: null,
+      exitOrderId: null,
       exitPrice: null,
       closedAt: null,
       closeReason: null,
@@ -538,7 +585,7 @@ export class OrdersService {
     const f = await this.filters(sale.symbol);
     const soldAt = new Date(sale.updateTime || Date.now());
     const held = await this.orders.find({
-      where: { symbol: sale.symbol, status: 'open', ocoListId: IsNull(), filledAt: LessThanOrEqual(soldAt) },
+      where: { symbol: sale.symbol, status: 'open', ocoListId: IsNull(), exitOrderId: IsNull(), filledAt: LessThanOrEqual(soldAt) },
       order: { filledAt: 'ASC', id: 'ASC' },
     });
     const { parts } = allocateSale(

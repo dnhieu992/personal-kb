@@ -134,10 +134,14 @@ export const DtPlaceOrder = z.object({
 });
 export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
 
-/** TP / SL for a held position: an OCO sell on the exchange (TP limit above the price, SL stop-limit below it). */
+/**
+ * TP and / or SL for a held position: a price sets it, null removes it, left out keeps it. On the exchange, TP alone
+ * is a limit sell, SL alone a stop-limit sell, both one OCO.
+ */
 export const DtSetExits = z
-  .object({ tp: price, sl: price })
-  .refine((v) => v.sl < v.tp, { message: 'Stop loss must be below take profit', path: ['sl'] });
+  .object({ tp: price.nullable().optional(), sl: price.nullable().optional() })
+  .refine((v) => v.tp !== undefined || v.sl !== undefined, { message: 'Give tp, sl or both', path: ['tp'] })
+  .refine((v) => v.tp == null || v.sl == null || v.sl < v.tp, { message: 'Stop loss must be below take profit', path: ['sl'] });
 export type DtSetExits = z.infer<typeof DtSetExits>;
 
 /** Last prices of up to 50 pairs: `symbols=ETHUSDT,NEARUSDT`. */

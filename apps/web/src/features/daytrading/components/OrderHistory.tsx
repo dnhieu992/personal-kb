@@ -137,7 +137,7 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
         <p className="text-sm text-fg-muted">
           {o.status === "pending"
             ? `The limit buy at ${formatPx(o.price)} is cancelled on the exchange (anything already filled is sold at market).`
-            : `${o.tp != null ? "TP/SL are cancelled and " : ""}${formatPx(o.heldQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
+            : `${o.tp != null || o.sl != null ? "Its TP / SL on the exchange are cancelled and " : ""}${formatPx(o.heldQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
@@ -182,9 +182,15 @@ const thumb = (color: string) =>
     color,
   );
 
+type ExitKind = "tp" | "sl";
+const EXIT = {
+  tp: { name: "Take profit", short: "TP", dot: "bg-success", chip: "tone-green" },
+  sl: { name: "Stop loss", short: "SL", dot: "bg-danger", chip: "tone-red" },
+} as const;
+
 /**
- * One exit level as its own block, top to bottom: its name and the % picked, the price (typed), a slider over MARKS
- * from the price when the dialog opened (up for TP, down for SL), then what it would mean against the fill.
+ * The price of one exit, top to bottom: what is picked (% from the price at open), the price (typed), a slider over
+ * MARKS (up for TP, down for SL), then what it would mean against the fill.
  */
 function ExitBlock({
   kind,
@@ -193,7 +199,7 @@ function ExitBlock({
   base,
   o,
 }: {
-  kind: "tp" | "sl";
+  kind: ExitKind;
   value: string;
   onValue: (v: string) => void;
   base: number | null;
@@ -203,7 +209,7 @@ function ExitBlock({
   const sign = tp ? 1 : -1;
   const n = Number(value);
   const entry = o.filledPrice ?? o.price;
-  /** % from the price at open, in this level's own direction (negative = wrong side) */
+  /** % from the price at open, in this exit's own direction (negative = wrong side) */
   const away = base && n > 0 ? sig(((n - base) / base) * 100 * sign) : null;
   const idx =
     away == null
@@ -217,23 +223,20 @@ function ExitBlock({
   const color = tp ? "var(--success)" : "var(--danger)";
   const pick = (m: number) =>
     base && onValue(String(sig(base * (1 + (sign * m) / 100))));
-  const label = tp ? "Take profit" : "Stop loss";
+  const label = EXIT[kind].name;
   const result = n > 0 ? unrealisedPnl(o, n) : null;
   return (
     <section className="space-y-3 rounded-xl border border-line p-4">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <span
-            className={cx("h-2 w-2 rounded-full", tp ? "bg-success" : "bg-danger")}
-          />
-          {label}
-        </h3>
+        <span className="text-xs font-medium text-fg-muted">
+          {tp ? "Sell at" : "Sell if the price falls to"}
+        </span>
         {away == null ? null : away <= 0 ? (
           <span className="chip tone-gray">
             {away === 0 ? "At the price" : "Wrong side of the price"}
           </span>
         ) : (
-          <span className={cx("chip tabular-nums", tp ? "tone-green" : "tone-red")}>
+          <span className={cx("chip tabular-nums", EXIT[kind].chip)}>
             {pct(away * sign)}
           </span>
         )}
@@ -326,79 +329,93 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /**
- * Sets or moves TP / SL of a held position: one OCO sell on the exchange for the coins held, TP a limit above the
- * price, SL a stop-limit below it. Each level is its own block, typed or picked on a % slider from the price when the
- * dialog opened; with none set yet, both start at that price. The footer shows reward : risk or what to fix.
+ * Sets, moves or removes one exit of a held position, TP or SL, on its own. On the exchange TP alone is a limit sell,
+ * SL alone a stop-limit sell; with the other one set too, both go on as one OCO. The price starts at the one set, or
+ * at the live price when the dialog opened, and is typed or picked on a % slider from there.
  */
-function ExitsDialog({
+function ExitDialog({
   o,
+  kind,
   last,
   onClose,
 }: {
   o: DtOrder;
+  kind: ExitKind;
   last: number | undefined;
   onClose: () => void;
 }) {
   const save = useDtMutation(dtApi.setExits);
-  const fresh = o.tp == null && o.sl == null;
-  const now = last != null ? String(last) : "";
-  const [tp, setTp] = useState(o.tp != null ? String(o.tp) : now);
-  const [sl, setSl] = useState(o.sl != null ? String(o.sl) : now);
-  const [touched, setTouched] = useState(!fresh);
-  // the sliders count from the price when the dialog opened (not the live one, so a level stays put)
+  const meta = EXIT[kind];
+  const tp = kind === "tp";
+  const current = tp ? o.tp : o.sl;
+  const other = tp ? o.sl : o.tp;
+  const [value, setValue] = useState(
+    current != null ? String(current) : last != null ? String(last) : "",
+  );
+  const [touched, setTouched] = useState(current != null);
+  // the slider counts from the price when the dialog opened (not the live one, so a level stays put)
   const [base, setBase] = useState<number | null>(last ?? null);
-  // the price may arrive after the dialog opens: take it, and fill what is still empty, once
+  // the price may arrive after the dialog opens: take it, and fill the box if still empty, once
   useEffect(() => {
     if (last == null) return;
     setBase((b) => b ?? last);
-    if (!fresh) return;
-    setTp((v) => v || String(last));
-    setSl((v) => v || String(last));
-  }, [fresh, last]);
-  const tpN = Number(tp);
-  const slN = Number(sl);
+    setValue((v) => v || String(last));
+  }, [last]);
+  const n = Number(value);
   const entry = o.filledPrice ?? o.price;
-  const problem =
-    !(tpN > 0) || !(slN > 0)
-      ? "Enter both prices."
-      : slN >= tpN
-        ? "Stop loss must be below take profit."
-        : last != null && tpN <= last
-          ? `Take profit must be above the price now (${formatPx(last)}).`
-          : last != null && slN >= last
-            ? `Stop loss must be below the price now (${formatPx(last)}).`
-            : null;
+  const problem = !(n > 0)
+    ? "Enter a price."
+    : tp && last != null && n <= last
+      ? `Take profit must be above the price now (${formatPx(last)}).`
+      : !tp && last != null && n >= last
+        ? `Stop loss must be below the price now (${formatPx(last)}).`
+        : other != null && (tp ? n <= other : n >= other)
+          ? tp
+            ? `Take profit must be above the stop loss (${formatPx(other)}).`
+            : `Stop loss must be below the take profit (${formatPx(other)}).`
+          : null;
   const ref = last ?? base;
-  const rr = !problem && ref ? (tpN - ref) / (ref - slN) : null;
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  const rr =
+    !problem && other != null && ref
+      ? tp
+        ? (n - ref) / (ref - other)
+        : (other - ref) / (ref - n)
+      : null;
+  const send = (v: number | null) =>
     save.mutate(
-      { id: o.id, tp: tpN, sl: slN },
+      { id: o.id, [kind]: v },
       {
         onSuccess: () => {
-          toast(`TP / SL placed on ${coin(o.symbol)}`);
+          toast(
+            v == null
+              ? `${meta.short} removed from ${coin(o.symbol)}`
+              : `${meta.short} ${current != null ? "moved" : "placed"} on ${coin(o.symbol)}`,
+          );
           onClose();
         },
         onError: (err) => toast(errorMessage(err), "error"),
       },
     );
-  };
-  const set = (f: (v: string) => void) => (v: string) => {
-    f(v);
-    setTouched(true);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    send(n);
   };
   return (
     <Dialog open onClose={onClose}>
       <form onSubmit={submit} className="space-y-4 p-5">
         <div className="space-y-3">
           <div>
-            <h2 className="pr-8 text-base font-semibold">
-              {o.tp != null ? "Move" : "Set"} TP / SL · {coin(o.symbol)}
+            <h2 className="flex items-center gap-2 pr-8 text-base font-semibold">
+              <span className={cx("h-2 w-2 rounded-full", meta.dot)} />
+              {current != null ? "Move" : "Set"} {meta.name.toLowerCase()} ·{" "}
+              {coin(o.symbol)}
             </h2>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              One OCO sell on the exchange for everything held: when one side
-              fills, the other is cancelled.
-              {o.tp != null && " Replaces the TP / SL there now."}
+            <p className="mt-1 text-xs text-fg-muted">
+              {tp
+                ? "A limit sell on the exchange for everything held."
+                : "A stop-limit sell on the exchange for everything held: when the price falls to it, it sells (a little under, if it has to)."}{" "}
+              {other != null &&
+                `With the ${tp ? "stop loss" : "take profit"} at ${formatPx(other)} already, both go on as one OCO: when one fills, the other is cancelled.`}
             </p>
           </div>
           <dl className="grid grid-cols-3 gap-3 rounded-lg bg-subtle px-3 py-2.5">
@@ -415,22 +432,29 @@ function ExitsDialog({
           </dl>
         </div>
 
-        <ExitBlock kind="tp" value={tp} onValue={set(setTp)} base={base} o={o} />
-        <ExitBlock kind="sl" value={sl} onValue={set(setSl)} base={base} o={o} />
+        <ExitBlock
+          kind={kind}
+          value={value}
+          onValue={(v) => {
+            setValue(v);
+            setTouched(true);
+          }}
+          base={base}
+          o={o}
+        />
 
         <div className="flex flex-col-reverse gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">
           <p className="min-w-0 flex-1 text-xs">
             {!touched ? (
               <span className="text-fg-muted">
-                Both start at {formatPx(base)}: pick a % for each, or type a
-                price.
+                Starts at {formatPx(base)}: pick a % or type a price.
               </span>
             ) : problem ? (
               <span className="text-danger-text">{problem}</span>
             ) : rr != null ? (
               <span
                 className="text-fg-muted"
-                title="From the price now. The stop sells as a limit a little under its price, so a fast drop may fill lower."
+                title="From the price now, with the other exit already set"
               >
                 Reward : risk{" "}
                 <span className="font-semibold text-fg tabular-nums">
@@ -439,7 +463,19 @@ function ExitsDialog({
               </span>
             ) : null}
           </p>
-          <div className="flex shrink-0 justify-end gap-2">
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            {current != null && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-danger-text"
+                disabled={save.isPending}
+                onClick={() => send(null)}
+                title={`Cancels this ${meta.short} order on the exchange`}
+              >
+                Remove {meta.short}
+              </Button>
+            )}
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>
@@ -450,9 +486,7 @@ function ExitsDialog({
             >
               {save.isPending
                 ? "Placing…"
-                : o.tp != null
-                  ? "Move TP / SL"
-                  : "Place on exchange"}
+                : `${current != null ? "Move" : "Place"} ${meta.short}`}
             </Button>
           </div>
         </div>
@@ -472,7 +506,7 @@ export function OrderHistory({
   const pager = useCursorPager();
   const q = useDtOrders(filter, pager.cursor);
   const [open, setOpen] = useState<{
-    kind: "chart" | "close" | "exits";
+    kind: "chart" | "close" | ExitKind;
     o: DtOrder;
   } | null>(null);
   const rows = q.data?.items ?? [];
@@ -493,16 +527,26 @@ export function OrderHistory({
           <Icon name="chart" className="h-4 w-4" />
         </button>
       )}
-      {o.status === "open" && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setOpen({ kind: "exits", o })}
-          title={o.tp != null ? "Move TP / SL" : "Place TP / SL on the exchange"}
-        >
-          TP/SL
-        </Button>
-      )}
+      {o.status === "open" &&
+        (["tp", "sl"] as const).map((k) => {
+          const set = (k === "tp" ? o.tp : o.sl) != null;
+          return (
+            <Button
+              key={k}
+              size="sm"
+              variant="ghost"
+              onClick={() => setOpen({ kind: k, o })}
+              title={`${set ? "Move" : "Set"} ${EXIT[k].name.toLowerCase()} on the exchange`}
+              className={cx(
+                "gap-1",
+                k === "tp" ? "text-success-text" : "text-danger-text",
+              )}
+            >
+              {set ? <Icon name="check" className="h-3.5 w-3.5" /> : <Icon name="plus" className="h-3.5 w-3.5" />}
+              {EXIT[k].short}
+            </Button>
+          );
+        })}
       {o.status !== "closed" && (
         <Button
           size="sm"
@@ -664,7 +708,7 @@ export function OrderHistory({
                       {o.tp == null && o.sl == null ? (
                         <span
                           className="text-fg-subtle"
-                          title="None set: place them with TP/SL (or on the exchange)"
+                          title="None set: add them with the TP / SL buttons (or on the exchange)"
                         >
                           —
                         </span>
@@ -714,9 +758,10 @@ export function OrderHistory({
       {open?.kind === "close" && (
         <CloseDialog o={open.o} onClose={() => setOpen(null)} />
       )}
-      {open?.kind === "exits" && (
-        <ExitsDialog
+      {(open?.kind === "tp" || open?.kind === "sl") && (
+        <ExitDialog
           o={open.o}
+          kind={open.kind}
           last={last(open.o)}
           onClose={() => setOpen(null)}
         />

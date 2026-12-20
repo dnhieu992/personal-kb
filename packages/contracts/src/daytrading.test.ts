@@ -61,8 +61,11 @@ describe('day trading contracts', () => {
     expect(DtAgentSignalQuery.safeParse({ state: 'open' }).success).toBe(false);
   });
 
-  it('TP / SL need the stop below the take profit', () => {
+  it('TP / SL: either or both (null removes one); both need the stop below the take profit', () => {
     expect(DtSetExits.parse({ tp: 3, sl: 2 })).toEqual({ tp: 3, sl: 2 });
+    expect(DtSetExits.parse({ tp: 3 })).toEqual({ tp: 3 });
+    expect(DtSetExits.parse({ sl: null })).toEqual({ sl: null });
+    expect(DtSetExits.safeParse({}).success).toBe(false);
     expect(DtSetExits.safeParse({ tp: 2, sl: 3 }).success).toBe(false);
     expect(DtSetExits.safeParse({ tp: 3, sl: 0 }).success).toBe(false);
   });

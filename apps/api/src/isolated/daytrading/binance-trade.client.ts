@@ -122,6 +122,16 @@ export class BinanceTradeClient implements TradeExchange {
     return toOrder(await this.call('POST', '/api/v3/order', { symbol, side: 'SELL', type: 'MARKET', quantity: fmt(qty), newOrderRespType: 'RESULT' }));
   }
 
+  async limitSell(symbol: string, qty: number, price: number): Promise<ExOrder> {
+    return toOrder(await this.call('POST', '/api/v3/order', { symbol, side: 'SELL', type: 'LIMIT', timeInForce: 'GTC', quantity: fmt(qty), price: fmt(price), newOrderRespType: 'RESULT' }));
+  }
+
+  async stopSell(symbol: string, qty: number, stop: number, limit: number): Promise<ExOrder> {
+    return toOrder(
+      await this.call('POST', '/api/v3/order', { symbol, side: 'SELL', type: 'STOP_LOSS_LIMIT', timeInForce: 'GTC', quantity: fmt(qty), stopPrice: fmt(stop), price: fmt(limit), newOrderRespType: 'RESULT' }),
+    );
+  }
+
   async order(symbol: string, orderId: string): Promise<ExOrder> {
     return toOrder(await this.call('GET', '/api/v3/order', { symbol, orderId }));
   }

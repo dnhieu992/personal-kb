@@ -36,7 +36,10 @@ export class DtOrderEntity {
   @Column({ ...num, nullable: true }) soldQty: number | null;
   @Column({ ...num, nullable: true }) sellQuote: number | null;
   @Column({ ...num, nullable: true }) sellQuoteFee: number | null;
+  /** the OCO selling a held position at TP or SL (both set) */
   @Column({ type: 'varchar', length: 64, nullable: true }) ocoListId: string | null;
+  /** the one sell order working when only TP (a limit) or only SL (a stop-limit) is set */
+  @Column({ type: 'varchar', length: 64, nullable: true }) exitOrderId: string | null;
   @Column({ ...num, nullable: true }) exitPrice: number | null;
   @Column({ type: 'datetime', precision: 3, nullable: true }) closedAt: Date | null;
   @Column({ type: 'varchar', length: 10, nullable: true }) closeReason: DtOrderCloseReason | null;

@@ -83,24 +83,39 @@ export function exitPlan(tp: number, sl: number, f: Filters): { tp: number; stop
   return { tp: roundToTick(tp, f.tickSize, 'ceil'), stop, stopLimit: roundToTick(stop * 0.995, f.tickSize, 'floor') };
 }
 
-export type ExitCheck = { ok: true; qty: number; tp: number; stop: number; stopLimit: number } | { ok: false; reason: string };
+/** The sell orders for a position's exits: TP (limit), SL (stop + its limit), either or both; null = not set. */
+export interface ExitPlan {
+  qty: number;
+  tp: number | null;
+  stop: number | null;
+  stopLimit: number | null;
+}
+export type ExitCheck = ({ ok: true } & ExitPlan) | { ok: false; reason: string };
 
 /**
- * Whether TP / SL can be set on a held position now: TP above the last price and the stop below it (the exchange
- * refuses an OCO otherwise), and enough coins for an order there. `qty` is floored to the step.
+ * Plans TP and / or SL for a held position: TP rounded up to the tick, the stop down and its limit a little under it,
+ * the quantity floored to the step; enough coins for an order there at the lower of the two. With `live`, also TP
+ * above and the stop below the last price (the exchange refuses them otherwise). Neither set = nothing to place.
  */
-export function checkExits(a: { tp: number; sl: number; last: number | undefined; qty: number; coin: string }, f: Filters): ExitCheck {
-  const p = exitPlan(a.tp, a.sl, f);
+export function planExits(a: { tp: number | null; sl: number | null; qty: number; coin: string; live?: { last: number | undefined } }, f: Filters): ExitCheck {
+  const tp = a.tp === null ? null : roundToTick(a.tp, f.tickSize, 'ceil');
+  const stop = a.sl === null ? null : roundToTick(a.sl, f.tickSize, 'floor');
+  const stopLimit = stop === null ? null : roundToTick(stop * 0.995, f.tickSize, 'floor');
   const qty = floorToStep(a.qty, f.stepSize);
-  if (!(p.stop < p.tp)) return { ok: false, reason: 'Stop loss must be below take profit.' };
-  if (a.last === undefined) return { ok: false, reason: `No price for ${a.coin} on the exchange right now; try again.` };
-  if (!(p.tp > a.last)) return { ok: false, reason: `Take profit ${fmt(p.tp)} must be above the price now (${fmt(a.last)}).` };
-  if (!(p.stop < a.last)) return { ok: false, reason: `Stop loss ${fmt(p.stop)} must be below the price now (${fmt(a.last)}).` };
-  if (!(p.stopLimit > 0)) return { ok: false, reason: 'Stop loss is too close to zero.' };
-  if (qty < f.minQty || qty <= 0 || qty * p.stopLimit < f.minNotional) {
+  if (tp === null && stop === null) return { ok: true, qty, tp, stop, stopLimit };
+  if (tp !== null && stop !== null && !(stop < tp)) return { ok: false, reason: 'Stop loss must be below take profit.' };
+  if (a.live) {
+    const last = a.live.last;
+    if (last === undefined) return { ok: false, reason: `No price for ${a.coin} on the exchange right now; try again.` };
+    if (tp !== null && !(tp > last)) return { ok: false, reason: `Take profit ${fmt(tp)} must be above the price now (${fmt(last)}).` };
+    if (stop !== null && !(stop < last)) return { ok: false, reason: `Stop loss ${fmt(stop)} must be below the price now (${fmt(last)}).` };
+  }
+  if (stopLimit !== null && !(stopLimit > 0)) return { ok: false, reason: 'Stop loss is too close to zero.' };
+  const lowest = stopLimit ?? tp!;
+  if (qty < f.minQty || qty <= 0 || qty * lowest < f.minNotional) {
     return { ok: false, reason: `${fmt(qty)} ${a.coin} is too little for a TP / SL order on the exchange (at least ${fmt(f.minQty)} ${a.coin} and ${fmt(f.minNotional)} USDT); close it at market instead.` };
   }
-  return { ok: true, qty, ...p };
+  return { ok: true, qty, tp, stop, stopLimit };
 }
 
 /** Coins left to sell after a buy: what was bought, less a fee charged in the coin, never above the free balance. */

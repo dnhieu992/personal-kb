@@ -70,6 +70,10 @@ export interface TradeExchange {
   prices(): Promise<Record<string, number>>;
   limitBuy(symbol: string, qty: number, price: number, clientOrderId: string): Promise<ExOrder>;
   marketSell(symbol: string, qty: number): Promise<ExOrder>;
+  /** a GTC limit sell (a take profit on its own) */
+  limitSell(symbol: string, qty: number, price: number): Promise<ExOrder>;
+  /** a stop-limit sell: once the price falls to `stop`, a limit sell at `limit` (a stop loss on its own) */
+  stopSell(symbol: string, qty: number, stop: number, limit: number): Promise<ExOrder>;
   order(symbol: string, orderId: string): Promise<ExOrder>;
   /** the order sent with our id as its client order id (when the reply to the send was lost) */
   orderByClientId(symbol: string, clientOrderId: string): Promise<ExOrder>;

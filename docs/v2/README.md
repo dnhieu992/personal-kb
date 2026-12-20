@@ -83,10 +83,11 @@ app runs; AI endpoints answer 503.
   a hand buy becomes a `dt_order` row with `source = 'exchange'` (no signal, risk or expiry, no TP/SL until you set
   them), and hand sales close such positions oldest first, in parts if need be (`soldQty`,
   `closeReason = 'sold'`); the part of a sale covering coins held from before is left out, and each hand sale is
-  counted once (`dt_exchange_sell`). The app's own sell orders are known by `exitOrderIds`. **TP/SL** on any held
-  position (`POST /daytrading/orders/:id/exits`): the old OCO is cancelled and a new one sells the coins still held
-  (TP above / stop below the last price); an exchange row whose OCO is cancelled on the exchange goes back to hand
-  sales. Order history prices live positions every 3 s (`GET /daytrading/prices`, one exchange call per 2 s for
+  counted once (`dt_exchange_sell`). The app's own sell orders are known by `exitOrderIds`. **TP / SL** on any held
+  position, one at a time (`POST /daytrading/orders/:id/exits`, a price sets, null removes, left out keeps): the exit
+  working is cancelled and a new one sells the coins still held, TP alone a limit sell, SL alone a stop-limit sell
+  (`exitOrderId`; BingX `TAKE_STOP_LIMIT`), both one OCO (`ocoListId`); TP above / stop below the last price. One
+  cancelled on the exchange is removed (an exchange row whose OCO is cancelled there goes back to hand sales). Order history prices live positions every 3 s (`GET /daytrading/prices`, one exchange call per 2 s for
   everyone) for the unrealised P&L (`heldQty` × price less a 0.1% sale fee, less `costLeftUsdt`); closed rows show the
   sale price and realised P&L. Keys only in env (`BINGX_API_KEY` /
   `BINGX_API_SECRET` + `BINGX_TRADE_URL` for simulated trading, or `BINANCE_API_KEY` / `BINANCE_API_SECRET` +

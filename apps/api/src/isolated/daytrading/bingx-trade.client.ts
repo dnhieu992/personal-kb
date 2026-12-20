@@ -157,6 +157,26 @@ export class BingxTradeClient implements TradeExchange {
     return sent.status === 'FILLED' && sent.executedQty > 0 ? sent : this.order(symbol, sent.orderId);
   }
 
+  async limitSell(symbol: string, qty: number, price: number): Promise<ExOrder> {
+    return toOrder(
+      await this.call<Raw>('POST', '/openApi/spot/v1/trade/order', { symbol: bingxSymbol(symbol), side: 'SELL', type: 'LIMIT', timeInForce: 'GTC', quantity: fmt(qty), price: fmt(price) }),
+    );
+  }
+
+  /** BingX's stop-loss order type for spot (as ccxt places it): TAKE_STOP_LIMIT with stopPrice and price. */
+  async stopSell(symbol: string, qty: number, stop: number, limit: number): Promise<ExOrder> {
+    return toOrder(
+      await this.call<Raw>('POST', '/openApi/spot/v1/trade/order', {
+        symbol: bingxSymbol(symbol),
+        side: 'SELL',
+        type: 'TAKE_STOP_LIMIT',
+        quantity: fmt(qty),
+        stopPrice: fmt(stop),
+        price: fmt(limit),
+      }),
+    );
+  }
+
   async order(symbol: string, orderId: string): Promise<ExOrder> {
     return toOrder(await this.call<Raw>('GET', '/openApi/spot/v1/trade/query', { symbol: bingxSymbol(symbol), orderId }));
   }

@@ -47,11 +47,9 @@ export const dtApi = {
     }),
   place: (v: DtPlaceOrder) => http.post<DtOrder>("/daytrading/orders", v),
   close: (id: string) => http.post<DtOrder>(`/daytrading/orders/${id}/close`),
-  setExits: (v: DtSetExits & { id: string }) =>
-    http.post<DtOrder>(`/daytrading/orders/${v.id}/exits`, {
-      tp: v.tp,
-      sl: v.sl,
-    }),
+  /** only the exit given changes: a price sets it, null removes it */
+  setExits: ({ id, ...body }: DtSetExits & { id: string }) =>
+    http.post<DtOrder>(`/daytrading/orders/${id}/exits`, body),
   prices: (symbols: string[]) =>
     http.get<DtPrices>("/daytrading/prices", { symbols: symbols.join(",") }),
   exchange: () => http.get<DtExchangeStatus>("/daytrading/exchange"),

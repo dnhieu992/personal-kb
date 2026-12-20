@@ -140,5 +140,14 @@ describe('BingxTradeClient', () => {
     expect(calls[0].url.pathname).toBe('/openApi/spot/v2/ticker/price');
     expect(calls[0].url.searchParams.has('signature')).toBe(false);
   });
-});
 
+  it('a lone TP is a GTC limit sell, a lone SL a TAKE_STOP_LIMIT with its stop and limit', async () => {
+    const calls: Call[] = [];
+    const c = client(() => ok(`{"orderId":${BIG},"status":"PENDING","type":"TAKE_STOP_LIMIT","price":"94.5","executedQty":"0","cummulativeQuoteQty":"0"}`), calls);
+    await c.limitSell('NEARUSDT', 10.47, 2.5);
+    expect(new URLSearchParams(calls[0].body!).get('type')).toBe('LIMIT');
+    expect(Object.fromEntries(new URLSearchParams(calls[0].body!))).toMatchObject({ symbol: 'NEAR-USDT', side: 'SELL', timeInForce: 'GTC', quantity: '10.47', price: '2.5' });
+    expect(await c.stopSell('NEARUSDT', 10.47, 2.3, 2.288)).toMatchObject({ orderId: BIG, status: 'NEW' });
+    expect(Object.fromEntries(new URLSearchParams(calls[1].body!))).toMatchObject({ symbol: 'NEAR-USDT', side: 'SELL', type: 'TAKE_STOP_LIMIT', quantity: '10.47', stopPrice: '2.3', price: '2.288' });
+  });
+});

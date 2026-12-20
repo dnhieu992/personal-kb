@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSale, buyPlan, capFor, checkExits, checkSize, exitPlan, floorToStep, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
+import { addSale, buyPlan, capFor, checkSize, exitPlan, floorToStep, planExits, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
 
 const row = (safe: number, medium: number, risk: number, high_risk: number) => ({ safe, medium, risk, high_risk });
 const setup = { global: { row: row(100, 60, 30, 0), maxOpenUsdt: 300 }, coins: [{ symbol: 'ETHUSDT', row: row(150, 100, 50, 10) }] };
@@ -83,17 +83,26 @@ describe('addSale', () => {
   });
 });
 
-describe('checkExits', () => {
-  const base = { tp: 1700, sl: 1500, last: 1600, qty: 0.12345, coin: 'ETH' };
-  it('plans the OCO for the coins held, floored to the step', () => {
-    expect(checkExits(base, F)).toEqual({ ok: true, qty: 0.1234, tp: 1700, stop: 1500, stopLimit: 1492.5 });
+describe('planExits', () => {
+  const live = { last: 1600 };
+  const base = { tp: 1700, sl: 1500, qty: 0.12345, coin: 'ETH', live };
+  it('plans TP, SL or both for the coins held, floored to the step', () => {
+    expect(planExits(base, F)).toEqual({ ok: true, qty: 0.1234, tp: 1700, stop: 1500, stopLimit: 1492.5 });
+    expect(planExits({ ...base, sl: null }, F)).toEqual({ ok: true, qty: 0.1234, tp: 1700, stop: null, stopLimit: null });
+    expect(planExits({ ...base, tp: null }, F)).toEqual({ ok: true, qty: 0.1234, tp: null, stop: 1500, stopLimit: 1492.5 });
+    expect(planExits({ ...base, tp: null, sl: null }, F)).toMatchObject({ ok: true, tp: null, stop: null });
   });
-  it('needs TP above and the stop below the price now, a price, and enough coins', () => {
-    expect(checkExits({ ...base, tp: 1600 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('above the price now') });
-    expect(checkExits({ ...base, sl: 1600 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('below the price now') });
-    expect(checkExits({ ...base, last: undefined }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('No price') });
-    expect(checkExits({ ...base, qty: 0.001 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('too little') });
-    expect(checkExits({ ...base, sl: 1800 }, F)).toMatchObject({ ok: false, reason: 'Stop loss must be below take profit.' });
+  it('live: TP above and the stop below the price now, and a price at all; without live only the order itself is checked', () => {
+    expect(planExits({ ...base, tp: 1600 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('above the price now') });
+    expect(planExits({ ...base, tp: null, sl: 1600 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('below the price now') });
+    expect(planExits({ ...base, live: { last: undefined } }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('No price') });
+    expect(planExits({ ...base, tp: 1600, live: undefined }, F)).toMatchObject({ ok: true, tp: 1600 });
+  });
+  it('needs the stop below TP and enough coins at the lower price', () => {
+    expect(planExits({ ...base, sl: 1800 }, F)).toMatchObject({ ok: false, reason: 'Stop loss must be below take profit.' });
+    expect(planExits({ ...base, qty: 0.001 }, F)).toMatchObject({ ok: false, reason: expect.stringContaining('too little') });
+    // 0.0031 × 1700 clears 5 USDT as a lone TP, not with a stop-limit at 1492.5 under it
+    expect(planExits({ ...base, qty: 0.0031, sl: null }, F)).toMatchObject({ ok: true });
+    expect(planExits({ ...base, qty: 0.0031 }, F)).toMatchObject({ ok: false });
   });
 });
-
