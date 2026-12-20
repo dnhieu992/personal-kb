@@ -428,12 +428,14 @@ function ExitsDialog({
             ) : problem ? (
               <span className="text-danger-text">{problem}</span>
             ) : rr != null ? (
-              <span className="text-fg-muted">
+              <span
+                className="text-fg-muted"
+                title="From the price now. The stop sells as a limit a little under its price, so a fast drop may fill lower."
+              >
                 Reward : risk{" "}
                 <span className="font-semibold text-fg tabular-nums">
                   1 : {rr.toFixed(2)}
-                </span>{" "}
-                from the price now · SL may fill a little under its price
+                </span>
               </span>
             ) : null}
           </p>
