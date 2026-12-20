@@ -168,10 +168,122 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
   );
 }
 
+/** Steps of the TP / SL sliders: % above (TP) or below (SL) the price when the dialog opened. */
+const MARKS = [0, 1, 2, 3, 5, 7];
+const sig = (v: number) => Number(v.toPrecision(6));
+
+/**
+ * One exit level on its own line: a price to type, or a slider over MARKS from the price when the dialog opened
+ * (up for TP, down for SL); below, its move from the fill and what it would bring.
+ */
+function ExitRow({
+  kind,
+  value,
+  onValue,
+  base,
+  o,
+}: {
+  kind: "tp" | "sl";
+  value: string;
+  onValue: (v: string) => void;
+  base: number | null;
+  o: DtOrder;
+}) {
+  const sign = kind === "tp" ? 1 : -1;
+  const n = Number(value);
+  const entry = o.filledPrice ?? o.price;
+  const away = base && n > 0 ? sig(((n - base) / base) * 100 * sign) : null;
+  // the slider sits on the mark nearest to the price typed
+  const idx =
+    away == null
+      ? 0
+      : MARKS.reduce(
+          (best, m, i) =>
+            Math.abs(m - away) < Math.abs(MARKS[best] - away) ? i : best,
+          0,
+        );
+  const label = kind === "tp" ? "Take profit" : "Stop loss";
+  return (
+    <div className="space-y-1.5 text-sm">
+      <div className="flex items-baseline justify-between">
+        <span className="font-medium">{label}</span>
+        {away != null && (
+          <span
+            className={cx("text-xs", away < 0 ? "text-danger-text" : "text-fg-muted")}
+          >
+            {pct(away * sign)} from the price at open
+            {away < 0 && ` (must be ${kind === "tp" ? "above" : "below"})`}
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-3">
+        <Input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step="any"
+          aria-label={label}
+          className="w-36 shrink-0"
+          value={value}
+          onChange={(e) => onValue(e.target.value)}
+        />
+        <div className="min-w-0 flex-1">
+          <input
+            type="range"
+            min={0}
+            max={MARKS.length - 1}
+            step={1}
+            value={idx}
+            disabled={!base}
+            aria-label={`${label} in % ${kind === "tp" ? "above" : "below"} the price now`}
+            aria-valuetext={`${MARKS[idx]}%`}
+            onChange={(e) =>
+              base &&
+              onValue(String(sig(base * (1 + (sign * MARKS[Number(e.target.value)]) / 100))))
+            }
+            className={cx(
+              "block w-full",
+              kind === "tp" ? "accent-success" : "accent-danger",
+            )}
+          />
+          <div className="mt-0.5 flex justify-between text-2xs text-fg-subtle">
+            {MARKS.map((m, i) => (
+              <button
+                key={m}
+                type="button"
+                disabled={!base}
+                onClick={() =>
+                  base && onValue(String(sig(base * (1 + (sign * m) / 100))))
+                }
+                className={cx(
+                  "tabular-nums hover:text-fg",
+                  i === idx && away != null && "font-semibold text-fg",
+                )}
+              >
+                {m}%
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p
+        className={cx(
+          "text-xs",
+          kind === "tp" ? "text-success-text" : "text-danger-text",
+        )}
+      >
+        {n > 0
+          ? `${pct(((n - entry) / entry) * 100)} from the fill · ${pnl(unrealisedPnl(o, n))}`
+          : "\u00a0"}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Sets or moves TP / SL of a held position: one OCO sell on the exchange for the coins held, TP a limit above the
- * price, SL a stop-limit below it. Shows what each would bring at today's fill. With none set yet, both start at the
- * price when it opens, to be nudged up / down and sent.
+ * price, SL a stop-limit below it. Each on its own line, typed or picked on a % slider from the price when the dialog
+ * opened; with none set yet, both start at that price.
  */
 function ExitsDialog({
   o,
@@ -188,9 +300,13 @@ function ExitsDialog({
   const [tp, setTp] = useState(o.tp != null ? String(o.tp) : now);
   const [sl, setSl] = useState(o.sl != null ? String(o.sl) : now);
   const [touched, setTouched] = useState(!fresh);
-  // the price may arrive after the dialog opens: fill what is still empty, once
+  // the sliders count from the price when the dialog opened (not the live one, so a level stays put)
+  const [base, setBase] = useState<number | null>(last ?? null);
+  // the price may arrive after the dialog opens: take it, and fill what is still empty, once
   useEffect(() => {
-    if (!fresh || last == null) return;
+    if (last == null) return;
+    setBase((b) => b ?? last);
+    if (!fresh) return;
     setTp((v) => v || String(last));
     setSl((v) => v || String(last));
   }, [fresh, last]);
@@ -207,11 +323,6 @@ function ExitsDialog({
           : last != null && slN >= last
             ? `Stop loss must be below the price now (${formatPx(last)}).`
             : null;
-  const at = (p: number) => (p > 0 ? unrealisedPnl(o, p) : null);
-  const line = (p: number) =>
-    p > 0
-      ? `${pct(((p - entry) / entry) * 100)} from the fill · ${pnl(at(p))}`
-      : "";
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(
@@ -227,51 +338,42 @@ function ExitsDialog({
   };
   return (
     <Dialog open onClose={onClose}>
-      <form onSubmit={submit} className="space-y-3 p-5">
-        <h2 className="pr-8 text-base font-semibold">
-          TP / SL for {coin(o.symbol)}
-        </h2>
-        <p className="text-sm text-fg-muted">
-          {formatPx(o.heldQty)} {coin(o.symbol)} held · filled at{" "}
-          {formatPx(entry)} · now {formatPx(last ?? null)}
-        </p>
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <label className="space-y-1">
-            <span className="text-fg-muted">Take profit</span>
-            <Input
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step="any"
-              autoFocus
-              value={tp}
-              onChange={(e) => {
-                setTp(e.target.value);
-                setTouched(true);
-              }}
-            />
-            <span className="block text-xs text-success-text">{line(tpN)}</span>
-          </label>
-          <label className="space-y-1">
-            <span className="text-fg-muted">Stop loss</span>
-            <Input
-              type="number"
-              inputMode="decimal"
-              min={0}
-              step="any"
-              value={sl}
-              onChange={(e) => {
-                setSl(e.target.value);
-                setTouched(true);
-              }}
-            />
-            <span className="block text-xs text-danger-text">{line(slN)}</span>
-          </label>
+      <form onSubmit={submit} className="space-y-4 p-5">
+        <div className="space-y-1">
+          <h2 className="pr-8 text-base font-semibold">
+            TP / SL for {coin(o.symbol)}
+          </h2>
+          <p className="text-sm text-fg-muted">
+            {formatPx(o.heldQty)} {coin(o.symbol)} held · filled at{" "}
+            {formatPx(entry)} · now {formatPx(last ?? null)}
+          </p>
         </div>
+        <ExitRow
+          kind="tp"
+          value={tp}
+          onValue={(v) => {
+            setTp(v);
+            setTouched(true);
+          }}
+          base={base}
+          o={o}
+        />
+        <div className="border-t border-line" />
+        <ExitRow
+          kind="sl"
+          value={sl}
+          onValue={(v) => {
+            setSl(v);
+            setTouched(true);
+          }}
+          base={base}
+          o={o}
+        />
         {!touched && fresh && tpN > 0 ? (
           <p className="text-xs text-fg-muted">
-            Both start at the price when this opened ({formatPx(tpN)}): raise
-            take profit, lower stop loss, then place.
+            Both start at the price when this opened ({formatPx(base)}): drag
+            the sliders (or type) to set take profit above and stop loss below,
+            then place.
           </p>
         ) : (
           problem && <Alert>{problem}</Alert>
@@ -292,7 +394,11 @@ function ExitsDialog({
             variant="primary"
             disabled={save.isPending || !(tpN > 0) || !(slN > 0) || !!problem}
           >
-            {save.isPending ? "Placing…" : o.tp != null ? "Move TP / SL" : "Place TP / SL"}
+            {save.isPending
+              ? "Placing…"
+              : o.tp != null
+                ? "Move TP / SL"
+                : "Place TP / SL"}
           </Button>
         </div>
       </form>
