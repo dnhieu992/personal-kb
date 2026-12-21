@@ -145,9 +145,10 @@ export function PlaceOrderDialog({
   const place = useDtMutation(dtApi.place);
   const left =
     setup.data && exchange.data
-      ? setup.data.global.maxOpenUsdt - exchange.data.openUsdt
+      ? setup.data.global.maxOpenUsdt -
+        (exchange.data.openBySymbol?.[signal.symbol] ?? 0)
       : null;
-  // filled from the size setup: the cap for this risk level, or the room left under the open-orders maximum if less
+  // filled from the size setup: the cap for this risk level, or the room left under the coin's open-orders maximum if less
   const suggested =
     cap != null && cap > 0
       ? left != null
@@ -214,10 +215,12 @@ export function PlaceOrderDialog({
           </Alert>
         ) : cap != null && cap > 0 && left != null && left <= 0 ? (
           <Alert>
-            No room for another order: &ldquo;Most USDT in open orders&rdquo; is{" "}
+            No room for another {coin(signal.symbol)} order: &ldquo;Most USDT
+            in open orders, per coin&rdquo; is{" "}
             {usdt(setup.data?.global.maxOpenUsdt ?? 0)} and{" "}
-            {usdt(exchange.data?.openUsdt ?? 0)} is already in open orders.
-            Raise it in Setup &rarr; Order size &middot; global.
+            {usdt(exchange.data?.openBySymbol?.[signal.symbol] ?? 0)} is
+            already in {coin(signal.symbol)} open orders. Raise it in Setup
+            &rarr; Order size &middot; global.
           </Alert>
         ) : cap === 0 ? (
           <Alert>

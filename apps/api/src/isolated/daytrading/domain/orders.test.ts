@@ -28,7 +28,7 @@ describe('order math', () => {
     expect(checkSize({ ...base, cap: 60, requested: 25 })).toEqual({ ok: true, sizeUsdt: 25 });
     expect(checkSize({ ...base, cap: 60, requested: 61 })).toMatchObject({ ok: false, reason: expect.stringContaining('above the 60 USDT cap') });
     expect(checkSize({ ...base, cap: 0 })).toMatchObject({ ok: false, reason: expect.stringContaining('off') });
-    expect(checkSize({ ...base, cap: 60, openUsdt: 250 })).toMatchObject({ ok: false, reason: expect.stringContaining('300 USDT maximum') });
+    expect(checkSize({ ...base, cap: 60, openUsdt: 250 })).toMatchObject({ ok: false, reason: expect.stringContaining('300 USDT maximum per coin') });
   });
 
   it('plans a buy the exchange accepts, and refuses one under its minimums', () => {

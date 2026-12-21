@@ -346,7 +346,7 @@ export function Coins() {
         <Button
           size="sm"
           className="shrink-0"
-          title="Order size · global: the sizes of every coin without its own, and the most USDT in open orders"
+          title="Order size · global: the sizes of every coin without its own, and the most USDT in open orders per coin"
           onClick={() => setOpen({ kind: "global" })}
         >
           <Icon name="settings" /> Settings

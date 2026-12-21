@@ -17,7 +17,7 @@ import { RISK } from "./SignalDialogs";
 
 /**
  * The global order sizes: the most USDT one order may use by risk level (the fallback of every coin without its own
- * sizes), and the most USDT in open orders over all coins.
+ * sizes), and the most USDT in open orders on any one coin.
  */
 export function GlobalSizesDialog({ onClose }: { onClose: () => void }) {
   const q = useDtSetup();
@@ -81,7 +81,7 @@ export function GlobalSizesDialog({ onClose }: { onClose: () => void }) {
                 htmlFor="dt-max-open"
                 className="block text-xs font-medium text-fg-muted"
               >
-                Most USDT in open orders, all coins
+                Most USDT in open orders, per coin
               </label>
               <div className="relative">
                 <Input
@@ -99,12 +99,13 @@ export function GlobalSizesDialog({ onClose }: { onClose: () => void }) {
                 </span>
               </div>
               <p className="text-xs text-fg-subtle">
-                Waiting and held orders placed here count; positions bought by
-                hand on the exchange do not.
+                Each coin on its own: its waiting and held orders placed here
+                count, other coins and positions bought by hand on the exchange
+                do not.
                 {maxN === 0 && row && LEVELS.some((k) => row[k] > 0) && (
                   <span className="block text-danger-text">
-                    0 blocks every order: set the total USDT you allow in open
-                    orders.
+                    0 blocks every order: set the USDT you allow in open
+                    orders on one coin.
                   </span>
                 )}
               </p>

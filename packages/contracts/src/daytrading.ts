@@ -167,7 +167,7 @@ export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
 
 /**
  * A limit buy placed by hand (Setup → Limit buys), with no signal: at `price` for the coin, its size within the cap
- * for the risk level picked (defaults to it) and the open-orders maximum. GTC: it waits until it fills or is
+ * for the risk level picked (defaults to it) and the open-orders maximum for the coin. GTC: it waits until it fills or is
  * cancelled; TP and SL are set on the position once bought.
  */
 export const DtLimitBuy = z.object({
@@ -411,6 +411,8 @@ export interface DtExchangeStatus {
   usdtLocked: number | null;
   /** USDT in pending and open orders placed from this app (orders synced from the exchange are left out) */
   openUsdt: number;
+  /** the same per coin: the open-orders maximum applies to each coin on its own */
+  openBySymbol: Record<string, number>;
   error: string | null;
 }
 

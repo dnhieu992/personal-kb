@@ -118,24 +118,34 @@ export class OrdersService {
     );
   }
 
-  async openUsdt(): Promise<number> {
-    const r = (await this.orders
+  /** USDT in the app's pending and open orders, per coin. */
+  async openBySymbol(): Promise<Record<string, number>> {
+    const rows = (await this.orders
       .createQueryBuilder('o')
-      .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
+      .select('o.symbol', 'symbol')
+      .addSelect('SUM(o.sizeUsdt)', 'n')
       .where('o.status IN (:...s)', { s: LIVE })
       .andWhere("o.source = 'app'")
-      .getRawOne()) as { n: string };
-    return Number(r.n);
+      .groupBy('o.symbol')
+      .getRawMany()) as { symbol: string; n: string }[];
+    return Object.fromEntries(rows.map((r) => [r.symbol, Number(r.n)]));
+  }
+
+  /** USDT in the app's pending and open orders: on one coin, or on all of them. */
+  async openUsdt(symbol?: string): Promise<number> {
+    const by = await this.openBySymbol();
+    return symbol ? (by[symbol] ?? 0) : Object.values(by).reduce((a, n) => a + n, 0);
   }
 
   async status(): Promise<DtExchangeStatus> {
-    const openUsdt = await this.openUsdt();
-    if (!this.ex) return { configured: false, exchange: null, testnet: false, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: null };
+    const openBySymbol = await this.openBySymbol();
+    const open = { openUsdt: Object.values(openBySymbol).reduce((a, n) => a + n, 0), openBySymbol };
+    if (!this.ex) return { configured: false, exchange: null, testnet: false, ok: false, usdtFree: null, usdtLocked: null, ...open, error: null };
     try {
       const b = await this.ex.balances();
-      return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: true, usdtFree: b.USDT?.free ?? 0, usdtLocked: b.USDT?.locked ?? 0, openUsdt, error: null };
+      return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: true, usdtFree: b.USDT?.free ?? 0, usdtLocked: b.USDT?.locked ?? 0, ...open, error: null };
     } catch (e) {
-      return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: false, usdtFree: null, usdtLocked: null, openUsdt, error: msg(e) };
+      return { configured: true, exchange: this.ex.name, testnet: this.ex.testnet, ok: false, usdtFree: null, usdtLocked: null, ...open, error: msg(e) };
     }
   }
 
@@ -163,7 +173,7 @@ export class OrdersService {
     return Object.fromEntries(symbols.filter((s) => all[s] !== undefined).map((s) => [s, all[s]]));
   }
 
-  /** A limit buy for a signal: size within the cap for its risk level and the open-orders maximum. */
+  /** A limit buy for a signal: size within the cap for its risk level and the open-orders maximum of its coin. */
   place(dto: DtPlaceOrder): Promise<DtOrder> {
     return this.exclusive(async () => {
       this.client();
@@ -188,6 +198,7 @@ export class OrdersService {
     const f = await this.filters(b.symbol);
     const id = newId();
     // Size check and insert under a lock on the global setup row: two orders cannot both pass the maximum.
+    // The maximum is per coin: only this coin's live orders count against it.
     const row = await this.db.transaction(async (m) => {
       await m.getRepository(DtSizeSetupEntity).createQueryBuilder('s').setLock('pessimistic_write').where('s.symbol = :g', { g: GLOBAL }).getOne();
       const setup = await this.sizes.get();
@@ -197,6 +208,7 @@ export class OrdersService {
         .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
         .where('o.status IN (:...s)', { s: LIVE })
         .andWhere("o.source = 'app'")
+        .andWhere('o.symbol = :sym', { sym: b.symbol })
         .getRawOne()) as { n: string };
       const size = checkSize({
         requested: b.sizeUsdt,

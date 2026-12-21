@@ -27,7 +27,7 @@ const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 /**
  * A limit buy for one coin, placed by hand with no signal (Setup → Buy limit). Top to bottom: what the account has,
  * the price (starts at the price now; typed, or picked on a slider of % below it), then the size (by risk level, up
- * to its cap and the room left under the open-orders maximum). GTC on the exchange; TP and SL are set in Order
+ * to its cap and the room left under the open-orders maximum for this coin). GTC on the exchange; TP and SL are set in Order
  * history once it fills.
  */
 export function LimitDialog({
@@ -63,7 +63,9 @@ export function LimitDialog({
   const own = !!setup.data?.coins.some((c) => c.symbol === symbol);
   const room =
     setup.data && exchange.data
-      ? Math.max(0, setup.data.global.maxOpenUsdt - exchange.data.openUsdt)
+      ? Math.max(0, setup.data.global.maxOpenUsdt -
+            (exchange.data.openBySymbol?.[symbol] ?? 0),
+        )
       : null;
   const suggested =
     cap != null && cap > 0
@@ -91,7 +93,7 @@ export function LimitDialog({
           : cap != null && sizeN > cap
             ? `${usdt(sizeN)} is above the ${usdt(cap)} cap for ${RISK[level].label.toLowerCase()}.`
             : room != null && sizeN > room
-              ? `Only ${usdt(room)} left under the open-orders maximum.`
+              ? `Only ${usdt(room)} left under the open-orders maximum for ${coin(symbol)}.`
               : null;
   const atOnce = !problem && last != null && n >= last;
 
@@ -133,7 +135,7 @@ export function LimitDialog({
               {usdt(exchange.data?.usdtFree ?? null)}
             </Stat>
             <Stat label="Room left">
-              <span title="Most USDT in open orders (Setup), less what is in open orders now">
+              <span title="Most USDT in open orders per coin (Setup), less what is in this coin's open orders now">
                 {usdt(room)}
               </span>
             </Stat>
