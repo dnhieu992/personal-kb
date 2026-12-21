@@ -12,6 +12,7 @@ import type {
   DtOrdersSummary,
   DtOverview,
   DtPlaceOrder,
+  DtPosition,
   DtPriceDay,
   DtPrices,
   DtSetExits,
@@ -77,6 +78,14 @@ export const dtApi = {
     }),
   summary: (range: OrderRange) =>
     http.get<DtOrdersSummary>("/daytrading/orders/summary", rangeQuery(range)),
+  /** DCA runs: each coin's buys from the first while not held until all are sold */
+  positions: (status: OrderFilter, range: OrderRange, cursor?: string) =>
+    http.get<Page<DtPosition>>("/daytrading/orders/positions", {
+      status,
+      limit: PAGE_SIZE,
+      ...rangeQuery(range),
+      ...(cursor ? { cursor } : {}),
+    }),
   place: (v: DtPlaceOrder) => http.post<DtOrder>("/daytrading/orders", v),
   /** a limit buy without a signal (Setup → Limit buys) */
   limitBuy: (v: DtLimitBuy) =>
@@ -133,6 +142,8 @@ export const dtKeys = {
     ["daytrading", "orders", status, rangeKey(range), cursor ?? ""] as const,
   summary: (range: OrderRange) =>
     ["daytrading", "orders-summary", rangeKey(range)] as const,
+  positions: (status: OrderFilter, range: OrderRange, cursor?: string) =>
+    ["daytrading", "positions", status, rangeKey(range), cursor ?? ""] as const,
   waiting: () => ["daytrading", "orders-waiting"] as const,
   exchange: () => ["daytrading", "exchange"] as const,
   coinStats: () => ["daytrading", "coin-stats"] as const,
@@ -224,6 +235,18 @@ export const useDtOrders = (
   useQuery({
     queryKey: dtKeys.orders(status, range, cursor),
     queryFn: () => dtApi.orders(status, range, cursor),
+    placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  });
+
+export const useDtPositions = (
+  status: OrderFilter,
+  range: OrderRange,
+  cursor?: string,
+) =>
+  useQuery({
+    queryKey: dtKeys.positions(status, range, cursor),
+    queryFn: () => dtApi.positions(status, range, cursor),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });

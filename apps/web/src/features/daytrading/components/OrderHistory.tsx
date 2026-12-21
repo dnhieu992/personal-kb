@@ -21,8 +21,10 @@ import {
   vnTime,
 } from "../api";
 import { Chip } from "./Chip";
+import { hours, pct, pnl, REASON, tone } from "./order-format";
 import { RangePicker, ReportCards } from "./OrdersReport";
 import { Pager } from "./Pager";
+import { PositionsTable } from "./PositionsTable";
 import { PriceSlider, sig } from "./PriceSlider";
 import { Stat } from "./Stat";
 import { ChartDialog, RISK } from "./SignalDialogs";
@@ -32,26 +34,11 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   open: { label: "Open", tone: "tone-violet" },
   closed: { label: "Closed", tone: "tone-gray" },
 };
-const REASON: Record<string, string> = {
-  tp: "TP hit",
-  sl: "SL hit",
-  manual: "Closed by hand",
-  sold: "Sold on exchange",
-  cancelled: "Cancelled",
-  expired: "Expired",
-  rejected: "Rejected",
-};
 const FILTERS: [OrderFilter, string][] = [
   ["all", "All"],
   ["open", "Open"],
   ["closed", "Closed"],
 ];
-
-const pnl = (v: number | null) =>
-  v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)} USDT`;
-const tone = (v: number | null) =>
-  (v ?? 0) > 0 ? "text-success-text" : (v ?? 0) < 0 ? "text-danger-text" : "";
-const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 /**
  * Price: the live last price while the order is live (with the move from the fill once held), the average sale
@@ -124,7 +111,7 @@ function HeldCell({ o }: { o: DtOrder }) {
           : `Held since ${vnTime(o.filledAt)}, still open`
       }
     >
-      {h < 100 ? h.toFixed(1) : Math.round(h)}h
+      {hours(h)}
     </span>
   );
 }
@@ -482,6 +469,8 @@ export function OrderHistory({
 }) {
   const pager = useCursorPager();
   const [range, setRange] = useState<OrderRange>({ key: "7d" });
+  // Orders: every buy on its own · Positions: a coin's DCA buys grouped until all are sold
+  const [view, setView] = useState<"orders" | "positions">("orders");
   const q = useDtOrders(filter, range, pager.cursor);
   const summary = useDtSummary(range);
   const [open, setOpen] = useState<{
@@ -561,30 +550,67 @@ export function OrderHistory({
         <Alert>Could not load the report: {errorMessage(summary.error)}</Alert>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="inline-flex rounded-lg border border-line bg-surface p-0.5"
-          role="group"
-          aria-label="Order status"
-        >
-          {FILTERS.map(([f, label]) => (
-            <button
-              key={f}
-              type="button"
-              aria-pressed={filter === f}
-              onClick={() => {
-                pager.reset();
-                onFilter(f);
-              }}
-              className={cx(
-                "rounded-md px-3 py-1 text-[13px]",
-                filter === f
-                  ? "bg-accent-soft font-medium text-accent-text"
-                  : "text-fg-muted hover:text-fg",
-              )}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border border-line bg-surface p-0.5"
+            role="group"
+            aria-label="View"
+          >
+            {(
+              [
+                ["orders", "Orders", "Every buy on its own"],
+                [
+                  "positions",
+                  "Positions",
+                  "A coin's DCA buys together, from the first until all are sold",
+                ],
+              ] as const
+            ).map(([v, label, title]) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={view === v}
+                title={title}
+                onClick={() => {
+                  pager.reset();
+                  setView(v);
+                }}
+                className={cx(
+                  "rounded-md px-3 py-1 text-[13px]",
+                  view === v
+                    ? "bg-accent-soft font-medium text-accent-text"
+                    : "text-fg-muted hover:text-fg",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div
+            className="inline-flex rounded-lg border border-line bg-surface p-0.5"
+            role="group"
+            aria-label="Order status"
+          >
+            {FILTERS.map(([f, label]) => (
+              <button
+                key={f}
+                type="button"
+                aria-pressed={filter === f}
+                onClick={() => {
+                  pager.reset();
+                  onFilter(f);
+                }}
+                className={cx(
+                  "rounded-md px-3 py-1 text-[13px]",
+                  filter === f
+                    ? "bg-accent-soft font-medium text-accent-text"
+                    : "text-fg-muted hover:text-fg",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <RangePicker
           value={range}
@@ -595,7 +621,9 @@ export function OrderHistory({
         />
       </div>
 
-      {q.isLoading ? (
+      {view === "positions" ? (
+        <PositionsTable filter={filter} range={range} pager={pager} />
+      ) : q.isLoading ? (
         <Loading />
       ) : q.error ? (
         <Alert>Could not load orders: {errorMessage(q.error)}</Alert>
@@ -762,14 +790,16 @@ export function OrderHistory({
           </div>
         </>
       )}
-      <Pager
-        page={pager.page}
-        hasPrev={pager.hasPrev}
-        hasNext={!!q.data?.nextCursor}
-        onPrev={pager.prev}
-        onNext={() => q.data?.nextCursor && pager.next(q.data.nextCursor)}
-        busy={q.isFetching}
-      />
+      {view === "orders" && (
+        <Pager
+          page={pager.page}
+          hasPrev={pager.hasPrev}
+          hasNext={!!q.data?.nextCursor}
+          onPrev={pager.prev}
+          onNext={() => q.data?.nextCursor && pager.next(q.data.nextCursor)}
+          busy={q.isFetching}
+        />
+      )}
       {open?.kind === "chart" && open.o.signalId && (
         <ChartDialog
           signalId={open.o.signalId}
