@@ -402,6 +402,54 @@ export interface DtOrder {
   createdAt: string;
 }
 
+/** Where a buy came from: the Day Trader agent (llm), the page (app), or the exchange's own app by hand (exchange). */
+export const DT_BUY_SOURCES = ['llm', 'app', 'exchange'] as const;
+export type DtBuySource = (typeof DT_BUY_SOURCES)[number];
+
+/** One buy of a DCA run (a filled order), with how it ended if it is sold. */
+export interface DtPositionBuy {
+  orderId: string;
+  /** when it filled */
+  at: string;
+  price: number;
+  qty: number;
+  /** USDT it cost */
+  usdt: number;
+  source: DtBuySource;
+  /** the run's average buy price once this buy is in */
+  avgAfter: number;
+  status: DtOrderStatus;
+  soldQty: number | null;
+  exitPrice: number | null;
+  closedAt: string | null;
+  closeReason: DtOrderCloseReason | null;
+  pnlUsdt: number | null;
+}
+
+/**
+ * A DCA run of one coin: from a buy filled while the coin was not held, with every buy after it, until everything
+ * bought in it is sold. Its id is its first buy's order id. Order history → Positions.
+ */
+export interface DtPosition {
+  id: string;
+  symbol: string;
+  status: 'open' | 'closed';
+  firstBuyAt: string;
+  /** the last sale once closed; null while held */
+  lastSaleAt: string | null;
+  /** oldest first */
+  buys: DtPositionBuy[];
+  boughtUsdt: number;
+  boughtQty: number;
+  avgPrice: number;
+  /** while held: coins held and the USDT still to earn back (for the live unrealised P&L); null once closed */
+  heldQty: number | null;
+  costLeftUsdt: number | null;
+  soldQty: number;
+  /** P&L of the buys already sold */
+  realisedUsdt: number;
+}
+
 export interface DtSizeSetup {
   global: { row: DtSizeRow; maxOpenUsdt: number };
   coins: { symbol: string; row: DtSizeRow }[];
