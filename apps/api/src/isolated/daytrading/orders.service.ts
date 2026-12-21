@@ -209,6 +209,7 @@ export class OrdersService {
       const o: DtOrderEntity = {
         id,
         source: 'app',
+        placedBy: b.byAgent ? 'agent' : 'user',
         signalId: b.signalId,
         symbol: b.symbol,
         status: 'pending',
@@ -615,6 +616,7 @@ export class OrdersService {
     const row: DtOrderEntity = {
       id: newId(o.time),
       source: 'exchange',
+      placedBy: null,
       signalId: null,
       symbol: o.symbol,
       status: 'pending',

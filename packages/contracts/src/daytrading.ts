@@ -122,6 +122,9 @@ export type DtOrderCloseReason = (typeof DT_ORDER_CLOSE_REASONS)[number];
 /** app = placed here, from a signal or by hand (Setup → Limit buys) · exchange = placed on the exchange by hand, synced in (no signal, risk, TP/SL) */
 export const DT_ORDER_SOURCES = ['app', 'exchange'] as const;
 export type DtOrderSource = (typeof DT_ORDER_SOURCES)[number];
+/** who placed an app order: the page (user) or the Day Trader agent */
+export const DT_ORDER_PLACED_BY = ['user', 'agent'] as const;
+export type DtOrderPlacedBy = (typeof DT_ORDER_PLACED_BY)[number];
 
 /** Signals: all, or ordering = with a limit buy waiting to fill. */
 export const DtSignalQuery = DtPageQuery.extend({ filter: z.enum(['all', 'ordering']).default('all') });
@@ -361,6 +364,8 @@ export interface DtNote {
 export interface DtOrder {
   id: string;
   source: DtOrderSource;
+  /** null for a buy placed on the exchange by hand, and for orders from before this was recorded */
+  placedBy: DtOrderPlacedBy | null;
   signalId: string | null;
   symbol: string;
   status: DtOrderStatus;

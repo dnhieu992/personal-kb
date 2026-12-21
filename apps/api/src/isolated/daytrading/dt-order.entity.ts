@@ -1,4 +1,4 @@
-import type { DtOrderCloseReason, DtOrderSource, DtOrderStatus, DtRisk } from '@pkb/contracts';
+import type { DtOrderCloseReason, DtOrderPlacedBy, DtOrderSource, DtOrderStatus, DtRisk } from '@pkb/contracts';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { decimal } from './decimal';
 
@@ -15,6 +15,8 @@ const num = { type: 'decimal', precision: 30, scale: 12, transformer: decimal } 
 export class DtOrderEntity {
   @PrimaryColumn({ type: 'char', length: 36 }) id: string;
   @Column({ type: 'varchar', length: 10, default: 'app' }) source: DtOrderSource;
+  /** app orders: placed from the page (user) or by the agent; null for hand buys on the exchange and older rows */
+  @Column({ type: 'varchar', length: 10, nullable: true }) placedBy: DtOrderPlacedBy | null;
   @Column({ type: 'char', length: 36, nullable: true }) signalId: string | null;
   @Column({ type: 'varchar', length: 20 }) symbol: string;
   @Column({ type: 'varchar', length: 10 }) status: DtOrderStatus;

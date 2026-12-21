@@ -61,6 +61,7 @@ const held = (o: DtOrderEntity): Pick<DtOrder, 'heldQty' | 'costLeftUsdt'> =>
 export const toOrder = (o: DtOrderEntity): DtOrder => ({
   id: o.id,
   source: o.source,
+  placedBy: o.placedBy,
   signalId: o.signalId,
   symbol: o.symbol,
   status: o.status,

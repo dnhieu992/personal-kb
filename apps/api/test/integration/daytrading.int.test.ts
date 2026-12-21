@@ -279,14 +279,14 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
   it('the size setup is only the default: any size goes, with no cap and no maximum of open orders', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
     // default 50 for medium; 60 is more, and a third order is past the old 120 maximum
-    await expect(orders.place({ signalId: s.id, sizeUsdt: 60 })).resolves.toMatchObject({ sizeUsdt: 60 });
+    await expect(orders.place({ signalId: s.id, sizeUsdt: 60 })).resolves.toMatchObject({ sizeUsdt: 60, placedBy: 'user' });
     const all = await Promise.allSettled([orders.place({ signalId: s.id }), orders.place({ signalId: s.id }), orders.place({ signalId: s.id })]);
     expect(all.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
     expect(await orders.openUsdt()).toBeCloseTo(210, 0);
     expect(ex.calls.filter((c) => c.startsWith('buy'))).toEqual(['buy 0.6@100', 'buy 0.5@100', 'buy 0.5@100', 'buy 0.5@100']);
     // the agent stays within the default size
     await expect(orders.place({ signalId: s.id, sizeUsdt: 60 }, 'agent')).rejects.toThrow(/agent may not/);
-    await expect(orders.place({ signalId: s.id }, 'agent')).resolves.toMatchObject({ sizeUsdt: 50 });
+    await expect(orders.place({ signalId: s.id }, 'agent')).resolves.toMatchObject({ sizeUsdt: 50, placedBy: 'agent' });
   });
 
   it('full flow: limit buy → fill → OCO for the coins left after the fee → TP closes it with profit, and draws the chart on', async () => {
@@ -331,7 +331,7 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect(big.sizeUsdt).toBeCloseTo(500, 0);
     await orders.close(big.id);
     const o = await orders.limitBuy({ symbol: 'ETHUSDT', price: 95.237, risk: 'safe', sizeUsdt: 40 });
-    expect(o).toMatchObject({ status: 'pending', source: 'app', signalId: null, risk: 'safe', price: 95.23, qty: 0.42, tp: null, sl: null, validTo: null });
+    expect(o).toMatchObject({ status: 'pending', source: 'app', placedBy: 'user', signalId: null, risk: 'safe', price: 95.23, qty: 0.42, tp: null, sl: null, validTo: null });
     const b = await orders.limitBuy({ symbol: 'ETHUSDT', price: 90, risk: 'risk' });
     expect(b).toMatchObject({ sizeUsdt: 19.998, qty: 0.2222, price: 90 });
     expect((await orders.waiting()).map((x) => x.id)).toEqual([b.id, o.id]);
@@ -380,7 +380,7 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     const buy = ex.hand('BUY', 0.2, 100, { status: 'NEW' });
     expect(await orders.sync()).toBe(2);
     let row = await repo.findOneByOrFail({ exchangeOrderId: buy });
-    expect(row).toMatchObject({ source: 'exchange', status: 'pending', signalId: null, risk: null, tp: null, sl: null, validTo: null, price: 100, qty: 0.2, sizeUsdt: 20 });
+    expect(row).toMatchObject({ source: 'exchange', placedBy: null, status: 'pending', signalId: null, risk: null, tp: null, sl: null, validTo: null, price: 100, qty: 0.2, sizeUsdt: 20 });
     expect(await repo.count()).toBe(1);
     expect(await db.ds.getRepository(DtExchangeSellEntity).findBy({})).toMatchObject([{ qty: 0.5, appliedQty: 0 }]);
     expect(await orders.openUsdt()).toBe(0); // the size caps are for the app's own orders
