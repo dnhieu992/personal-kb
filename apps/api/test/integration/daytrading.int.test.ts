@@ -223,16 +223,19 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
   });
 
   it('one agent signal per coin per Vietnam day: a newer one replaces it, unless it has an order or a result', async () => {
-    const morning = new Date('2026-12-19T03:56:00Z'); // 10:56 in Vietnam
-    const first = (await signals.submit(agentSignals(), morning)).signals[0];
-    const second = await signals.submit(agentSignals({ entry: 99 }), new Date('2026-12-19T07:57:00Z'));
+    // times in Vietnam (UTC+7) on yesterday / today, so today's signal is still valid (24h) when the order goes in
+    const H = 3_600_000;
+    const vnToday = Math.floor((Date.now() + 7 * H) / (24 * H)) * 24 * H - 7 * H;
+    const vn = (day: -1 | 0, h: number, m: number) => new Date(vnToday + day * 24 * H + h * H + m * 60_000);
+    const first = (await signals.submit(agentSignals(), vn(-1, 10, 56))).signals[0];
+    const second = await signals.submit(agentSignals({ entry: 99 }), vn(-1, 14, 57));
     expect(second).toMatchObject({ replaced: 1, kept: [] });
     let all = (await signals.list({ limit: 20, filter: 'all' })).items;
     expect(all.map((x) => [x.id, x.entry])).toEqual([[second.signals[0].id, 99]]);
     expect(all.some((x) => x.id === first.id)).toBe(false);
 
-    // a new Vietnam day (00:30 on the 20th = 17:30Z on the 19th) keeps yesterday's
-    const nextDay = await signals.submit(agentSignals({ entry: 98.5 }), new Date('2026-12-19T17:30:00Z'));
+    // a new Vietnam day (00:30 today) keeps yesterday's
+    const nextDay = await signals.submit(agentSignals({ entry: 98.5 }), vn(0, 0, 30));
     expect(nextDay.replaced).toBe(0);
     expect((await signals.list({ limit: 20, filter: 'all' })).items).toHaveLength(2);
 
@@ -240,7 +243,7 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     await orders.place({ signalId: nextDay.signals[0].id, sizeUsdt: 50 });
     const later = await signals.submit(
       { ...agentSignals({ entry: 98.2 }), signals: [...agentSignals({ entry: 98.2 }).signals, { ...agentSignals().signals[0], symbol: 'SOLUSDT' }] },
-      new Date('2026-12-20T02:00:00Z'),
+      vn(0, 9, 0),
     );
     expect(later).toMatchObject({ replaced: 0, kept: ['ETHUSDT'] });
     expect(later.signals.map((x) => x.symbol)).toEqual(['SOLUSDT']);
