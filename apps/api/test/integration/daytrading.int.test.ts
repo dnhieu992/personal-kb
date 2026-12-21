@@ -349,6 +349,34 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await orders.status()).openBySymbol).toEqual({ ETHUSDT: expect.closeTo(40, 0) });
   });
 
+  it('positions: DCA buys of a coin form one run, paged newest first', async () => {
+    const a = await orders.limitBuy({ symbol: 'ETHUSDT', price: 100, risk: 'safe', sizeUsdt: 50 });
+    const b = await orders.limitBuy({ symbol: 'ETHUSDT', price: 90, risk: 'safe', sizeUsdt: 45 });
+    const c = await orders.limitBuy({ symbol: 'SOLUSDT', price: 10, risk: 'safe', sizeUsdt: 20 });
+    for (const o of [a, b, c]) ex.fill(o.exchangeOrderId!);
+    await orders.sync();
+    const all = await orders.positions({ limit: 20, status: 'all' });
+    expect(all.items.map((p) => [p.symbol, p.status, p.buys.length])).toEqual([
+      ['SOLUSDT', 'open', 1],
+      ['ETHUSDT', 'open', 2],
+    ]);
+    const eth = all.items[1];
+    expect(eth).toMatchObject({ id: a.id, boughtUsdt: 95, avgPrice: 95, lastSaleAt: null });
+    expect(eth.buys.map((x) => [x.orderId, x.source, x.price])).toEqual([
+      [a.id, 'app', 100],
+      [b.id, 'app', 90],
+    ]);
+    // paged by run id, newest first
+    const first = await orders.positions({ limit: 1, status: 'all' });
+    expect(first.items.map((p) => p.symbol)).toEqual(['SOLUSDT']);
+    expect(first.nextCursor).toBe(c.id);
+    const second = await orders.positions({ limit: 1, status: 'all', cursor: first.nextCursor! });
+    expect(second).toMatchObject({ items: [{ id: a.id }], nextCursor: null });
+    expect((await orders.positions({ limit: 20, status: 'closed' })).items).toEqual([]);
+    // a range ending before the buys leaves them out
+    expect((await orders.positions({ limit: 20, status: 'all', to: new Date(Date.now() - 3_600_000).toISOString() })).items).toEqual([]);
+  });
+
   it('closing: a waiting buy is cancelled; a held position has its OCO cancelled and sells at market', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
     const a = await orders.place({ signalId: s.id });

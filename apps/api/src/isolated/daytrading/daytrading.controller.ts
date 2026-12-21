@@ -70,6 +70,12 @@ export class DaytradingController {
     return this.orders.summary(r);
   }
 
+  /** DCA runs: each coin's buys from the first while not held until all are sold (Order history → Positions). */
+  @Get('orders/positions')
+  orderPositions(@Query(new ZodPipe(DtOrderQuery)) q: DtOrderQuery) {
+    return this.orders.positions(q);
+  }
+
   /** Limit buys waiting that no signal shows (placed from Setup, or by hand on the exchange). */
   @Get('orders/waiting')
   orderWaiting() {

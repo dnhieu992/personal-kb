@@ -1,14 +1,15 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtLimitBuy, DtOrdersSummary, DtPlaceOrder, DtPrices, DtRange, DtRisk, DtSetExits, Page } from '@pkb/contracts';
-import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
+import type { DtExchangeStatus, DtOrder, DtOrderQuery, DtLimitBuy, DtOrdersSummary, DtPlaceOrder, DtPosition, DtPrices, DtRange, DtRisk, DtSetExits, Page } from '@pkb/contracts';
+import { DataSource, In, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Not, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
+import { groupRuns } from './domain/positions';
 import { summarise } from './domain/report';
 import { addSale, buyPlan, checkSize, defaultSizeFor, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
-import { toOrder } from './dt-mappers';
+import { held as heldOf, toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
 import { page } from './paging';
 import { SignalsService } from './signals.service';
@@ -105,6 +106,27 @@ export class OrdersService {
     if (r.to) qb.andWhere('o.filledAt <= :to', { to: new Date(r.to) });
     if (r.from) qb.andWhere('(o.closedAt IS NULL OR o.closedAt >= :from)', { from: new Date(r.from) });
     return qb;
+  }
+
+  /**
+   * DCA runs (Order history → Positions), newest first, paged by run id: each coin's buys grouped from a buy while the
+   * coin was not held until all of them are sold (see groupRuns). A run is in the range if it was held at some point
+   * in it. Computed over every filled order (a personal account: hundreds of rows).
+   */
+  async positions(q: DtOrderQuery, now = Date.now()): Promise<Page<DtPosition>> {
+    const rows = await this.orders.find({ where: { filledAt: Not(IsNull()) } });
+    const from = q.from ? Date.parse(q.from) : -Infinity;
+    const to = q.to ? Date.parse(q.to) : now;
+    const runs = groupRuns(
+      rows.map((o) => ({ ...o, ...heldOf(o), filledAt: o.filledAt!, filledQty: o.filledQty ?? 0, filledPrice: o.filledPrice ?? o.price })),
+    ).filter(
+      (r) =>
+        Date.parse(r.firstBuyAt) <= to &&
+        (r.lastSaleAt === null || Date.parse(r.lastSaleAt) >= from) &&
+        (q.status === 'all' || r.status === q.status) &&
+        (!q.cursor || r.id < q.cursor),
+    );
+    return page(runs.slice(0, q.limit + 1), q.limit, (r) => r);
   }
 
   /** The Order history report over a range (see summarise). */

@@ -50,7 +50,7 @@ export const toNote = (n: DtNoteEntity): DtNote => ({
 });
 
 /** What an open position still holds and has to earn back (the web prices it live for its unrealised P&L). */
-const held = (o: DtOrderEntity): Pick<DtOrder, 'heldQty' | 'costLeftUsdt'> =>
+export const held = (o: DtOrderEntity): Pick<DtOrder, 'heldQty' | 'costLeftUsdt'> =>
   o.status !== 'open'
     ? { heldQty: null, costLeftUsdt: null }
     : {
