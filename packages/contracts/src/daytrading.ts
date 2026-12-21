@@ -158,7 +158,7 @@ export interface DtOrdersSummary {
   open: { id: string; symbol: string; heldQty: number; costLeftUsdt: number }[];
 }
 
-/** Place a real limit buy for a signal; size defaults to the cap for its risk level and may not exceed it. */
+/** Place a real limit buy for a signal; size defaults to the size setup for its risk level, any size may be asked for. */
 export const DtPlaceOrder = z.object({
   signalId: z.string().uuid(),
   sizeUsdt: z.number().positive().finite().optional(),
@@ -166,8 +166,8 @@ export const DtPlaceOrder = z.object({
 export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
 
 /**
- * A limit buy placed by hand (Setup → Limit buys), with no signal: at `price` for the coin, its size within the cap
- * for the risk level picked (defaults to it) and the open-orders maximum for the coin. GTC: it waits until it fills or is
+ * A limit buy placed by hand (Setup → Limit buys), with no signal: at `price` for the coin, any size (defaults to the
+ * size setup for the risk level picked). GTC: it waits until it fills or is
  * cancelled; TP and SL are set on the position once bought.
  */
 export const DtLimitBuy = z.object({
@@ -247,11 +247,12 @@ export type DtPriceDayQuery = z.infer<typeof DtPriceDayQuery>;
 // ---- size setup ----
 
 const usdt = z.number().min(0).max(1_000_000).finite();
-/** Most USDT one order may use, per risk level; 0 = no orders at that level. */
+/** Default USDT of an order, per risk level (only fills the size in, never a cap); 0 = no default. */
 export const DtSizeRow = z.object({ safe: usdt, medium: usdt, risk: usdt, high_risk: usdt });
 export type DtSizeRow = z.infer<typeof DtSizeRow>;
 
-export const DtGlobalSizeInput = z.object({ row: DtSizeRow, maxOpenUsdt: usdt });
+/** maxOpenUsdt: no longer used (sizes are defaults only); kept optional so older clients still save. */
+export const DtGlobalSizeInput = z.object({ row: DtSizeRow, maxOpenUsdt: usdt.optional() });
 export type DtGlobalSizeInput = z.infer<typeof DtGlobalSizeInput>;
 
 export const DtCoinSizeInput = z.object({ row: DtSizeRow });
@@ -411,7 +412,7 @@ export interface DtExchangeStatus {
   usdtLocked: number | null;
   /** USDT in pending and open orders placed from this app (orders synced from the exchange are left out) */
   openUsdt: number;
-  /** the same per coin: the open-orders maximum applies to each coin on its own */
+  /** the same per coin */
   openBySymbol: Record<string, number>;
   error: string | null;
 }

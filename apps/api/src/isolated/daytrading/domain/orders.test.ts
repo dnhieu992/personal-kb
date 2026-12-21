@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSale, buyPlan, capFor, checkSize, exitPlan, floorToStep, planExits, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
+import { addSale, buyPlan, checkSize, defaultSizeFor, exitPlan, floorToStep, planExits, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
 
 const row = (safe: number, medium: number, risk: number, high_risk: number) => ({ safe, medium, risk, high_risk });
 const setup = { global: { row: row(100, 60, 30, 0), maxOpenUsdt: 300 }, coins: [{ symbol: 'ETHUSDT', row: row(150, 100, 50, 10) }] };
@@ -17,18 +17,22 @@ describe('order math', () => {
   });
 
   it("uses the coin's own row when it has one, the global row otherwise", () => {
-    expect(capFor(setup, 'ETHUSDT', 'medium')).toBe(100);
-    expect(capFor(setup, 'SOLUSDT', 'medium')).toBe(60);
-    expect(capFor(setup, 'SOLUSDT', 'high_risk')).toBe(0);
+    expect(defaultSizeFor(setup, 'ETHUSDT', 'medium')).toBe(100);
+    expect(defaultSizeFor(setup, 'SOLUSDT', 'medium')).toBe(60);
+    expect(defaultSizeFor(setup, 'SOLUSDT', 'high_risk')).toBe(0);
   });
 
-  it('caps the size by risk level and the open total; 0 turns a level off', () => {
-    const base = { risk: 'medium' as const, symbol: 'SOLUSDT', openUsdt: 0, maxOpenUsdt: 300 };
-    expect(checkSize({ ...base, cap: 60 })).toEqual({ ok: true, sizeUsdt: 60 });
-    expect(checkSize({ ...base, cap: 60, requested: 25 })).toEqual({ ok: true, sizeUsdt: 25 });
-    expect(checkSize({ ...base, cap: 60, requested: 61 })).toMatchObject({ ok: false, reason: expect.stringContaining('above the 60 USDT cap') });
-    expect(checkSize({ ...base, cap: 0 })).toMatchObject({ ok: false, reason: expect.stringContaining('off') });
-    expect(checkSize({ ...base, cap: 60, openUsdt: 250 })).toMatchObject({ ok: false, reason: expect.stringContaining('300 USDT maximum per coin') });
+  it('takes the size asked for, any amount; the setup only gives the default', () => {
+    const base = { risk: 'medium' as const, symbol: 'SOLUSDT' };
+    expect(checkSize({ ...base, defaultSize: 60 })).toEqual({ ok: true, sizeUsdt: 60 });
+    expect(checkSize({ ...base, defaultSize: 60, requested: 25 })).toEqual({ ok: true, sizeUsdt: 25 });
+    expect(checkSize({ ...base, defaultSize: 60, requested: 500 })).toEqual({ ok: true, sizeUsdt: 500 });
+    expect(checkSize({ ...base, defaultSize: 0, requested: 40 })).toEqual({ ok: true, sizeUsdt: 40 });
+    expect(checkSize({ ...base, defaultSize: 0 })).toMatchObject({ ok: false, reason: expect.stringContaining('no default size') });
+    // the agent stays within the default size
+    expect(checkSize({ ...base, defaultSize: 60, requested: 61, byAgent: true })).toMatchObject({ ok: false, reason: expect.stringContaining('agent may not') });
+    expect(checkSize({ ...base, defaultSize: 60, requested: 40, byAgent: true })).toEqual({ ok: true, sizeUsdt: 40 });
+    expect(checkSize({ ...base, defaultSize: 0, requested: 40, byAgent: true })).toMatchObject({ ok: false });
   });
 
   it('plans a buy the exchange accepts, and refuses one under its minimums', () => {

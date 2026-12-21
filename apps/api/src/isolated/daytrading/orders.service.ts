@@ -6,14 +6,13 @@ import { newId } from '../../platform/database/ids';
 import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOrder, type TradeExchange } from './exchange';
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
 import { summarise } from './domain/report';
-import { addSale, buyPlan, capFor, checkSize, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
+import { addSale, buyPlan, checkSize, defaultSizeFor, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
-import { DtSizeSetupEntity } from './dt-size-setup.entity';
 import { page } from './paging';
 import { SignalsService } from './signals.service';
-import { GLOBAL, SizeSetupService } from './size-setup.service';
+import { SizeSetupService } from './size-setup.service';
 
 export const DT_TRADE = Symbol('DT_TRADE');
 /** ms: orders placed on the exchange by hand from then on are synced in; null = off */
@@ -173,12 +172,15 @@ export class OrdersService {
     return Object.fromEntries(symbols.filter((s) => all[s] !== undefined).map((s) => [s, all[s]]));
   }
 
-  /** A limit buy for a signal: size within the cap for its risk level and the open-orders maximum of its coin. */
-  place(dto: DtPlaceOrder): Promise<DtOrder> {
+  /**
+   * A limit buy for a signal: the size asked for, or the default size for its risk level. From the page any size goes;
+   * the agent may not go above the default size.
+   */
+  place(dto: DtPlaceOrder, by: 'user' | 'agent' = 'user'): Promise<DtOrder> {
     return this.exclusive(async () => {
       this.client();
       const signal = await this.signals.forOrder(dto.signalId);
-      return this.placeBuy({ signalId: signal.id, symbol: signal.symbol, risk: signal.risk, entry: signal.entry, sizeUsdt: dto.sizeUsdt, tp: signal.tp, sl: signal.sl, validTo: new Date(signal.validTo) });
+      return this.placeBuy({ signalId: signal.id, symbol: signal.symbol, risk: signal.risk, entry: signal.entry, sizeUsdt: dto.sizeUsdt, tp: signal.tp, sl: signal.sl, validTo: new Date(signal.validTo), byAgent: by === 'agent' });
     });
   }
 
@@ -193,31 +195,14 @@ export class OrdersService {
     return rows.map(toOrder);
   }
 
-  private async placeBuy(b: { signalId: string | null; symbol: string; risk: DtRisk; entry: number; sizeUsdt?: number; tp: number | null; sl: number | null; validTo: Date | null }): Promise<DtOrder> {
+  private async placeBuy(b: { signalId: string | null; symbol: string; risk: DtRisk; entry: number; sizeUsdt?: number; tp: number | null; sl: number | null; validTo: Date | null; byAgent?: boolean }): Promise<DtOrder> {
     const ex = this.client();
     const f = await this.filters(b.symbol);
     const id = newId();
-    // Size check and insert under a lock on the global setup row: two orders cannot both pass the maximum.
-    // The maximum is per coin: only this coin's live orders count against it.
+    // The size setup only gives the default size: any size asked for goes.
     const row = await this.db.transaction(async (m) => {
-      await m.getRepository(DtSizeSetupEntity).createQueryBuilder('s').setLock('pessimistic_write').where('s.symbol = :g', { g: GLOBAL }).getOne();
       const setup = await this.sizes.get();
-      const open = (await m
-        .getRepository(DtOrderEntity)
-        .createQueryBuilder('o')
-        .select('COALESCE(SUM(o.sizeUsdt), 0)', 'n')
-        .where('o.status IN (:...s)', { s: LIVE })
-        .andWhere("o.source = 'app'")
-        .andWhere('o.symbol = :sym', { sym: b.symbol })
-        .getRawOne()) as { n: string };
-      const size = checkSize({
-        requested: b.sizeUsdt,
-        cap: capFor(setup, b.symbol, b.risk),
-        risk: b.risk,
-        symbol: b.symbol,
-        openUsdt: Number(open.n),
-        maxOpenUsdt: setup.global.maxOpenUsdt,
-      });
+      const size = checkSize({ requested: b.sizeUsdt, defaultSize: defaultSizeFor(setup, b.symbol, b.risk), risk: b.risk, symbol: b.symbol, byAgent: b.byAgent });
       if (!size.ok) throw new BadRequestException(size.reason);
       const plan = buyPlan(b.entry, size.sizeUsdt, f);
       if (!plan.ok) throw new BadRequestException(plan.reason);

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConflictException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DtAgentSignals } from '@pkb/contracts';
 import { ExchangeError as BinanceError, type ExListedOrder, type ExOrder, type ExOrderList, type OrderStatus } from '../../src/isolated/daytrading/exchange';
@@ -270,19 +270,23 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     await sizes.putCoin('ETHUSDT', { safe: 10, medium: 0, risk: 0, high_risk: 0 });
     expect((await sizes.get()).coins).toEqual([{ symbol: 'ETHUSDT', row: { safe: 10, medium: 0, risk: 0, high_risk: 0 } }]);
     const { signals: [s] } = await signals.submit(agentSignals());
-    await expect(orders.place({ signalId: s.id })).rejects.toThrow(/off for medium/);
+    await expect(orders.place({ signalId: s.id })).rejects.toThrow(/no default size for medium/);
     await sizes.removeCoin('ETHUSDT');
     await expect(orders.place({ signalId: s.id })).resolves.toMatchObject({ sizeUsdt: 50 });
     await expect(sizes.removeCoin('*')).rejects.toThrow();
   });
 
-  it('caps each order by risk level and a coin\'s open orders by the maximum, even placed at the same time', async () => {
+  it('the size setup is only the default: any size goes, with no cap and no maximum of open orders', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
-    await expect(orders.place({ signalId: s.id, sizeUsdt: 60 })).rejects.toBeInstanceOf(BadRequestException);
-    const both = await Promise.allSettled([orders.place({ signalId: s.id }), orders.place({ signalId: s.id }), orders.place({ signalId: s.id })]);
-    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
-    expect(await orders.openUsdt()).toBeCloseTo(100, 0);
-    expect(ex.calls.filter((c) => c.startsWith('buy'))).toEqual(['buy 0.5@100', 'buy 0.5@100']);
+    // default 50 for medium; 60 is more, and a third order is past the old 120 maximum
+    await expect(orders.place({ signalId: s.id, sizeUsdt: 60 })).resolves.toMatchObject({ sizeUsdt: 60 });
+    const all = await Promise.allSettled([orders.place({ signalId: s.id }), orders.place({ signalId: s.id }), orders.place({ signalId: s.id })]);
+    expect(all.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
+    expect(await orders.openUsdt()).toBeCloseTo(210, 0);
+    expect(ex.calls.filter((c) => c.startsWith('buy'))).toEqual(['buy 0.6@100', 'buy 0.5@100', 'buy 0.5@100', 'buy 0.5@100']);
+    // the agent stays within the default size
+    await expect(orders.place({ signalId: s.id, sizeUsdt: 60 }, 'agent')).rejects.toThrow(/agent may not/);
+    await expect(orders.place({ signalId: s.id }, 'agent')).resolves.toMatchObject({ sizeUsdt: 50 });
   });
 
   it('full flow: limit buy → fill → OCO for the coins left after the fee → TP closes it with profit, and draws the chart on', async () => {
@@ -320,13 +324,14 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await orders.summary({ from: new Date(Date.now() + 60_000).toISOString() })).closed).toBe(0);
   });
 
-  it('limit buys from Setup: no signal, capped like the rest, listed as waiting, held without TP / SL once filled', async () => {
-    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'high_risk' })).rejects.toThrow(/off for high_risk/);
-    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'safe', sizeUsdt: 101 })).rejects.toThrow(/above the 100 USDT cap/);
+  it('limit buys from Setup: no signal, sized like the rest, listed as waiting, held without TP / SL once filled', async () => {
+    // high risk has no default (0): a size must be given, and then any goes
+    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'high_risk' })).rejects.toThrow(/no default size for high_risk/);
+    const big = await orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'high_risk', sizeUsdt: 500 });
+    expect(big.sizeUsdt).toBeCloseTo(500, 0);
+    await orders.close(big.id);
     const o = await orders.limitBuy({ symbol: 'ETHUSDT', price: 95.237, risk: 'safe', sizeUsdt: 40 });
     expect(o).toMatchObject({ status: 'pending', source: 'app', signalId: null, risk: 'safe', price: 95.23, qty: 0.42, tp: null, sl: null, validTo: null });
-    // 40 open on ETH already: a 100 safe buy would pass the 120 maximum per coin
-    await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'safe' })).rejects.toThrow(/above the 120 USDT maximum per coin/);
     const b = await orders.limitBuy({ symbol: 'ETHUSDT', price: 90, risk: 'risk' });
     expect(b).toMatchObject({ sizeUsdt: 19.998, qty: 0.2222, price: 90 });
     expect((await orders.waiting()).map((x) => x.id)).toEqual([b.id, o.id]);
@@ -334,18 +339,14 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await orders.list({ limit: 20, status: 'all' })).items).toHaveLength(0);
     // never taken for a hand order by the exchange sync
     await orders.sync();
-    expect(await db.ds.getRepository(DtOrderEntity).count()).toBe(2);
+    expect(await db.ds.getRepository(DtOrderEntity).count()).toBe(3);
     expect(await orders.close(b.id)).toMatchObject({ status: 'closed', closeReason: 'cancelled' });
     ex.fill(o.exchangeOrderId!);
     await orders.sync();
     expect(await orders.waiting()).toEqual([]);
     expect((await orders.list({ limit: 20, status: 'open' })).items).toMatchObject([{ id: o.id, tp: null, sl: null, heldQty: 0.4195 }]);
     expect(ex.calls.some((c) => c.startsWith('oco') || c.startsWith('tp') || c.startsWith('sl'))).toBe(false);
-    // the maximum is per coin: 40 held on ETH leaves SOL its whole 120
-    const sol = await orders.limitBuy({ symbol: 'SOLUSDT', price: 95, risk: 'safe' });
-    expect(sol).toMatchObject({ symbol: 'SOLUSDT', sizeUsdt: expect.closeTo(100, 0) });
-    expect(await orders.openUsdt('ETHUSDT')).toBeCloseTo(40, 0);
-    expect((await orders.status()).openBySymbol).toEqual({ ETHUSDT: expect.closeTo(40, 0), SOLUSDT: expect.closeTo(100, 0) });
+    expect((await orders.status()).openBySymbol).toEqual({ ETHUSDT: expect.closeTo(40, 0) });
   });
 
   it('closing: a waiting buy is cancelled; a held position has its OCO cancelled and sells at market', async () => {

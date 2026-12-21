@@ -37,8 +37,8 @@ export interface SizeSetup {
   coins: { symbol: string; row: DtSizeRow }[];
 }
 
-/** The coin's own row if it has one, the global row otherwise (a whole row, never mixed). */
-export function capFor(setup: SizeSetup, symbol: string, risk: DtRisk): number {
+/** The default size of an order: the coin's own row if it has one, the global row otherwise (a whole row, never mixed). */
+export function defaultSizeFor(setup: SizeSetup, symbol: string, risk: DtRisk): number {
   const row = setup.coins.find((c) => c.symbol === symbol)?.row ?? setup.global.row;
   return row[risk];
 }
@@ -46,16 +46,14 @@ export function capFor(setup: SizeSetup, symbol: string, risk: DtRisk): number {
 export type SizeCheck = { ok: true; sizeUsdt: number } | { ok: false; reason: string };
 
 /**
- * The USDT an order may use: the requested amount (or the cap when none is asked for), never above the cap for the
- * signal's risk level, and keeping the coin's pending + open orders (`openUsdt` is for this coin only) within the
- * maximum, which applies to each coin on its own.
+ * The USDT an order uses: the amount asked for, any amount; with none, the default size from the setup for its risk
+ * level. The setup only fills the size in, it is never a cap for the user; the agent (`byAgent`) may not go above it.
  */
-export function checkSize(a: { requested?: number; cap: number; risk: DtRisk; symbol: string; openUsdt: number; maxOpenUsdt: number }): SizeCheck {
-  if (a.cap <= 0) return { ok: false, reason: `Orders are off for ${a.risk} signals on ${a.symbol} (size setup is 0).` };
-  const size = a.requested ?? a.cap;
-  if (size > a.cap + 1e-9) return { ok: false, reason: `${size} USDT is above the ${a.cap} USDT cap for ${a.risk} signals on ${a.symbol}.` };
-  if (a.openUsdt + size > a.maxOpenUsdt + 1e-9) {
-    return { ok: false, reason: `${size} USDT would bring open orders on ${a.symbol} to ${a.openUsdt + size} USDT, above the ${a.maxOpenUsdt} USDT maximum per coin.` };
+export function checkSize(a: { requested?: number; defaultSize: number; risk: DtRisk; symbol: string; byAgent?: boolean }): SizeCheck {
+  const size = a.requested ?? a.defaultSize;
+  if (!(size > 0)) return { ok: false, reason: `Enter a size: there is no default size for ${a.risk} on ${a.symbol} (it is 0 in the setup).` };
+  if (a.byAgent && size > a.defaultSize + 1e-9) {
+    return { ok: false, reason: `The agent may not go above the default size: ${a.defaultSize} USDT for ${a.risk} on ${a.symbol}.` };
   }
   return { ok: true, sizeUsdt: size };
 }

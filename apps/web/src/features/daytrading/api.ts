@@ -96,7 +96,7 @@ export const dtApi = {
   priceDays: (symbol: string, days: number) =>
     http.get<DtPriceDay[]>("/daytrading/price-days", { symbol, days }),
   setup: () => http.get<DtSizeSetup>("/daytrading/setup"),
-  putGlobal: (v: { row: DtSizeRow; maxOpenUsdt: number }) =>
+  putGlobal: (v: { row: DtSizeRow }) =>
     http.put<DtSizeSetup>("/daytrading/setup", v),
   putCoin: (v: { symbol: string; row: DtSizeRow }) =>
     http.put<DtSizeSetup>(`/daytrading/setup/${v.symbol}`, { row: v.row }),
@@ -302,8 +302,8 @@ export function ago(iso: string, now = Date.now()): string {
 const coinOf = (s: string) => s.replace(/USDT$/, "");
 export { coinOf as coin };
 
-/** The cap an order for this signal gets: the coin's own row, else the global row. */
-export function capFor(
+/** The default size of an order (only fills the size in, never a cap): the coin's own row, else the global row. */
+export function defaultSizeFor(
   setup: DtSizeSetup | undefined,
   symbol: string,
   risk: keyof DtSizeRow,

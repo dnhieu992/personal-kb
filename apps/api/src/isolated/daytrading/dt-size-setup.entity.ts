@@ -3,7 +3,7 @@ import { decimal } from './decimal';
 
 const usdt = { type: 'decimal', precision: 20, scale: 2, transformer: decimal } as const;
 
-/** Most USDT an order may use per risk level: the global row (symbol `*`, with the open-orders maximum, per coin) and coin rows. */
+/** Default USDT of an order per risk level: the global row (symbol `*`) and coin rows. maxOpenUsdt is no longer used. */
 @Entity('dt_size_setup')
 export class DtSizeSetupEntity {
   @PrimaryColumn({ type: 'varchar', length: 20 }) symbol: string;

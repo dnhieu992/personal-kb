@@ -113,7 +113,8 @@ const heldHours = (o: DtOrder) =>
 /** Holding time in hours: one decimal under 100h, whole hours above; ticks on while the position is held. */
 function HeldCell({ o }: { o: DtOrder }) {
   const h = heldHours(o);
-  if (h == null || !o.filledAt) return <span className="text-fg-subtle">—</span>;
+  if (h == null || !o.filledAt)
+    return <span className="text-fg-subtle">—</span>;
   return (
     <span
       className="whitespace-nowrap"

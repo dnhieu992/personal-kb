@@ -14,7 +14,7 @@ import { WatchlistService } from './watchlist.service';
  * login session; every call is logged in agent_call. The agent keeps no data of its own: its watchlist, journal (the
  * signals with their analysis and results) and notebook are read here.
  * read: watchlist, notebook, signals, orders, size setup, daily swings · write: signals, their results, lessons into the notebook ·
- * trade: place and close real orders (within the same size caps as the page).
+ * trade: place and close real orders (the agent's size is held to the default size of the setup; on the page any size goes).
  */
 @Controller('agent/daytrading')
 export class DaytradingAgentController {
@@ -86,7 +86,7 @@ export class DaytradingAgentController {
   @Post('orders')
   @AgentRoute('daytrading:trade')
   place(@Body(new ZodPipe(DtPlaceOrder)) dto: DtPlaceOrder) {
-    return this.orders.place(dto);
+    return this.orders.place(dto, 'agent');
   }
 
   @Post('orders/:id/close')

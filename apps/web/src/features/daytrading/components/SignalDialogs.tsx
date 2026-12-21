@@ -11,7 +11,7 @@ import { Alert, Loading } from "@/shared/ui/kit";
 import { Button, Input, Select, Textarea } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
 import {
-  capFor,
+  defaultSizeFor,
   coin,
   dtApi,
   formatPx,
@@ -130,7 +130,7 @@ export function NoteDialog({
   );
 }
 
-/** A real limit buy for the signal: size up to the cap for its risk level (coin row, else global). */
+/** A real limit buy for the signal: size filled in from the setup for its risk level (coin row, else global), any amount. */
 export function PlaceOrderDialog({
   signal,
   onClose,
@@ -140,30 +140,15 @@ export function PlaceOrderDialog({
 }) {
   const setup = useDtSetup();
   const exchange = useDtExchange();
-  const cap = capFor(setup.data, signal.symbol, signal.risk);
+  const def = defaultSizeFor(setup.data, signal.symbol, signal.risk);
   const [size, setSize] = useState<string | null>(null);
   const place = useDtMutation(dtApi.place);
-  const left =
-    setup.data && exchange.data
-      ? setup.data.global.maxOpenUsdt -
-        (exchange.data.openBySymbol?.[signal.symbol] ?? 0)
-      : null;
-  // filled from the size setup: the cap for this risk level, or the room left under the coin's open-orders maximum if less
-  const suggested =
-    cap != null && cap > 0
-      ? left != null
-        ? Math.max(0, Math.min(cap, Math.floor(left * 100) / 100))
-        : cap
-      : null;
+  // filled in from the size setup for this risk level; any amount may be typed
+  const suggested = def != null && def > 0 ? def : null;
   const shown = size ?? (suggested != null ? String(suggested) : "");
   const value = Number(shown) || 0;
   const own = !!setup.data?.coins.some((c) => c.symbol === signal.symbol);
-  const ok =
-    cap != null &&
-    cap > 0 &&
-    value > 0 &&
-    value <= cap &&
-    (left == null || value <= left);
+  const ok = value > 0;
   return (
     <Dialog open onClose={onClose}>
       <form
@@ -213,21 +198,6 @@ export function PlaceOrderDialog({
             The exchange is not connected: set BINGX_API_KEY and
             BINGX_API_SECRET on the server.
           </Alert>
-        ) : cap != null && cap > 0 && left != null && left <= 0 ? (
-          <Alert>
-            No room for another {coin(signal.symbol)} order: &ldquo;Most USDT
-            in open orders, per coin&rdquo; is{" "}
-            {usdt(setup.data?.global.maxOpenUsdt ?? 0)} and{" "}
-            {usdt(exchange.data?.openBySymbol?.[signal.symbol] ?? 0)} is
-            already in {coin(signal.symbol)} open orders. Raise it in Setup
-            &rarr; Order size &middot; global.
-          </Alert>
-        ) : cap === 0 ? (
-          <Alert>
-            Orders are off for {RISK[signal.risk].label.toLowerCase()} signals
-            on {coin(signal.symbol)} (size setup is 0). Change it in the Setup
-            tab.
-          </Alert>
         ) : (
           <label className="block space-y-1 text-sm">
             <span className="text-fg-muted">Size (USDT)</span>
@@ -240,9 +210,9 @@ export function PlaceOrderDialog({
               onChange={(e) => setSize(e.target.value)}
             />
             <span className="block text-xs text-fg-subtle">
-              Cap {usdt(cap)} (
-              {own ? `${coin(signal.symbol)} setup` : "global setup"}) · room
-              left {usdt(left)}
+              {def != null && def > 0
+                ? `Default ${usdt(def)} (${own ? `${coin(signal.symbol)} setup` : "global setup"}), any amount goes`
+                : `No default for ${RISK[signal.risk].label.toLowerCase()}: type a size`}
               {value > 0 &&
                 ` · loss at SL ≈ ${usdt((value * (signal.entry - signal.sl)) / signal.entry + (value * 2 * DT_FEE_PCT) / 100)}`}
             </span>

@@ -169,7 +169,7 @@ function CoinDialog({
 
         <section className="space-y-2 rounded-xl border border-line p-4">
           <p className="text-xs font-medium text-fg-muted">
-            Most USDT per order, by risk level
+            Default USDT per order, by risk level
           </p>
           <div className="grid grid-cols-4 gap-2">
             {LEVELS.map((k) => (
@@ -183,7 +183,8 @@ function CoinDialog({
             <RowInputs draft={d} onChange={setD} label={name} />
           </div>
           <p className="text-xs text-fg-subtle">
-            0 turns that risk level off for {name}.
+            Only fills the size in when ordering {name}; any amount can be typed
+            there. 0 = no default.
           </p>
         </section>
 
@@ -346,7 +347,7 @@ export function Coins() {
         <Button
           size="sm"
           className="shrink-0"
-          title="Order size · global: the sizes of every coin without its own, and the most USDT in open orders per coin"
+          title="Order size · global: the default sizes of every coin without its own"
           onClick={() => setOpen({ kind: "global" })}
         >
           <Icon name="settings" /> Settings
