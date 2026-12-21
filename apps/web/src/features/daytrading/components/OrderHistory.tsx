@@ -99,6 +99,35 @@ function PnlCell({ o, last }: { o: DtOrder; last: number | undefined }) {
   );
 }
 
+/** Hours from the fill to the sale (to now while still held); null until it fills. */
+const heldHours = (o: DtOrder) =>
+  o.filledAt
+    ? Math.max(
+        0,
+        ((o.closedAt ? Date.parse(o.closedAt) : Date.now()) -
+          Date.parse(o.filledAt)) /
+          3_600_000,
+      )
+    : null;
+
+/** Holding time in hours: one decimal under 100h, whole hours above; ticks on while the position is held. */
+function HeldCell({ o }: { o: DtOrder }) {
+  const h = heldHours(o);
+  if (h == null || !o.filledAt) return <span className="text-fg-subtle">—</span>;
+  return (
+    <span
+      className="whitespace-nowrap"
+      title={
+        o.closedAt
+          ? `Held from ${vnTime(o.filledAt)} to ${vnTime(o.closedAt)}`
+          : `Held since ${vnTime(o.filledAt)}, still open`
+      }
+    >
+      {h < 100 ? h.toFixed(1) : Math.round(h)}h
+    </span>
+  );
+}
+
 /** Placed on the exchange by hand and synced in: no risk level, the badge says where it came from. */
 const SOURCE = { exchange: { label: "From exchange", tone: "tone-amber" } };
 
@@ -622,7 +651,15 @@ export function OrderHistory({
                       <PnlCell o={o} last={last(o)} />
                     </dd>
                   </div>
-                  <div className="flex items-end justify-end">{actions(o)}</div>
+                  <div>
+                    <dt className="text-fg-subtle">Held</dt>
+                    <dd className="tabular-nums">
+                      <HeldCell o={o} />
+                    </dd>
+                  </div>
+                  <div className="col-span-3 flex justify-end">
+                    {actions(o)}
+                  </div>
                 </dl>
                 {o.error && (
                   <p className="mt-2 break-words text-xs text-danger-text">
@@ -651,6 +688,12 @@ export function OrderHistory({
                     Price
                   </th>
                   <th className={cx(th, "text-right")}>P&amp;L</th>
+                  <th
+                    className={cx(th, "text-right")}
+                    title="Hours from the fill to the sale (to now while open)"
+                  >
+                    Held
+                  </th>
                   <th className={th}>
                     <span className="sr-only">Actions</span>
                   </th>
@@ -704,6 +747,9 @@ export function OrderHistory({
                     </td>
                     <td className={num}>
                       <PnlCell o={o} last={last(o)} />
+                    </td>
+                    <td className={num}>
+                      <HeldCell o={o} />
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right">
                       {actions(o)}
