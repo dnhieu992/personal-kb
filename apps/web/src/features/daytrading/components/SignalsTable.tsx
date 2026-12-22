@@ -5,15 +5,7 @@ import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
 import { Button, cx } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
-import {
-  coin,
-  dtApi,
-  formatPx,
-  formatR,
-  usdt,
-  useDtMutation,
-  vnTime,
-} from "../api";
+import { coin, dtApi, formatPx, usdt, useDtMutation, vnTime } from "../api";
 import { Chip } from "./Chip";
 import {
   ChartDialog,
@@ -21,26 +13,67 @@ import {
   PlaceOrderDialog,
   RISK,
 } from "./SignalDialogs";
-
-const CONFIDENCE: Record<string, { label: string; tone: string }> = {
-  low: { label: "Low", tone: "tone-orange" },
-  medium: { label: "Medium", tone: "tone-sky" },
-  high: { label: "High", tone: "tone-green" },
-};
-
-/** How the setup played out on real prices (graded by the agent), not an order. */
-const RESULT: Record<string, { label: string; tone: string }> = {
-  live: { label: "Live", tone: "tone-sky" },
-  ended: { label: "Ended", tone: "tone-gray" },
-  tp: { label: "TP hit", tone: "tone-green" },
-  sl: { label: "SL hit", tone: "tone-red" },
-  expired: { label: "Expired", tone: "tone-amber" },
-  not_filled: { label: "Not filled", tone: "tone-gray" },
-};
+import { fromEntry, STAGE, stageDetail, stageOf, VERDICT } from "./SwingPlan";
 
 const day = (iso: string) => vnTime(iso).slice(0, 5);
-const live = (s: DtSignal) => Date.parse(s.validTo) > Date.now();
-const result = (s: DtSignal) => s.outcome ?? (live(s) ? "live" : "ended");
+/** A real limit buy can still be placed: valid, and not over on paper (a held setup may end before its validity). */
+const live = (s: DtSignal) =>
+  s.outcome === null && Date.parse(s.validTo) > Date.now();
+
+/** Claude's review of a swing setup; the risk level of any other signal. */
+function Review({ s }: { s: DtSignal }) {
+  const v = s.swing && VERDICT[s.swing.verdict];
+  if (!v) return <Chip map={RISK} k={s.risk} />;
+  return (
+    <span
+      className={cx("chip whitespace-nowrap", v.tone)}
+      title={`${v.hint}${s.confidence ? ` · confidence ${s.confidence}` : ""}`}
+    >
+      {v.label}
+    </span>
+  );
+}
+
+/** Where the setup stands on paper (followed by the agent on real prices), not an order. */
+function Stage({ s }: { s: DtSignal }) {
+  const stage = stageOf(s);
+  const detail = stageDetail(s, stage);
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span className={cx("chip", STAGE[stage].tone)} title={STAGE[stage].hint}>
+        {STAGE[stage].label}
+      </span>
+      {detail && (
+        <span className="text-xs tabular-nums text-fg-muted">{detail}</span>
+      )}
+    </span>
+  );
+}
+
+/** The position the rules suggest, % of the trading capital (swing setups only). */
+function Size({ s }: { s: DtSignal }) {
+  if (!s.swing) return <span className="text-fg-subtle">—</span>;
+  return (
+    <span
+      title={`${s.swing.candidate.sizePct}% of your trading capital: a stop-out then costs ${s.swing.sizing.riskPct}% of it`}
+    >
+      {s.swing.candidate.sizePct}%
+      <span className="block text-2xs text-fg-subtle">of capital</span>
+    </span>
+  );
+}
+
+/** A price with how far it is from the entry under it. */
+function Level({ s, to, tone }: { s: DtSignal; to: number; tone: string }) {
+  return (
+    <>
+      <span className={tone}>{formatPx(to)}</span>
+      <span className="block text-2xs text-fg-subtle">
+        {fromEntry(s.entry, to)}
+      </span>
+    </>
+  );
+}
 
 const ENDED: Record<string, string> = {
   cancelled: "Cancelled",
@@ -168,7 +201,10 @@ function IconButton({
   );
 }
 
-/** Setups (the agent's, or made by hand): a row each; chart, note and "Order" open dialogs. */
+/**
+ * Setups (the Swing Trader's, or made by hand): a row each, reading left to right as the plan: Claude's review, buy,
+ * stop, target, size, where it stands on paper, your real order. The row's chart button opens the plan step by step.
+ */
 export function SignalsTable({ signals }: { signals: DtSignal[] }) {
   const [open, setOpen] = useState<{
     kind: "chart" | "note" | "order" | "cancel";
@@ -178,7 +214,7 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
     <span className="inline-flex items-center gap-1">
       <IconButton
         icon="chart"
-        label={`Chart of ${coin(s.symbol)}`}
+        label={`Plan and chart of ${coin(s.symbol)}`}
         onClick={() => setOpen({ kind: "chart", s })}
       />
       <IconButton
@@ -230,15 +266,8 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">{coin(s.symbol)}</span>
               <span className="text-xs text-fg-subtle">{day(s.validFrom)}</span>
-              <Chip map={RISK} k={s.risk} />
+              <Review s={s} />
               {source(s)}
-              <span className="flex-1" />
-              <Chip map={RESULT} k={result(s)} />
-              {s.rMultiple !== null && (
-                <span className="text-xs tabular-nums">
-                  {formatR(s.rMultiple)}
-                </span>
-              )}
             </div>
             <dl className="mt-2 grid grid-cols-4 gap-2 text-xs">
               <div>
@@ -248,25 +277,29 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
                 </dd>
               </div>
               <div>
-                <dt className="text-fg-subtle">TP</dt>
-                <dd className="tabular-nums text-success-text">
-                  {formatPx(s.tp)}
+                <dt className="text-fg-subtle">Stop</dt>
+                <dd className="tabular-nums">
+                  <Level s={s} to={s.sl} tone="text-danger-text" />
                 </dd>
               </div>
               <div>
-                <dt className="text-fg-subtle">SL</dt>
-                <dd className="tabular-nums text-danger-text">
-                  {formatPx(s.sl)}
+                <dt className="text-fg-subtle">Target</dt>
+                <dd className="tabular-nums">
+                  <Level s={s} to={s.tp} tone="text-success-text" />
                 </dd>
               </div>
               <div>
-                <dt className="text-fg-subtle">R:R</dt>
-                <dd className="tabular-nums">{s.rr.toFixed(2)}</dd>
+                <dt className="text-fg-subtle">Size</dt>
+                <dd className="tabular-nums">
+                  <Size s={s} />
+                </dd>
               </div>
             </dl>
+            <div className="mt-2">
+              <Stage s={s} />
+            </div>
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2">
-                <Chip map={CONFIDENCE} k={s.confidence} />
                 {s.order && <OrderCell s={s} />}
               </span>
               {actions(s)}
@@ -280,14 +313,30 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
             <tr>
               <th className={th}>Day</th>
               <th className={th}>Coin</th>
-              <th className={th}>Risk</th>
+              <th
+                className={th}
+                title="Claude's review of a swing setup (Take, Caution, Skip); the risk level of a manual one"
+              >
+                Review
+              </th>
               <th className={cx(th, "text-right")}>Limit buy</th>
-              <th className={cx(th, "text-right")}>Take profit</th>
-              <th className={cx(th, "text-right")}>Stop loss</th>
-              <th className={cx(th, "text-right")}>R:R</th>
-              <th className={th}>Confidence</th>
-              <th className={th}>Result</th>
-              <th className={th}>Order</th>
+              <th className={cx(th, "text-right")}>Stop</th>
+              <th className={cx(th, "text-right")}>Target</th>
+              <th
+                className={cx(th, "text-right")}
+                title="The position the rules suggest, % of your trading capital"
+              >
+                Size
+              </th>
+              <th
+                className={th}
+                title="Where the setup stands on paper, followed by the agent on real prices"
+              >
+                On paper
+              </th>
+              <th className={th} title="Your real order on the exchange">
+                Your order
+              </th>
               <th className={th}>
                 <span className="sr-only">Actions</span>
               </th>
@@ -305,26 +354,20 @@ export function SignalsTable({ signals }: { signals: DtSignal[] }) {
                   </span>
                 </td>
                 <td className="px-4 py-3">
-                  <Chip map={RISK} k={s.risk} />
+                  <Review s={s} />
                 </td>
                 <td className={cx(num, "font-medium")}>{formatPx(s.entry)}</td>
-                <td className={cx(num, "text-success-text")}>
-                  {formatPx(s.tp)}
+                <td className={num}>
+                  <Level s={s} to={s.sl} tone="text-danger-text" />
                 </td>
-                <td className={cx(num, "text-danger-text")}>
-                  {formatPx(s.sl)}
+                <td className={num}>
+                  <Level s={s} to={s.tp} tone="text-success-text" />
                 </td>
-                <td className={num}>{s.rr.toFixed(2)}</td>
+                <td className={num}>
+                  <Size s={s} />
+                </td>
                 <td className="px-4 py-3">
-                  <Chip map={CONFIDENCE} k={s.confidence} />
-                </td>
-                <td className="whitespace-nowrap px-4 py-3">
-                  <Chip map={RESULT} k={result(s)} />
-                  {s.rMultiple !== null && (
-                    <span className="ml-2 text-xs tabular-nums">
-                      {formatR(s.rMultiple)}
-                    </span>
-                  )}
+                  <Stage s={s} />
                 </td>
                 <td className="px-4 py-3">
                   <OrderCell s={s} />

@@ -70,7 +70,7 @@ app runs; AI endpoints answer 503.
   One-shot import of the open cycle of each coin: `MA_DATABASE_URL=… node dist/scripts/import-portfolio.js [--dry-run]`.
 - `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading-v3.md`). One way
   only: the **Day Trader agent in studio-hq analyses and grades** and keeps no data of its own; it reads and writes here
-  through the Agent API (`/api/agent/daytrading/*`: `POST signals`, `PATCH signals/:id`, `POST notes` (write) ·
+  through the Agent API (`/api/agent/daytrading/*`: `POST signals` (with the scan of the day), `PATCH signals/:id`, `PATCH signals/:id/fill`, `POST notes` (write) ·
   `GET watchlist|notes|orders|setup`, `GET signals?state=all|to_grade|graded` with the analysis (read) · `POST orders`,
   `POST orders/:id/close` (trade)). Its watchlist (`dt_watchlist`) and notebook (`dt_note`: your notes and its lessons)
   are edited on the page. This app **never analyses**: it stores signals

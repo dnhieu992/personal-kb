@@ -222,6 +222,45 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await signals.latestRun())?.overview).toBe('BTC holding the 4h range');
   });
 
+  it('a run with nothing to buy stores only its overview and leaves the day\'s signals alone', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    const empty = await signals.submit({ overview: 'BTC under its 50-day average: standing aside', model: 'rules only', signals: [] });
+    expect(empty).toMatchObject({ signals: [], replaced: 0, kept: [] });
+    expect(await signals.latestRun()).toMatchObject({ id: empty.runId, overview: 'BTC under its 50-day average: standing aside', model: 'rules only' });
+    expect((await signals.list({ limit: 20, filter: 'all' })).items.map((x) => x.id)).toEqual([s.id]);
+  });
+
+  it('a swing run keeps what its scan saw; its signals list with their swing plan, any other signal without', async () => {
+    const rules = { breakout: 20, stopAtr: 3, atrN: 14, tpR: 3, trailLow: 10, gateMa: 50, fillDays: 3, maxHoldDays: null };
+    const sizing = { riskPct: 1, maxPosPct: 20, maxPositions: 5 };
+    const gate = { open: true, close: 61000, ma: 59000, gapPct: 3.4, maDays: 50 };
+    const candidate = { symbol: 'SOLUSDT', entry: 100, stop_loss: 85, take_profit: 145, level: 97, atrPct: 5, stopPct: 15, sizePct: 6.7, rr: 2.96, strength: 31.2 };
+    const scan = { system: 'swing-v1', day: '2026-12-21', gate, rules, sizing, slots: { used: 1, max: 5 }, breakouts: [{ symbol: 'SOLUSDT', state: 'sent' as const }], coins: [{ symbol: 'SOLUSDT', close: 100, toBreakoutPct: -3 }], toClose: [] };
+    const old = (await signals.submit(agentSignals())).signals[0];
+    const run = await signals.submit({
+      ...agentSignals({ symbol: 'SOLUSDT', entry: 100, take_profit: 145, stop_loss: 85, analysis: { system: 'swing-v1', setup: 'breakout20', verdict: 'take', day: '2026-12-21', rules, sizing, gate, candidate } }),
+      scan,
+    });
+    expect(run.signals[0].swing).toMatchObject({ verdict: 'take', candidate: { level: 97 } });
+    expect((await signals.latestRun())?.scan).toEqual(scan);
+    const rows = (await signals.list({ limit: 20, filter: 'all' })).items;
+    expect(rows.map((x) => [x.id, x.swing?.candidate.sizePct ?? null])).toEqual([[run.signals[0].id, 6.7], [old.id, null]]);
+    expect((await signals.detail(run.signals[0].id)).swing?.rules.trailLow).toBe(10);
+    // a run without a scan stores none
+    await signals.submit({ overview: 'o', model: 'm', signals: [] });
+    expect((await signals.latestRun())?.scan).toBeNull();
+  });
+
+  it('a paper fill marks a setup held: the first time stands, and a graded setup refuses it', async () => {
+    const { signals: [s] } = await signals.submit(agentSignals());
+    expect((await signals.fill(s.id, { filledAt: '2026-12-22T10:00:00.000Z' })).filledAt).toBe('2026-12-22T10:00:00.000Z');
+    expect((await signals.fill(s.id, { filledAt: '2026-12-22T15:00:00.000Z' })).filledAt).toBe('2026-12-22T10:00:00.000Z');
+    expect((await signals.list({ limit: 20, filter: 'all' })).items[0]).toMatchObject({ outcome: null, filledAt: '2026-12-22T10:00:00.000Z' });
+    await db.ds.query('UPDATE dt_signal SET validTo = NOW(3) - INTERVAL 1 MINUTE');
+    await signals.result(s.id, { outcome: 'sl', filledAt: '2026-12-22T10:00:00.000Z', exitPrice: 98, rMultiple: -1.1, chart: [] });
+    await expect(signals.fill(s.id, { filledAt: '2026-12-22T11:00:00.000Z' })).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('one agent signal per coin per Vietnam day: a newer one replaces it, unless it has an order or a result', async () => {
     // times in Vietnam (UTC+7) on yesterday / today, so today's signal is still valid (24h) when the order goes in
     const H = 3_600_000;
@@ -260,10 +299,16 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect(m).toMatchObject({ source: 'manual', confidence: null, runId: null, chartCandles: 3 });
   });
 
-  it('refuses a result while the signal is still valid', async () => {
+  it('refuses a result while the signal is still valid, unless it filled: a held setup may stop out or reach its target early', async () => {
     const { signals: [s] } = await signals.submit(agentSignals());
     await expect(signals.result(s.id, { outcome: 'not_filled', filledAt: null, exitPrice: null, rMultiple: null, chart: [] })).rejects.toBeInstanceOf(ConflictException);
+    await expect(signals.result(s.id, { outcome: 'sl', filledAt: null, exitPrice: 98, rMultiple: -1.1, chart: [] })).rejects.toBeInstanceOf(ConflictException);
+    await expect(signals.result(s.id, { outcome: 'not_filled', filledAt: new Date().toISOString(), exitPrice: null, rMultiple: null, chart: [] })).rejects.toBeInstanceOf(ConflictException);
     expect((await signals.detail(s.id)).outcome).toBeNull();
+    const r = await signals.result(s.id, { outcome: 'sl', filledAt: new Date().toISOString(), exitPrice: 98, rMultiple: -1.1, chart: [] });
+    expect(r).toMatchObject({ outcome: 'sl', rMultiple: -1.1 });
+    // over on paper: no real order for it any more, though its validity still runs
+    await expect(orders.place({ signalId: s.id })).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('a coin row overrides the global row whole; removing it falls back', async () => {

@@ -6,7 +6,6 @@ import {
   type OrderFilter,
   useDtExchange,
   useDtOverview,
-  vnTime,
 } from "@/features/daytrading/api";
 import { AgentTokens } from "@/features/daytrading/components/AgentTokens";
 import { OrderHistory } from "@/features/daytrading/components/OrderHistory";
@@ -20,14 +19,15 @@ import { Alert, EmptyState, Loading, PageHeader } from "@/shared/ui/kit";
 import { Button, cx } from "@/shared/ui/primitives";
 
 /**
- * Finance → Day Trading (v3, docs/v2/day-trading-v3.md). The Day Trader agent in studio-hq analyses and writes
- * signals here, and keeps no data of its own: its watchlist and notebook live here too. This page shows the signals
- * (with a 30m chart each), places and follows real orders on Binance, and holds the size setup by risk level.
+ * Finance → Day Trading (v3, docs/v2/day-trading-v3.md). The Swing Trader agent in studio-hq scans the daily candles
+ * every morning with fixed rules and writes its run and signals here; it keeps no data of its own: its watchlist and
+ * notebook live here too. This page shows what the scan saw and the signals (their plan and a 30m chart each), places
+ * and follows real orders on the exchange, and holds the size setup by risk level.
  * Tabs: Order history (opens first), Signals (both keyset-paged), Setup (the coins). The agent's tokens open from the
  * header. The notebook is the agent's (read and written over the Agent API) and has no tab.
  */
 
-/** Green when the agent called within 26 hours (it hands in signals every morning and grades them hourly). */
+/** Green when the agent called within 26 hours (it scans every morning and follows its setups hourly). */
 function AgentStatus({ seen }: { seen: string | null }) {
   const fresh = !!seen && Date.now() - Date.parse(seen) < 26 * 3_600_000;
   return (
@@ -76,11 +76,8 @@ export default function DayTradingPage() {
   const q = useDtOverview();
   const [tab, setTab] = useState<Tab>("orders");
   const [filter, setFilter] = useState<OrderFilter>("open");
-  const [dialog, setDialog] = useState<"overview" | "manual" | "tokens" | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<"manual" | "tokens" | null>(null);
   const o = q.data;
-  const run = o?.latestRun;
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -138,25 +135,16 @@ export default function DayTradingPage() {
                 <Icon name="plus" /> New setup
               </Button>
             )}
-            {tab === "signals" && run?.overview && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="mb-1.5"
-                onClick={() => setDialog("overview")}
-              >
-                <Icon name="note" /> Market overview
-              </Button>
-            )}
           </div>
 
           {tab === "signals" ? (
             <SignalsTab
+              run={o.latestRun}
               empty={
                 <EmptyState
                   icon="chart"
                   title="No signals yet"
-                  description="The Day Trader agent in studio-hq hands them in every morning; or make one with New setup."
+                  description="The Swing Trader agent in studio-hq hands one in on the mornings its rules find a breakout; or make one with New setup."
                 />
               }
             />
@@ -176,25 +164,11 @@ export default function DayTradingPage() {
           <div className="pr-8">
             <h2 className="text-base font-semibold">Agent tokens</h2>
             <p className="mt-0.5 text-xs text-fg-muted">
-              The Day Trader agent in studio-hq calls the Agent API with one:
+              The Swing Trader agent in studio-hq calls the Agent API with one:
               download it for studio-hq when you create it.
             </p>
           </div>
           <AgentTokens />
-        </div>
-      </Dialog>
-      <Dialog
-        open={dialog === "overview" && !!run?.overview}
-        onClose={() => setDialog(null)}
-      >
-        <div className="space-y-2 p-5">
-          <h2 className="pr-8 text-base font-semibold">
-            Market overview · {run && vnTime(run.createdAt)}
-          </h2>
-          <p className="text-xs text-fg-subtle">{run?.model}</p>
-          <p className="whitespace-pre-line text-sm leading-relaxed">
-            {run?.overview}
-          </p>
         </div>
       </Dialog>
     </div>

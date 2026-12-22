@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -16,6 +16,9 @@ describe('day trading contracts', () => {
     expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [{ ...signal, stop_loss: 101 }] }).success).toBe(false);
     expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [{ ...signal, risk: undefined }] }).success).toBe(false);
     expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [{ ...signal, chart: [[1, 2, 3]] }] }).success).toBe(false);
+    // a run with nothing to buy is only its overview
+    expect(DtAgentSignals.parse({ overview: 'BTC under its average: standing aside', model: 'm', signals: [] }).signals).toEqual([]);
+    expect(DtAgentSignals.safeParse({ overview: '', model: 'm', signals: [] }).success).toBe(false);
   });
 
   it('a result names its outcome; a manual setup needs a risk level and a long shape', () => {
@@ -97,5 +100,68 @@ describe('day trading contracts', () => {
     expect(unrealisedPnl({ heldQty: 5, costLeftUsdt: 10 }, 2)).toBeCloseTo(10 * 0.999 - 10, 8);
     expect(unrealisedPnl({ heldQty: null, costLeftUsdt: null }, 2)).toBeNull();
     expect(unrealisedPnl({ heldQty: 1, costLeftUsdt: 1 }, 0)).toBeNull();
+  });
+
+  // ---- the Swing Trader on the page ----
+  const rules = { breakout: 20, stopAtr: 3, atrN: 14, tpR: 3, trailLow: 10, gateMa: 50, fillDays: 3, maxHoldDays: null };
+  const sizing = { riskPct: 1, maxPosPct: 20, maxPositions: 5 };
+  const gate = { open: false, close: 45047.5, ma: 59005.8, gapPct: -23.7, maDays: 50 };
+  const scan = { system: 'swing-v1', day: '2026-12-21', gate, rules, sizing, slots: { used: 0, max: 5 }, breakouts: [], coins: [{ symbol: 'ETHUSDT', close: 2100, toBreakoutPct: 16 }], toClose: [] };
+  const candidate = { symbol: 'SOLUSDT', entry: 100, stop_loss: 85, take_profit: 145, level: 97, atrPct: 5, stopPct: 15, sizePct: 6.7, rr: 2.96, strength: 31.2 };
+
+  it('a run may carry what the swing scan saw; without it the run is still taken', () => {
+    const p = DtAgentSignals.parse({ overview: 'o', model: 'm', signals: [], scan });
+    expect(p.scan?.gate.open).toBe(false);
+    expect(p.scan?.coins[0]).toEqual({ symbol: 'ETHUSDT', close: 2100, toBreakoutPct: 16 });
+    expect(DtAgentSignals.parse({ overview: 'o', model: 'm', signals: [] }).scan).toBeUndefined();
+    expect(DtAgentSignals.safeParse({ overview: 'o', model: 'm', signals: [], scan: { ...scan, gate: { open: 'no' } } }).success).toBe(false);
+  });
+
+  it('the day in one word: gate shut, no breakout, no room, or setups', () => {
+    const open = { ...gate, open: true, gapPct: 3.1 };
+    expect(swingDay({ ...scan })).toBe('gate_shut');
+    expect(swingDay({ ...scan, gate: open })).toBe('no_breakout');
+    expect(swingDay({ ...scan, gate: open, breakouts: [{ symbol: 'SOLUSDT', state: 'no_slot' }, { symbol: 'ETHUSDT', state: 'running' }] })).toBe('no_room');
+    expect(swingDay({ ...scan, gate: open, breakouts: [{ symbol: 'ETHUSDT', state: 'running' }] })).toBe('no_breakout');
+    expect(swingDay({ ...scan, gate: open, breakouts: [{ symbol: 'SOLUSDT', state: 'sent' }, { symbol: 'ADAUSDT', state: 'no_slot' }] })).toBe('setups');
+  });
+
+  it('a swing signal is read from its analysis; any other analysis is not one', () => {
+    const a = { system: 'swing-v1', setup: 'breakout20', verdict: 'take', day: '2026-12-21', rules, sizing, gate: { ...gate, open: true }, candidate };
+    expect(swingOf(a)).toMatchObject({ verdict: 'take', candidate: { level: 97, sizePct: 6.7 }, rules: { trailLow: 10 } });
+    expect(swingOf({ trend: 'up', checklist: { passed: 4 } })).toBeNull();
+    expect(swingOf({ ...a, system: 'daytrade' })).toBeNull();
+    expect(swingOf({ ...a, candidate: { symbol: 'SOLUSDT' } })).toBeNull();
+    expect(swingOf(undefined)).toBeNull();
+  });
+
+  it('where a signal stands: a swing setup waits, is held, then ends; an old one is live until its validity is over', () => {
+    const now = Date.parse('2026-12-23T00:00:00Z');
+    const s = { outcome: null, filledAt: null, validTo: '2026-12-25T00:00:00.000Z' };
+    expect(signalStage(s, true, now)).toBe('waiting');
+    expect(signalStage({ ...s, filledAt: '2026-12-22T10:00:00.000Z' }, true, now)).toBe('holding');
+    expect(signalStage({ ...s, validTo: '2026-12-22T00:00:00.000Z' }, true, now)).toBe('checking');
+    expect(signalStage({ ...s, outcome: 'expired', filledAt: '2026-12-22T10:00:00.000Z' }, true, now)).toBe('rule_exit');
+    expect(signalStage({ ...s, outcome: 'tp' }, true, now)).toBe('tp');
+    expect(signalStage(s, false, now)).toBe('live');
+    expect(signalStage({ ...s, validTo: '2026-12-22T00:00:00.000Z' }, false, now)).toBe('ended');
+    expect(signalStage({ ...s, outcome: 'expired' }, false, now)).toBe('expired');
+  });
+
+  it('the trail is the lowest low of the last closed days, only when those days are all there and fresh', () => {
+    const now = Date.parse('2026-12-23T08:00:00Z');
+    const day = (d: string, low: number) => ({ symbol: 'SOLUSDT', day: d, open: 10, high: 12, low, close: 11, upPct: 20, downPct: -10 });
+    const days = [day('2026-12-22', 9.5), day('2026-12-21', 9.1), day('2026-12-20', 9.8)];
+    expect(trailLevel(days, 3, now)).toBe(9.1);
+    expect(trailLevel(days, 2, now)).toBe(9.1);
+    expect(trailLevel(days, 4, now)).toBeNull();
+    expect(trailLevel([day('2026-12-22', 9.5), day('2026-12-20', 9.1), day('2026-12-19', 9.8)], 3, now)).toBeNull();
+    expect(trailLevel(days, 3, Date.parse('2026-12-26T08:00:00Z'))).toBeNull();
+    expect(trailLevel(days, null, now)).toBeNull();
+  });
+
+  it('a paper fill is a time', () => {
+    expect(DtSignalFill.parse({ filledAt: '2026-12-22T10:00:00.000Z' }).filledAt).toBe('2026-12-22T10:00:00.000Z');
+    expect(DtSignalFill.safeParse({ filledAt: 'yesterday' }).success).toBe(false);
   });
 });

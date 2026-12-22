@@ -48,6 +48,149 @@ const price = z.number().positive().finite();
 const isLong = (v: { entry: number; take_profit: number; stop_loss: number }) => v.stop_loss < v.entry && v.entry < v.take_profit;
 const LONG_MSG = { message: 'A long needs stop loss < entry < take profit', path: ['entry'] };
 
+// ---- the Swing Trader: what its runs and signals carry, for the page to show (this app never applies the rules) ----
+
+/** The rules a run or a signal was made with (studio-hq swing/params.ts). null = that rule is off. */
+export const DtSwingRules = z.object({
+  /** the signal: a daily close above the highest high of this many days before it */
+  breakout: z.number().int().positive(),
+  /** stop = entry − stopAtr × the daily ATR of atrN days */
+  stopAtr: z.number().positive(),
+  atrN: z.number().int().positive(),
+  /** take profit this many times the stop distance above the entry */
+  tpR: z.number().positive().nullable(),
+  /** early exit: a daily close under the lowest low of this many days before it */
+  trailLow: z.number().int().positive().nullable(),
+  /** the market gate: BTC's daily close above its average of this many days */
+  gateMa: z.number().int().positive().nullable(),
+  /** days the limit buy waits to fill */
+  fillDays: z.number().positive(),
+  maxHoldDays: z.number().positive().nullable(),
+});
+export type DtSwingRules = z.infer<typeof DtSwingRules>;
+
+export const DtSwingSizing = z.object({
+  /** % of the capital lost when a trade hits its stop */
+  riskPct: z.number().positive(),
+  /** most of the capital in one coin, % */
+  maxPosPct: z.number().positive(),
+  /** most setups followed at once */
+  maxPositions: z.number().int().positive().nullable(),
+});
+export type DtSwingSizing = z.infer<typeof DtSwingSizing>;
+
+/** The market gate on the scanned day: BTC's close against its average. */
+export const DtSwingGate = z.object({
+  open: z.boolean(),
+  close: z.number().positive(),
+  ma: z.number().positive().nullable(),
+  /** how far the close is from the average, % (negative = under it) */
+  gapPct: z.number().finite().nullable(),
+  maDays: z.number().int().positive().nullable(),
+});
+export type DtSwingGate = z.infer<typeof DtSwingGate>;
+
+/** A breakout of the scanned day, as the rules priced it. */
+export const DtSwingCandidate = z.object({
+  symbol: z.string(),
+  entry: z.number().positive(),
+  stop_loss: z.number().positive(),
+  take_profit: z.number().positive(),
+  /** the high of the days before that the close broke */
+  level: z.number().positive(),
+  /** daily ATR and the stop distance, % of the entry */
+  atrPct: z.number().finite(),
+  stopPct: z.number().finite(),
+  /** the position the rules suggest, % of the trading capital */
+  sizePct: z.number().finite(),
+  /** reward:risk at the target, after fees */
+  rr: z.number().finite(),
+  /** % move over the last 30 days */
+  strength: z.number().finite(),
+});
+export type DtSwingCandidate = z.infer<typeof DtSwingCandidate>;
+
+/** Claude's review of a setup; it never changes the prices. take → risk medium · caution → risk · skip → high_risk. */
+export const DT_SWING_VERDICTS = ['take', 'caution', 'skip'] as const;
+export type DtSwingVerdict = (typeof DT_SWING_VERDICTS)[number];
+
+/** A swing signal's analysis. */
+export const DtSwing = z.object({
+  system: z.string().regex(/^swing/),
+  verdict: z.enum(DT_SWING_VERDICTS),
+  /** the UTC day whose close gave the signal, YYYY-MM-DD */
+  day: z.string(),
+  rules: DtSwingRules,
+  sizing: DtSwingSizing,
+  gate: DtSwingGate,
+  candidate: DtSwingCandidate,
+});
+export type DtSwing = z.infer<typeof DtSwing>;
+
+/** The swing plan in a signal's analysis; null for a manual setup or one of the old day-trading kind. */
+export function swingOf(analysis: unknown): DtSwing | null {
+  const p = DtSwing.safeParse(analysis);
+  return p.success ? p.data : null;
+}
+
+/** What one daily scan saw, kept on its run: why there is, or is not, something to buy today. */
+export const DtRunScan = z.object({
+  system: z.string().max(40),
+  /** the UTC day whose close was scanned, YYYY-MM-DD */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  gate: DtSwingGate,
+  rules: DtSwingRules,
+  sizing: DtSwingSizing,
+  /** setups the rules are following (waiting to fill or held), of the most they allow */
+  slots: z.object({ used: z.number().int().nonnegative(), max: z.number().int().positive().nullable() }),
+  /** the day's breakouts: sent = handed in as a signal · no_slot = no room left · running = that coin already has a setup */
+  breakouts: z.array(z.object({ symbol: z.string().max(20), state: z.enum(['sent', 'no_slot', 'running']) })).max(100),
+  /** every scanned coin, nearest to its breakout first: % its close is under the level (≤ 0 = above it) */
+  coins: z.array(z.object({ symbol: z.string().max(20), close: z.number().positive(), toBreakoutPct: z.number().finite().nullable() })).max(100),
+  /** real orders still open although the rules already sold (the agent never closes them on its own) */
+  toClose: z
+    .array(z.object({ symbol: z.string().max(20), exitPrice: z.number().positive().nullable(), sizeUsdt: z.number().nonnegative(), boughtAt: z.number().positive().nullable() }))
+    .max(50),
+});
+export type DtRunScan = z.infer<typeof DtRunScan>;
+
+/** The scanned day in one word: gate_shut = no new buys · no_breakout · no_room = breakouts, but every slot is taken · setups. */
+export type DtSwingDay = 'gate_shut' | 'no_breakout' | 'no_room' | 'setups';
+export function swingDay(scan: Pick<DtRunScan, 'gate' | 'breakouts'>): DtSwingDay {
+  if (!scan.gate.open) return 'gate_shut';
+  if (scan.breakouts.some((b) => b.state === 'sent')) return 'setups';
+  return scan.breakouts.some((b) => b.state === 'no_slot') ? 'no_room' : 'no_breakout';
+}
+
+/**
+ * Where a signal stands on paper (the agent's grading, not a real order). A swing setup: waiting = its limit buy has
+ * not filled · holding = filled, the stop, target and trail are being watched · checking = the fill window is over
+ * and the agent has not reported yet · rule_exit = sold by the trail (stored as outcome "expired"). Any other signal:
+ * live until its validity is over, then ended, or its outcome.
+ */
+export type DtSignalStage = 'waiting' | 'holding' | 'checking' | 'rule_exit' | 'live' | 'ended' | DtSignalOutcome;
+export function signalStage(s: { outcome: DtSignalOutcome | null; filledAt: string | null; validTo: string }, swing: boolean, now = Date.now()): DtSignalStage {
+  const open = Date.parse(s.validTo) > now;
+  if (!swing) return s.outcome ?? (open ? 'live' : 'ended');
+  if (s.outcome) return s.outcome === 'expired' ? 'rule_exit' : s.outcome;
+  if (s.filledAt) return 'holding';
+  return open ? 'waiting' : 'checking';
+}
+
+/**
+ * The trail of a held swing setup today: the lowest low of the last `n` closed UTC days (a daily close under it says
+ * sell). `days` newest first, as GET price-days gives them; null unless those n days are all there, one after the
+ * other, up to yesterday (or today, UTC).
+ */
+export function trailLevel(days: { day: string; low: number }[], n: number | null, now = Date.now()): number | null {
+  if (!n || days.length < n) return null;
+  const DAY = 86_400_000;
+  const t = days.slice(0, n).map((d) => Date.parse(`${d.day}T00:00:00Z`));
+  if (now - t[0] >= 2 * DAY || t[0] > now) return null;
+  for (let i = 1; i < n; i++) if (t[i - 1] - t[i] !== DAY) return null;
+  return Math.min(...days.slice(0, n).map((d) => d.low));
+}
+
 // ---- agent writes ----
 
 export const DtAgentSignal = z
@@ -68,16 +211,24 @@ export const DtAgentSignal = z
   .refine(isLong, LONG_MSG);
 export type DtAgentSignal = z.infer<typeof DtAgentSignal>;
 
-/** POST /agent/daytrading/signals: one analysis run (stored with its market overview) and its signals. */
+/**
+ * POST /agent/daytrading/signals: one analysis run (stored with its market overview) and its signals. A run may have
+ * no signals: the swing rules often say "nothing to buy today", and the overview says why.
+ */
 export const DtAgentSignals = z.object({
   overview: z.string().trim().min(1).max(8000),
-  /** who made it, e.g. "claude-opus-5-5 · studio-hq Day Trader" */
+  /** who made it, e.g. "claude-opus-5-5 · studio-hq Swing Trader" */
   model: z.string().trim().min(1).max(60),
-  signals: z.array(DtAgentSignal).min(1).max(50),
+  signals: z.array(DtAgentSignal).max(50),
+  /** what the Swing Trader's daily scan saw (the gate, the breakouts, the coins nearest to one); shown as "Today" */
+  scan: DtRunScan.optional(),
 });
 export type DtAgentSignals = z.infer<typeof DtAgentSignals>;
 
-/** PATCH /agent/daytrading/signals/:id: how the signal played out (graded by the agent), and more chart. */
+/**
+ * PATCH /agent/daytrading/signals/:id: how the signal played out (graded by the agent), and more chart. Taken once the
+ * signal's validity is over; earlier only for a setup that filled and already ended (stop, target or trail).
+ */
 export const DtSignalResult = z.object({
   outcome: DtSignalOutcome,
   filledAt: z.string().datetime().nullable().default(null),
@@ -87,6 +238,13 @@ export const DtSignalResult = z.object({
   chart: DtCandles.default([]),
 });
 export type DtSignalResult = z.infer<typeof DtSignalResult>;
+
+/**
+ * PATCH /agent/daytrading/signals/:id/fill: the setup's limit buy filled on paper (the agent saw the price reach the
+ * entry) and it is held now; its result comes later.
+ */
+export const DtSignalFill = z.object({ filledAt: z.string().datetime() });
+export type DtSignalFill = z.infer<typeof DtSignalFill>;
 
 /** A setup you make by hand on the page (this app fetches its 30m chart from Binance's public data). */
 export const DtManualSignal = z
@@ -291,6 +449,8 @@ export interface DtRun {
   date: string;
   overview: string | null;
   model: string | null;
+  /** what the Swing Trader's scan saw; null for a run from before it, or of another kind */
+  scan: DtRunScan | null;
   createdAt: string;
 }
 
@@ -317,6 +477,8 @@ export interface DtSignal {
   createdAt: string;
   /** how many 30m candles the chart holds */
   chartCandles: number;
+  /** the swing plan it was made with (from its analysis); null for a manual setup or one of the old day-trading kind */
+  swing: DtSwing | null;
   /** the latest real order for it (null when none, and on writes) */
   order: DtSignalOrder | null;
 }

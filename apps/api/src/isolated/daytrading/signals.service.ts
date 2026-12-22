@@ -12,6 +12,7 @@ import {
   type DtSignalQuery,
   type DtSignal,
   type DtSignalDetail,
+  type DtSignalFill,
   type DtSignalResult,
   type Page,
 } from '@pkb/contracts';
@@ -59,9 +60,9 @@ export class SignalsService {
   }
 
   /**
-   * One analysis run of the agent and its signals, valid from now. One agent signal per coin per Vietnam day: a newer
-   * one replaces that day's earlier one, unless the earlier one has an order or a result; then the new one is dropped
-   * (`kept` lists those coins).
+   * One analysis run of the agent and its signals (possibly none: a day with nothing to buy), valid from now. One agent
+   * signal per coin per Vietnam day: a newer one replaces that day's earlier one, unless the earlier one has an order
+   * or a result; then the new one is dropped (`kept` lists those coins). A run without signals replaces nothing.
    */
   async submit(dto: DtAgentSignals, at = new Date()) {
     const now = at;
@@ -98,10 +99,13 @@ export class SignalsService {
     let replaced = 0;
     const fresh: DtSignalEntity[] = [];
     await this.db.transaction(async (m) => {
-      const today = await m.find(DtSignalEntity, {
-        select: { id: true, symbol: true, outcome: true },
-        where: { source: 'agent', symbol: In(rows.map((r) => r.symbol)), createdAt: Between(new Date(vnDayStart(now.getTime())), new Date(vnDayEnd(now.getTime()) - 1)) },
-      });
+      // a run without signals (nothing to buy today) only stores its overview
+      const today = rows.length
+        ? await m.find(DtSignalEntity, {
+            select: { id: true, symbol: true, outcome: true },
+            where: { source: 'agent', symbol: In(rows.map((r) => r.symbol)), createdAt: Between(new Date(vnDayStart(now.getTime())), new Date(vnDayEnd(now.getTime()) - 1)) },
+          })
+        : [];
       const ordered = new Set(
         today.length ? ((await m.query('SELECT signalId FROM dt_order WHERE signalId IN (?)', [today.map((t) => t.id)])) as { signalId: string }[]).map((o) => o.signalId) : [],
       );
@@ -123,6 +127,7 @@ export class SignalsService {
         status: 'done',
         paramsVersion: null,
         overview: dto.overview,
+        scan: dto.scan ?? null,
         btcDowntrend: null,
         model: dto.model,
         costUsd: null,
@@ -136,10 +141,14 @@ export class SignalsService {
     return { runId, signals: fresh.map(toSignal), replaced, kept };
   }
 
-  /** The agent's grade of a signal, and the candles up to its close; only once its validity is over. */
+  /**
+   * The agent's grade of a signal, and the candles up to its close. Only once its validity is over, unless the setup
+   * filled: a held one may hit its stop, target or trail while its fill window is still open.
+   */
   async result(id: string, dto: DtSignalResult, now = Date.now()): Promise<DtSignal> {
     const s = await this.detailEntity(id);
-    if (s.validTo.getTime() > now) throw new ConflictException(`This signal is valid until ${s.validTo.toISOString()}: grade it after that.`);
+    const over = dto.filledAt !== null && dto.outcome !== 'not_filled';
+    if (s.validTo.getTime() > now && !over) throw new ConflictException(`This signal is valid until ${s.validTo.toISOString()}: grade it after that.`);
     const chart = appendCandles(s.chart ?? [], dto.chart);
     await this.signals.update(
       { id },
@@ -154,6 +163,20 @@ export class SignalsService {
       },
     );
     return toSignal({ ...s, ...dto, filledAt: dto.filledAt ? new Date(dto.filledAt) : null, gradedAt: new Date(), chartCandles: chart.length });
+  }
+
+  /**
+   * The agent saw the setup's limit buy fill on paper: it is held from then on (the Signals tab shows it so), and its
+   * result comes later. The first fill reported stands; a graded setup takes none.
+   */
+  async fill(id: string, dto: DtSignalFill): Promise<DtSignal> {
+    const s = await this.detailEntity(id);
+    if (s.outcome !== null) throw new ConflictException('This signal already has its result.');
+    if (!s.filledAt) {
+      s.filledAt = new Date(dto.filledAt);
+      await this.signals.update({ id, outcome: IsNull() }, { filledAt: s.filledAt });
+    }
+    return toSignal(s);
   }
 
   /** A setup made by hand; its chart is the last two days of public 30m candles (left empty if Binance fails). */
@@ -194,11 +217,11 @@ export class SignalsService {
   }
 
   /**
-   * Newest first, keyset-paged (the chart and analysis are left out of the list), each with its latest order;
-   * ordering = only those with a limit buy waiting to fill.
+   * Newest first, keyset-paged (the chart is left out of the list, and of the analysis only a swing setup's plan is
+   * kept, as `swing`), each with its latest order; ordering = only those with a limit buy waiting to fill.
    */
   async list(q: DtSignalQuery): Promise<Page<DtSignal>> {
-    const qb = this.signals.createQueryBuilder('s').orderBy('s.id', 'DESC').take(q.limit + 1);
+    const qb = this.signals.createQueryBuilder('s').addSelect('s.analysis').orderBy('s.id', 'DESC').take(q.limit + 1);
     if (q.cursor) qb.andWhere('s.id < :cursor', { cursor: q.cursor });
     if (q.filter === 'ordering') qb.andWhere("s.id IN (SELECT o.signalId FROM dt_order o WHERE o.status = 'pending')");
     const rows = await qb.getMany();
@@ -237,10 +260,11 @@ export class SignalsService {
     return toSignalDetail(await this.detailEntity(id));
   }
 
-  /** The signal an order is placed for: it must exist and still be valid. */
+  /** The signal an order is placed for: it must exist, still be valid and have no result (a held setup may end early). */
   async forOrder(id: string, now = Date.now()): Promise<DtSignal> {
     const s = await this.signals.findOne({ where: { id } });
     if (!s) throw new NotFoundException('Signal not found.');
+    if (s.outcome !== null) throw new ConflictException('This setup has already ended.');
     if (s.validTo.getTime() <= now) throw new ConflictException('This signal has expired: make a new setup.');
     return toSignal(s);
   }

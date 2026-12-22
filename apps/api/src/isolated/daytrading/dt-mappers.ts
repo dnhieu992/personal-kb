@@ -1,4 +1,4 @@
-import type { DtAgentSignalRow, DtNote, DtOrder, DtRun, DtSignal, DtSignalDetail, DtSizeRow, DtWatchItem } from '@pkb/contracts';
+import { type DtAgentSignalRow, type DtNote, type DtOrder, type DtRun, type DtSignal, type DtSignalDetail, type DtSizeRow, type DtWatchItem, swingOf } from '@pkb/contracts';
 import type { DtNoteEntity } from './dt-note.entity';
 import type { DtOrderEntity } from './dt-order.entity';
 import type { DtRunEntity } from './dt-run.entity';
@@ -8,8 +8,9 @@ import type { DtWatchlistEntity } from './dt-watchlist.entity';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
-export const toRun = (r: DtRunEntity): DtRun => ({ id: r.id, date: r.date, overview: r.overview, model: r.model, createdAt: r.createdAt.toISOString() });
+export const toRun = (r: DtRunEntity): DtRun => ({ id: r.id, date: r.date, overview: r.overview, model: r.model, scan: r.scan ?? null, createdAt: r.createdAt.toISOString() });
 
+/** `swing` is read from the analysis, so it is null when the row was loaded without it (analysis is not selected by default). */
 export const toSignal = (s: DtSignalEntity): DtSignal => ({
   id: s.id,
   runId: s.runId,
@@ -31,6 +32,7 @@ export const toSignal = (s: DtSignalEntity): DtSignal => ({
   gradedAt: iso(s.gradedAt),
   createdAt: s.createdAt.toISOString(),
   chartCandles: s.chartCandles,
+  swing: swingOf(s.analysis),
   order: null,
 });
 

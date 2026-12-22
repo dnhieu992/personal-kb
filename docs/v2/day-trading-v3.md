@@ -99,3 +99,46 @@ kb bỏ: `dt_request` và nút "Ask agent", `GET context`, duyệt bài học, J
 - HTTP: token agent (kể cả quyền `trade`) đi qua mạng không mã hoá. Bạn chấp nhận tạm thời.
 - Tool đặt lệnh trong chat có thể bị nội dung web chèn lệnh: chỉ có trong chat (không có trong lượt phân tích), kb chặn theo khối lượng, và token phải có quyền `trade` mới đặt được.
 - Ngưỡng checklist chưa được kiểm chứng.
+
+## 9. Swing Trader (2026-12-22): thay cách tìm setup, giữ nguyên kiến trúc
+
+Agent bỏ day trading (mỗi coin một lệnh mỗi ngày, hiệu lực 24 giờ, checklist 5 điểm ở §2) vì 12 setup đầu được chấm cho
+−5,35R: stop chỉ cách entry 0,4–1,1% trong khi biên độ ngày là 4–6%, và bị ép ra lệnh cả khi thị trường giảm. Thay bằng
+luật swing cố định, đã backtest (thiết kế và số liệu: `studio-hq/docs/superpowers/specs/2026-12-22-swing-trader-design.md`).
+§1, §3–§8 không đổi: agent vẫn một chiều, không giữ dữ liệu, không tự đặt hay đóng lệnh.
+
+- **Luật (code của agent tính trên nến ngày, UTC):** BTC đóng cửa trên trung bình 50 ngày (cổng; dưới thì không mua mới) →
+  coin đóng cửa trên đỉnh 20 ngày trước → lệnh mua limit tại giá đóng cửa, chờ khớp tối đa 3 ngày → SL = 3 × ATR ngày dưới
+  entry, TP = 3R → thoát sớm khi một nến ngày đóng cửa dưới đáy 10 ngày trước. Tối đa 5 setup chạy cùng lúc.
+- **Claude chỉ đánh giá ứng viên**, không tự nghĩ giá: `take` → signal mức `medium`, `caution` → `risk`, `skip` →
+  `high_risk` (khối lượng mặc định 0). Mọi ứng viên đều được ghi để nhật ký cho thấy việc đánh giá có ích hay không.
+- **Ngày không có gì để mua** (cổng đóng, không có breakout, hết chỗ): agent vẫn gửi một lượt chạy chỉ có tổng quan.
+  Vì vậy `POST /agent/daytrading/signals` nhận `signals: []` (trước đây cần ít nhất 1).
+- **Signal swing** có `analysis.system = "swing-v1"`, `analysis.rules` (luật lúc tạo), `validHours` ≤ 72 (cửa sổ khớp lệnh).
+  Sau khi hết cửa sổ đó, signal nằm ở `to_grade` cho tới khi vị thế kết thúc (SL, TP, hoặc luật thoát = `expired`); agent
+  chấm trên nến 1 giờ mỗi giờ.
+- **Lệnh thật:** OCO của kb vẫn lo TP và SL. Luật thoát theo đáy 10 ngày thì kb không tự làm: tổng quan buổi sáng liệt kê
+  "CẦN ĐÓNG TAY" những lệnh còn mở mà luật đã thoát; bạn đóng trên trang, hoặc bảo agent đóng trong chat.
+- **Khối lượng:** phần giải thích của mỗi signal ghi khối lượng gợi ý theo % vốn (chạm SL lỗ khoảng 1% vốn). Setup khối
+  lượng theo mức rủi ro ở §5 vẫn chỉ là giá trị điền sẵn.
+
+### 9.1 Tab Signals đọc theo luật swing
+
+Trang không tính gì: mọi con số đến từ agent, kb chỉ lưu và hiển thị.
+
+- **Khung "Today"** (đầu tab Signals) dựng từ `dt_run.scan` (migration `1766500000000-DtRunScan`), là thứ agent gửi kèm
+  lượt chạy trong `POST /agent/daytrading/signals` (`scan`, tuỳ chọn, kiểu `DtRunScan`): cổng BTC (giá đóng cửa, trung bình,
+  khoảng cách %), các breakout của ngày (`sent` / `no_slot` / `running`), số setup đang chạy trên tối đa, mọi coin đã quét
+  kèm khoảng cách tới breakout, và các lệnh thật cần đóng tay. Tiêu đề là một trong bốn trạng thái (`swingDay`): đứng ngoài
+  (cổng đóng), không có setup, hết chỗ, có N setup. Dưới đó là dải "How it trades" (luật lấy từ `scan.rules`, không viết
+  cứng trên web) và ghi chú của agent. Lượt chạy không có `scan` (bản agent cũ) chỉ hiện ghi chú.
+- **Mỗi dòng signal** có `swing` (đọc từ `analysis` bằng `swingOf`; `null` với setup tay hoặc kiểu day trade cũ). Cột
+  Review hiện đánh giá của Claude (Take / Caution / Skip) thay cho mức rủi ro; Stop và Target kèm % so với giá mua; Size là
+  khối lượng gợi ý theo % vốn; "On paper" là trạng thái trên giấy (`signalStage`): Waiting to fill → Holding → Target hit /
+  Stopped out / Rule exit (`expired` của setup swing = thoát theo đáy N ngày) / Not filled.
+- **"Holding"** cần agent báo đã khớp: `PATCH /agent/daytrading/signals/:id/fill {filledAt}` (lần báo đầu được giữ; signal
+  đã có kết quả thì từ chối). Kết quả của setup **đã khớp** được nhận cả khi `validTo` chưa qua (chạm SL / TP sớm trong cửa
+  sổ khớp); `not_filled` vẫn chỉ nhận sau `validTo`. Signal đã có kết quả thì không đặt lệnh thật được nữa.
+- **Hộp chi tiết** (nút biểu đồ của dòng): vì sao luật chọn (cổng, breakout, khối lượng), kế hoạch từng bước với số của
+  chính setup đó (mua, stop = N × ATR ngày, target, thoát sớm), ghi chú của agent, rồi biểu đồ 30m. Với setup đang giữ, dòng
+  "Early exit" hiện mức đáy N ngày hôm nay, tính từ `dt_price_day` (`trailLevel`; chỉ hiện khi đủ N ngày liền nhau).

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtSignalResult } from '@pkb/contracts';
+import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
@@ -63,6 +63,13 @@ export class DaytradingAgentController {
   @AgentRoute('daytrading:write')
   result(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtSignalResult)) dto: DtSignalResult) {
     return this.signals.result(id, dto);
+  }
+
+  /** The setup's limit buy filled on paper (a swing setup is held for days before its result). */
+  @Patch('signals/:id/fill')
+  @AgentRoute('daytrading:write')
+  fill(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtSignalFill)) dto: DtSignalFill) {
+    return this.signals.fill(id, dto);
   }
 
   @Get('signals')
