@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
+  DtCandleQuery,
   DtCoinSizeInput,
   DtGlobalSizeInput,
   DtLimitBuy,
@@ -120,6 +121,12 @@ export class DaytradingController {
   @Get('price-days')
   priceDays(@Query(new ZodPipe(DtPriceDayQuery)) q: DtPriceDayQuery) {
     return this.market.priceDays(q);
+  }
+
+  /** A coin's chart: its last candles in one timeframe, the open one too. */
+  @Get('candles')
+  candles(@Query(new ZodPipe(DtCandleQuery)) q: DtCandleQuery) {
+    return this.market.candles(q);
   }
 
   @Get('prices')

@@ -2,6 +2,8 @@ import type {
   AgentScope,
   AgentToken,
   AgentTokenCreated,
+  DtCandle,
+  DtChartInterval,
   DtCoinStats,
   DtExchangeStatus,
   DtLimitBuy,
@@ -104,6 +106,9 @@ export const dtApi = {
   /** one coin's days (open, high, low, close, swing from the open), newest first */
   priceDays: (symbol: string, days: number) =>
     http.get<DtPriceDay[]>("/daytrading/price-days", { symbol, days }),
+  /** a coin's last 90 candles in one timeframe, oldest first, the last one still open */
+  candles: (symbol: string, interval: DtChartInterval) =>
+    http.get<DtCandle[]>("/daytrading/candles", { symbol, interval }),
   setup: () => http.get<DtSizeSetup>("/daytrading/setup"),
   putGlobal: (v: { row: DtSizeRow }) =>
     http.put<DtSizeSetup>("/daytrading/setup", v),
@@ -154,6 +159,8 @@ export const dtKeys = {
   coinStats: () => ["daytrading", "coin-stats"] as const,
   priceDays: (symbol: string, days: number) =>
     ["daytrading", "price-days", symbol, days] as const,
+  candles: (symbol: string, interval: DtChartInterval) =>
+    ["daytrading", "candles", symbol, interval] as const,
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
@@ -196,6 +203,14 @@ export const useDtPriceDays = (symbol: string, days: number) =>
   useQuery({
     queryKey: dtKeys.priceDays(symbol, days),
     queryFn: () => dtApi.priceDays(symbol, days),
+  });
+
+/** A coin's chart, followed live while it is open. */
+export const useDtCandles = (symbol: string, interval: DtChartInterval) =>
+  useQuery({
+    queryKey: dtKeys.candles(symbol, interval),
+    queryFn: () => dtApi.candles(symbol, interval),
+    refetchInterval: 10_000,
   });
 
 export const useDtSetup = () =>

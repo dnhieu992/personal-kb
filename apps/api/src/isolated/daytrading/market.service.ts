@@ -1,8 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtCoinStats, DtPriceDay, DtPriceDayQuery } from '@pkb/contracts';
+import { DT_CHART_CANDLES, type DtCandle, type DtCandleQuery, type DtCoinStats, type DtPriceDay, type DtPriceDayQuery } from '@pkb/contracts';
 import { MoreThanOrEqual, Not, Repository } from 'typeorm';
-import { BinanceClient } from './binance.client';
+import { BinanceBadRequest, BinanceClient } from './binance.client';
 import { DAY, dayOf, dayStart, firstMissing, longMoves, swing } from './domain/market';
 import { DtPriceDayEntity } from './dt-price-day.entity';
 import { DtSizeSetupEntity } from './dt-size-setup.entity';
@@ -57,6 +57,18 @@ export class MarketService {
     } catch (e) {
       this.logger.warn(`no stats for ${symbol}: ${msg(e)}`);
       return { symbol, change24h: null, change7d: null, change30d: null, change90d: null };
+    }
+  }
+
+  /** A coin's chart: its last candles in one timeframe, oldest first, the one still open too. */
+  async candles(q: DtCandleQuery): Promise<DtCandle[]> {
+    try {
+      const rows = await this.binance.klines(q.symbol, q.interval, { limit: DT_CHART_CANDLES, withOpen: true });
+      return rows.map((c) => [c.openTime, c.open, c.high, c.low, c.close, c.volume]);
+    } catch (e) {
+      if (e instanceof BinanceBadRequest) throw new NotFoundException(`Binance has no ${q.symbol} pair.`);
+      this.logger.warn(`no ${q.interval} candles for ${q.symbol}: ${msg(e)}`);
+      throw new ServiceUnavailableException('Binance did not answer, try again in a moment.');
     }
   }
 

@@ -160,8 +160,15 @@ lệnh), giá tăng mà P&L vẫn âm 0,45 USDT.
 
 ## 11. Xếp hạng sao cho coin (2026-12-22)
 
-Tab Setup có cột **Rating**: mỗi coin trong watchlist được bạn chấm 1–5 sao (`dt_watchlist.rating`, 0 = chưa chấm,
+Tab Setup có hàng sao ngay dưới tên coin: mỗi coin trong watchlist được bạn chấm 1–5 sao (`dt_watchlist.rating`, 0 = chưa chấm,
 migration `1766700000000-DtWatchlistRating`). Bấm sao thứ n để chấm n sao, bấm lại đúng sao đang sáng cuối cùng để xoá.
-Danh sách mở ra mặc định xếp từ nhiều sao xuống ít sao (cùng số sao thì A→Z); bấm tiêu đề cột để xếp theo cột khác.
+Danh sách mở ra mặc định xếp từ nhiều sao xuống ít sao (cùng số sao thì A→Z); bấm tiêu đề cột để xếp theo cột khác, bấm **Stars** cạnh Symbol để xếp lại theo sao.
 `PATCH /daytrading/watchlist/:symbol` nhận `enabled`, `rating` hoặc cả hai (`DtWatchSet`); bật/tắt phân tích không đổi
 số sao. Sao là đánh giá của bạn: agent đọc được qua watchlist (`rating`) nhưng luật swing chưa dùng tới.
+
+## 12. Chart của từng coin (2026-12-22)
+
+Nút biểu tượng nến cạnh tên coin ở tab Setup mở chart 90 cây nến gần nhất với khung D1 (mặc định), H4, H1, M30, M15; cây
+cuối là cây đang chạy, làm mới mỗi 10 giây mà không làm mất vị trí đang kéo/zoom. Dữ liệu: `GET /daytrading/candles?symbol&interval`
+(`DtCandleQuery`), đọc thẳng nến công khai của Binance, không lưu DB; cặp Binance không có → 404, Binance không trả lời → 503.
+Phần vẽ dùng chung với chart của tín hiệu nằm ở `candle-chart.tsx`.

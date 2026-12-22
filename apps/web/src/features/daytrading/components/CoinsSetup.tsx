@@ -34,13 +34,14 @@ import {
   toDraft,
   type Draft,
 } from "./setup-parts";
+import { CoinChartDialog } from "./CoinChartDialog";
 import { GlobalSizesDialog } from "./GlobalSizesDialog";
 import { PriceHistoryDialog } from "./PriceHistoryDialog";
 import { RISK } from "./SignalDialogs";
 
 /**
- * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with your stars for it (1 to
- * 5; the list opens with the most stars first), its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
+ * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with your stars under its name
+ * (1 to 5; the list opens with the most stars first), its candle chart, its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
  * history, the switch for the agent's morning analysis, a limit buy at the price now, and its order sizes. A coin
  * without its own sizes uses the global ones (Settings at the top).
  */
@@ -246,42 +247,51 @@ function CoinDialog({
   );
 }
 
-/** A column head that sorts by it: first click descending (biggest first; A→Z for the symbol), then flips. */
-function SortHead({
+/** Sorts by a key: first click descending (biggest first; A→Z for the symbol), then flips. */
+function SortButton({
   k,
   label,
   sort,
   onSort,
-  align = "right",
 }: {
   k: SortKey;
   label: string;
   sort: Sort;
   onSort: (s: Sort) => void;
-  align?: "left" | "right";
 }) {
   const on = sort.key === k;
   const first = k === "symbol" ? 1 : -1;
   return (
-    <th
-      className={align === "right" ? "text-right" : "text-left"}
-      aria-sort={on ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+    <button
+      type="button"
+      onClick={() =>
+        onSort({ key: k, dir: on ? (sort.dir === 1 ? -1 : 1) : first })
+      }
+      className={cx(
+        "inline-flex items-center gap-1 uppercase tracking-wider hover:text-fg",
+        on && "text-fg",
+      )}
     >
-      <button
-        type="button"
-        onClick={() =>
-          onSort({ key: k, dir: on ? (sort.dir === 1 ? -1 : 1) : first })
-        }
-        className={cx(
-          "inline-flex items-center gap-1 uppercase tracking-wider hover:text-fg",
-          on && "text-fg",
-        )}
-      >
-        {label}
-        <span aria-hidden className={cx("text-[9px]", !on && "opacity-30")}>
-          {on ? (sort.dir === 1 ? "▲" : "▼") : "▼"}
-        </span>
-      </button>
+      {label}
+      <span aria-hidden className={cx("text-[9px]", !on && "opacity-30")}>
+        {on ? (sort.dir === 1 ? "▲" : "▼") : "▼"}
+      </span>
+    </button>
+  );
+}
+
+const ariaSort = (sort: Sort, ...keys: SortKey[]) =>
+  !keys.includes(sort.key)
+    ? "none"
+    : sort.dir === 1
+      ? "ascending"
+      : "descending";
+
+/** A number column's head. */
+function SortHead(p: Parameters<typeof SortButton>[0]) {
+  return (
+    <th className="text-right" aria-sort={ariaSort(p.sort, p.k)}>
+      <SortButton {...p} />
     </th>
   );
 }
@@ -313,7 +323,7 @@ function Stars({
   const shown = hover ?? value;
   return (
     <span
-      className="inline-flex items-center"
+      className="-ml-0.5 mt-0.5 flex w-fit items-center"
       role="group"
       aria-label={`${label}: ${value} of ${DT_MAX_RATING} stars`}
       onMouseLeave={() => setHover(null)}
@@ -333,7 +343,11 @@ function Stars({
           onClick={() => onRate(value === n ? 0 : n)}
           className={cx(
             "rounded p-0.5 transition-colors disabled:opacity-50",
-            n <= shown ? "text-amber-400" : "text-fg-faint hover:text-fg-subtle",
+            n > shown
+              ? "text-fg-faint"
+              : n <= value
+                ? "text-amber-400"
+                : "text-amber-400/40", // only pointed at, not given yet
           )}
         >
           <svg
@@ -376,7 +390,7 @@ export function Coins() {
   // opens with the most stars first (A→Z among equals)
   const [sort, setSort] = useState<Sort>({ key: "rating", dir: -1 });
   const [open, setOpen] = useState<
-    | { kind: "sizes" | "buy" | "history"; symbol: string }
+    | { kind: "sizes" | "buy" | "history" | "chart"; symbol: string }
     | { kind: "cancel"; order: DtOrder }
     | { kind: "global" }
     | null
@@ -431,20 +445,25 @@ export function Coins() {
         <table className="w-full text-sm">
           <thead className="bg-subtle text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2">
-              <SortHead
-                k="symbol"
-                label="Symbol"
-                sort={sort}
-                onSort={setSort}
-                align="left"
-              />
-              <SortHead
-                k="rating"
-                label="Rating"
-                sort={sort}
-                onSort={setSort}
-                align="left"
-              />
+              <th
+                className="text-left"
+                aria-sort={ariaSort(sort, "symbol", "rating")}
+              >
+                <span className="flex items-center gap-3">
+                  <SortButton
+                    k="symbol"
+                    label="Symbol"
+                    sort={sort}
+                    onSort={setSort}
+                  />
+                  <SortButton
+                    k="rating"
+                    label="Stars"
+                    sort={sort}
+                    onSort={setSort}
+                  />
+                </span>
+              </th>
               <SortHead k="price" label="Price" sort={sort} onSort={setSort} />
               <SortHead
                 k="change24h"
@@ -478,7 +497,7 @@ export function Coins() {
             {rows.length === 0 && (
               <tr>
                 <td
-                  colSpan={9}
+                  colSpan={8}
                   className="px-3 py-4 text-center text-sm text-fg-muted"
                 >
                   No coins yet: add one below.
@@ -493,6 +512,17 @@ export function Coins() {
                 <td>
                   <span className="flex items-center gap-2">
                     <span className="font-semibold">{coin(r.symbol)}</span>
+                    <button
+                      type="button"
+                      aria-label={`${coin(r.symbol)} chart`}
+                      title={`${coin(r.symbol)} candle chart: D1, H4, H1, M30, M15`}
+                      onClick={() =>
+                        setOpen({ kind: "chart", symbol: r.symbol })
+                      }
+                      className="-mx-1 rounded p-1 text-fg-subtle hover:bg-muted hover:text-fg"
+                    >
+                      <Icon name="candles" className="h-4 w-4" />
+                    </button>
                     {r.own && (
                       <span
                         className="chip tone-blue"
@@ -515,9 +545,7 @@ export function Coins() {
                       </button>
                     ))}
                   </span>
-                </td>
-                <td>
-                  {r.watch ? (
+                  {r.watch && (
                     <Stars
                       value={r.watch.rating}
                       label={`Your rating of ${coin(r.symbol)}`}
@@ -526,13 +554,6 @@ export function Coins() {
                         set.mutate({ symbol: r.symbol, rating }, { onError })
                       }
                     />
-                  ) : (
-                    <span
-                      className="text-fg-subtle"
-                      title="Not on the list: switch Analyse on to rate it"
-                    >
-                      —
-                    </span>
                   )}
                 </td>
                 <td className="text-right tabular-nums">{formatPx(r.price)}</td>
@@ -644,6 +665,9 @@ export function Coins() {
           symbol={open.symbol}
           onClose={() => setOpen(null)}
         />
+      )}
+      {open?.kind === "chart" && (
+        <CoinChartDialog symbol={open.symbol} onClose={() => setOpen(null)} />
       )}
       {open?.kind === "global" && (
         <GlobalSizesDialog onClose={() => setOpen(null)} />

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtWatchSet, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtWatchSet, DtCandleQuery, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
 describe('day trading contracts', () => {
+  it("a coin's chart: one of its timeframes, D1 unless said", () => {
+    expect(DtCandleQuery.parse({ symbol: 'solusdt' })).toEqual({ symbol: 'SOLUSDT', interval: '1d' });
+    for (const interval of ['1d', '4h', '1h', '30m', '15m']) expect(DtCandleQuery.parse({ symbol: 'SOLUSDT', interval }).interval).toBe(interval);
+    expect(DtCandleQuery.safeParse({ symbol: 'SOLUSDT', interval: '1w' }).success).toBe(false);
+    expect(DtCandleQuery.safeParse({ interval: '1h' }).success).toBe(false);
+  });
+
   it('symbols are Binance spot USDT pairs, upper-cased', () => {
     expect(DtSymbol.parse(' ethusdt ')).toBe('ETHUSDT');
     expect(DtSymbol.safeParse('ETHBTC').success).toBe(false);

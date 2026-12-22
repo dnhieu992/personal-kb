@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DtAgentSignals } from '@pkb/contracts';
 import { ExchangeError as BinanceError, type ExListedOrder, type ExOrder, type ExOrderList, type OrderStatus } from '../../src/isolated/daytrading/exchange';
-import type { BinanceClient } from '../../src/isolated/daytrading/binance.client';
+import { BinanceBadRequest, type BinanceClient } from '../../src/isolated/daytrading/binance.client';
 import { DtExchangeSellEntity } from '../../src/isolated/daytrading/dt-exchange-sell.entity';
 import { DtNoteEntity } from '../../src/isolated/daytrading/dt-note.entity';
 import { DtOrderEntity } from '../../src/isolated/daytrading/dt-order.entity';
@@ -729,6 +729,23 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
       { symbol: 'ETHUSDT', change24h: 2.5, change7d: Number((((110 - 183) / 183) * 100).toFixed(4)), change30d: Number((((110 - 160) / 160) * 100).toFixed(4)), change90d: 10 },
       { symbol: 'SOLUSDT', change24h: 2.5, change7d: Number((((110 - 183) / 183) * 100).toFixed(4)), change30d: Number((((110 - 160) / 160) * 100).toFixed(4)), change90d: 10 },
     ]);
+  });
+
+  it("a coin's chart: its last 90 candles in the timeframe asked, the open one too; an unknown pair is a 404", async () => {
+    const asked: unknown[] = [];
+    const binance = {
+      klines: async (s: string, i: string, o: { limit: number; withOpen: boolean }) => {
+        asked.push([s, i, o]);
+        if (s === 'BADUSDT') throw new BinanceBadRequest('Invalid symbol.');
+        if (s === 'DOWNUSDT') throw new Error('Binance request failed');
+        return [{ openTime: T, open: 1, high: 3, low: 0.5, close: 2, volume: 9, quoteVolume: 18, closeTime: 2 * T - 1 }];
+      },
+    } as unknown as BinanceClient;
+    const m = new MarketService(db.ds.getRepository(DtPriceDayEntity), db.ds.getRepository(DtWatchlistEntity), db.ds.getRepository(DtSizeSetupEntity), binance);
+    expect(await m.candles({ symbol: 'ETHUSDT', interval: '4h' })).toEqual([[T, 1, 3, 0.5, 2, 9]]);
+    expect(asked).toEqual([['ETHUSDT', '4h', { limit: 90, withOpen: true }]]);
+    await expect(m.candles({ symbol: 'BADUSDT', interval: '1d' })).rejects.toMatchObject({ status: 404 });
+    await expect(m.candles({ symbol: 'DOWNUSDT', interval: '1d' })).rejects.toMatchObject({ status: 503 });
   });
 
   it('notebook: yours and lessons in order, edited and removed', async () => {

@@ -405,6 +405,14 @@ export const DtPriceDayQuery = z.object({
 });
 export type DtPriceDayQuery = z.infer<typeof DtPriceDayQuery>;
 
+/** A coin's chart (Setup): its timeframes, D1 to M15, and how many candles it shows. */
+export const DT_CHART_INTERVALS = ['1d', '4h', '1h', '30m', '15m'] as const;
+export type DtChartInterval = (typeof DT_CHART_INTERVALS)[number];
+export const DT_CHART_CANDLES = 90;
+/** GET candles: the coin's last DT_CHART_CANDLES candles as DtCandle[], oldest first, the last one still open. */
+export const DtCandleQuery = z.object({ symbol: DtSymbol, interval: z.enum(DT_CHART_INTERVALS).default('1d') });
+export type DtCandleQuery = z.infer<typeof DtCandleQuery>;
+
 // ---- size setup ----
 
 const usdt = z.number().min(0).max(1_000_000).finite();

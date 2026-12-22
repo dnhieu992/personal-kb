@@ -14,11 +14,11 @@ export interface BinanceDeps {
 }
 
 /** Thrown for a 400 from Binance (bad symbol etc.): not worth retrying. */
-class BinanceBadRequest extends Error {}
+export class BinanceBadRequest extends Error {}
 
 /**
  * Public Binance spot market data (no API key): klines, exchange info. Retries 429 / 5xx / network
- * errors twice with growing waits. Only closed candles are returned.
+ * errors twice with growing waits. Only closed candles are returned, unless the open one is asked for.
  */
 export class BinanceClient {
   private readonly fetchFn: typeof fetch;
@@ -51,8 +51,8 @@ export class BinanceClient {
     throw new Error(`Binance request failed for ${what} (${last})`);
   }
 
-  /** Closed klines, ascending. */
-  async klines(symbol: string, interval: Interval, opts: { limit?: number; startTime?: number; endTime?: number }): Promise<Candle[]> {
+  /** Closed klines, ascending; `withOpen` keeps the one still open too (a live chart). */
+  async klines(symbol: string, interval: Interval, opts: { limit?: number; startTime?: number; endTime?: number; withOpen?: boolean }): Promise<Candle[]> {
     const q = new URLSearchParams({ symbol, interval, limit: String(opts.limit ?? PAGE) });
     if (opts.startTime !== undefined) q.set('startTime', String(opts.startTime));
     if (opts.endTime !== undefined) q.set('endTime', String(opts.endTime));
@@ -69,7 +69,7 @@ export class BinanceClient {
         closeTime: Number(r[6]),
         quoteVolume: Number(r[7]),
       }))
-      .filter((c) => c.closeTime < now);
+      .filter((c) => opts.withOpen || c.closeTime < now);
   }
 
   /** The last `n` closed candles up to `endTime` (fits in one request for n ≤ 1000). */

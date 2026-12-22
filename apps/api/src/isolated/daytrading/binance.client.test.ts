@@ -26,6 +26,11 @@ describe('BinanceClient', () => {
     expect(cs[0]).toEqual({ openTime: NOW - 2 * H, open: 1.5, high: 2, low: 1, close: 1.8, volume: 10, quoteVolume: 18, closeTime: NOW - H - 1 });
   });
 
+  it('keeps the candle still open when asked (a live chart)', async () => {
+    const c = client([{ status: 200, body: [kline(NOW - H), kline(NOW)] }]);
+    expect((await c.klines('ETHUSDT', '1h', { limit: 2, withOpen: true })).map((x) => x.openTime)).toEqual([NOW - H, NOW]);
+  });
+
   it('retries 429 and 5xx with growing waits, then gives up naming the symbol', async () => {
     const waits: number[] = [];
     const calls: Call[] = [];

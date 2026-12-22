@@ -1,11 +1,6 @@
 import type { DtCandle } from "@pkb/contracts";
 import {
-  CandlestickSeries,
-  ColorType,
-  createChart,
   createSeriesMarkers,
-  CrosshairMode,
-  HistogramSeries,
   type AutoscaleInfo,
   type IChartApi,
   type IPrimitivePaneRenderer,
@@ -14,26 +9,30 @@ import {
   type ISeriesPrimitive,
   type ISeriesPrimitiveAxisView,
   type Logical,
-  type MouseEventParams,
   type SeriesAttachedParameter,
   type Time,
-  type UTCTimestamp,
 } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
 import { formatPx } from "../api";
+import {
+  ChartLegend,
+  createCandleChart,
+  DOWN,
+  legendOf,
+  toTime,
+  UP,
+  type Legend,
+  type Theme,
+} from "./candle-chart";
 
 /**
- * A 30m candle chart in TradingView's own style (their open-source Lightweight Charts), with the setup drawn like its
- * "long position" tool: a teal box from the entry up to the take profit, a red box down to the stop loss, from when
- * the signal was made to when it ended; scroll to pan, wheel to zoom. Times are Vietnam time.
+ * A 30m candle chart (see candle-chart) with the setup drawn like TradingView's "long position" tool: a teal box
+ * from the entry up to the take profit, a red box down to the stop loss, from when the signal was made to when it ended; scroll to pan, wheel to zoom. Times are Vietnam time.
  */
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
 const HALF_HOUR = 1_800_000;
-const TZ_OFFSET_S = 7 * 3600; // the chart has no time zones: shift epoch seconds so its UTC labels read as Vietnam time
-const UP = "#089981";
-const DOWN = "#f23645";
 
 export interface ChartSetup {
   entry: number;
@@ -46,28 +45,7 @@ export interface ChartSetup {
   exit?: { at: number; price: number } | null;
 }
 
-const toTime = (ms: number) =>
-  (Math.floor(ms / 1000) + TZ_OFFSET_S) as UTCTimestamp;
 const pct = (a: number, b: number) => `${(((b - a) / a) * 100).toFixed(2)}%`;
-
-interface Theme {
-  text: string;
-  grid: string;
-  border: string;
-  entry: string;
-}
-const LIGHT: Theme = {
-  text: "#131722",
-  grid: "#f0f3fa",
-  border: "#e0e3eb",
-  entry: "#787b86",
-};
-const DARK: Theme = {
-  text: "#d1d4dc",
-  grid: "#2a2e39",
-  border: "#2a2e39",
-  entry: "#868993",
-};
 
 /** TradingView's long position tool as a series primitive: the two boxes, the entry line, texts and axis labels. */
 class LongPosition implements ISeriesPrimitive<Time> {
@@ -183,19 +161,6 @@ class LongPosition implements ISeriesPrimitive<Time> {
   }
 }
 
-interface Legend {
-  o: number;
-  h: number;
-  l: number;
-  c: number;
-  v: number;
-}
-
-const VOL = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 2,
-});
-
 export function SignalChart({
   candles,
   setup,
@@ -216,85 +181,12 @@ export function SignalChart({
     const el = box.current;
     if (!el || !candles.length) return;
     const setup = setupRef.current;
-    const dark = document.documentElement.dataset.theme === "dark";
-    const theme = dark ? DARK : LIGHT;
     const rows = [...candles].sort((a, b) => a[0] - b[0]);
-    const last = rows[rows.length - 1];
-    const legendOf = (r: DtCandle): Legend => ({
-      o: r[1],
-      h: r[2],
-      l: r[3],
-      c: r[4],
-      v: r[5],
-    });
-    setLegend(legendOf(last));
+    const last = legendOf(rows[rows.length - 1]);
+    setLegend(last);
 
-    const chart = createChart(el, {
-      autoSize: true,
-      layout: {
-        background: { type: ColorType.Solid, color: "transparent" },
-        textColor: theme.text,
-        fontSize: 11,
-        fontFamily:
-          "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
-        attributionLogo: true,
-      },
-      grid: {
-        vertLines: { color: theme.grid },
-        horzLines: { color: theme.grid },
-      },
-      crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: {
-        borderColor: theme.border,
-        scaleMargins: { top: 0.08, bottom: 0.22 },
-      },
-      timeScale: {
-        borderColor: theme.border,
-        timeVisible: true,
-        secondsVisible: false,
-        barSpacing: 8,
-        rightOffset: 4,
-      },
-      localization: { priceFormatter: (p: number) => formatPx(p) },
-    });
-
-    const price = chart.addSeries(CandlestickSeries, {
-      upColor: UP,
-      downColor: DOWN,
-      borderVisible: false,
-      wickUpColor: UP,
-      wickDownColor: DOWN,
-      priceLineVisible: true,
-      lastValueVisible: true,
-    });
-    price.setData(
-      rows.map((r) => ({
-        time: toTime(r[0]),
-        open: r[1],
-        high: r[2],
-        low: r[3],
-        close: r[4],
-      })),
-    );
-
-    const volume = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: "volume" },
-      priceScaleId: "",
-      lastValueVisible: false,
-      priceLineVisible: false,
-    });
-    volume
-      .priceScale()
-      .applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    volume.setData(
-      rows.map((r) => ({
-        time: toTime(r[0]),
-        value: r[5],
-        color:
-          r[4] >= r[1] ? "rgba(8, 153, 129, 0.5)" : "rgba(242, 54, 69, 0.5)",
-      })),
-    );
-
+    const { chart, price, theme, setCandles, onHover } = createCandleChart(el);
+    setCandles(rows);
     price.attachPrimitive(
       new LongPosition(
         setup,
@@ -324,27 +216,8 @@ export function SignalChart({
       .timeScale()
       .setVisibleLogicalRange({ from: endIdx - visible, to: endIdx });
 
-    const onMove = (p: MouseEventParams<Time>) => {
-      const bar = p.seriesData.get(price) as
-        { open: number; high: number; low: number; close: number } | undefined;
-      const vol = p.seriesData.get(volume) as { value: number } | undefined;
-      setLegend(
-        bar
-          ? {
-              o: bar.open,
-              h: bar.high,
-              l: bar.low,
-              c: bar.close,
-              v: vol?.value ?? 0,
-            }
-          : legendOf(last),
-      );
-    };
-    chart.subscribeCrosshairMove(onMove);
-    return () => {
-      chart.unsubscribeCrosshairMove(onMove);
-      chart.remove();
-    };
+    onHover((l) => setLegend(l ?? last));
+    return () => chart.remove();
   }, [candles, key]);
 
   if (!candles.length)
@@ -354,35 +227,13 @@ export function SignalChart({
         none).
       </p>
     );
-  const tone =
-    legend && legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]";
   return (
     <div className="relative h-[420px] w-full overflow-hidden rounded-md border border-line sm:h-[480px]">
       <div ref={box} className="absolute inset-0" />
-      <div className="pointer-events-none absolute left-2 top-1.5 z-10 flex flex-wrap items-baseline gap-x-2 text-[11px] tabular-nums">
-        <span className="font-semibold">
-          {symbol ? `${symbol} · 30 · Binance` : "30m · Binance"}
-        </span>
-        {legend && (
-          <>
-            <span>
-              O<span className={tone}> {formatPx(legend.o)}</span>
-            </span>
-            <span>
-              H<span className={tone}> {formatPx(legend.h)}</span>
-            </span>
-            <span>
-              L<span className={tone}> {formatPx(legend.l)}</span>
-            </span>
-            <span>
-              C<span className={tone}> {formatPx(legend.c)}</span>
-            </span>
-            <span>
-              Vol<span className={tone}> {VOL.format(legend.v)}</span>
-            </span>
-          </>
-        )}
-      </div>
+      <ChartLegend
+        title={symbol ? `${symbol} · 30 · Binance` : "30m · Binance"}
+        legend={legend}
+      />
     </div>
   );
 }
