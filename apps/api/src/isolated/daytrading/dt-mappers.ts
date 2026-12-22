@@ -41,7 +41,7 @@ export const toSignalDetail = (s: DtSignalEntity): DtSignalDetail => ({ ...toSig
 
 export const toAgentSignal = (s: DtSignalEntity): DtAgentSignalRow => ({ ...toSignal(s), analysis: (s.analysis ?? {}) as Record<string, unknown> });
 
-export const toWatch = (w: DtWatchlistEntity): DtWatchItem => ({ symbol: w.symbol, enabled: w.enabled, addedAt: w.addedAt.toISOString() });
+export const toWatch = (w: DtWatchlistEntity): DtWatchItem => ({ symbol: w.symbol, enabled: w.enabled, rating: w.rating ?? 0, addedAt: w.addedAt.toISOString() });
 
 export const toNote = (n: DtNoteEntity): DtNote => ({
   id: n.id,

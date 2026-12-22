@@ -1,9 +1,10 @@
-import type {
-  DtCoinStats,
-  DtOrder,
-  DtSizeRow,
-  DtSizeSetup,
-  DtWatchItem,
+import {
+  DT_MAX_RATING,
+  type DtCoinStats,
+  type DtOrder,
+  type DtSizeRow,
+  type DtSizeSetup,
+  type DtWatchItem,
 } from "@pkb/contracts";
 import { useState } from "react";
 import { errorMessage } from "@/shared/http";
@@ -38,9 +39,10 @@ import { PriceHistoryDialog } from "./PriceHistoryDialog";
 import { RISK } from "./SignalDialogs";
 
 /**
- * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with its live price, its
- * 24h / 7d / 30d / 90d moves (sortable), its daily history, the switch for the agent's morning analysis, a limit buy at the price now, and its
- * order sizes. A coin without its own sizes uses the global ones (Settings at the top).
+ * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with your stars for it (1 to
+ * 5; the list opens with the most stars first), its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
+ * history, the switch for the agent's morning analysis, a limit buy at the price now, and its order sizes. A coin
+ * without its own sizes uses the global ones (Settings at the top).
  */
 
 interface Row {
@@ -53,7 +55,13 @@ interface Row {
 }
 
 type SortKey =
-  "symbol" | "price" | "change24h" | "change7d" | "change30d" | "change90d";
+  | "symbol"
+  | "rating"
+  | "price"
+  | "change24h"
+  | "change7d"
+  | "change30d"
+  | "change90d";
 type Sort = { key: SortKey; dir: 1 | -1 };
 
 const sizes = (r: DtSizeRow) =>
@@ -279,7 +287,71 @@ function SortHead({
 }
 
 const value = (r: Row, k: SortKey): string | number | null =>
-  k === "symbol" ? r.symbol : k === "price" ? r.price : (r.stats?.[k] ?? null);
+  k === "symbol"
+    ? r.symbol
+    : k === "rating"
+      ? (r.watch?.rating ?? null)
+      : k === "price"
+        ? r.price
+        : (r.stats?.[k] ?? null);
+
+const STAR = "m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z";
+
+/** Your stars for a coin: click the n-th to give n; click the last one lit again to clear them. */
+function Stars({
+  value,
+  onRate,
+  label,
+  disabled,
+}: {
+  value: number;
+  onRate: (n: number) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const shown = hover ?? value;
+  return (
+    <span
+      className="inline-flex items-center"
+      role="group"
+      aria-label={`${label}: ${value} of ${DT_MAX_RATING} stars`}
+      onMouseLeave={() => setHover(null)}
+    >
+      {Array.from({ length: DT_MAX_RATING }, (_, i) => i + 1).map((n) => (
+        <button
+          key={n}
+          type="button"
+          disabled={disabled}
+          aria-label={
+            value === n ? `Clear the stars` : `${n} star${n > 1 ? "s" : ""}`
+          }
+          aria-pressed={n <= value}
+          title={value === n ? "Click again to clear" : `${n} of ${DT_MAX_RATING}`}
+          onMouseEnter={() => setHover(n)}
+          onFocus={() => setHover(null)}
+          onClick={() => onRate(value === n ? 0 : n)}
+          className={cx(
+            "rounded p-0.5 transition-colors disabled:opacity-50",
+            n <= shown ? "text-amber-400" : "text-fg-faint hover:text-fg-subtle",
+          )}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="h-4 w-4"
+            fill={n <= shown ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth={1.75}
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <path d={STAR} />
+          </svg>
+        </button>
+      ))}
+    </span>
+  );
+}
 
 /** Sorted by the column; rows without a value go last either way. */
 function sorted(rows: Row[], s: Sort): Row[] {
@@ -301,7 +373,8 @@ export function Coins() {
   const add = useDtMutation(dtApi.watchAdd);
   const set = useDtMutation(dtApi.watchSet);
   const [sym, setSym] = useState("");
-  const [sort, setSort] = useState<Sort>({ key: "symbol", dir: 1 });
+  // opens with the most stars first (A→Z among equals)
+  const [sort, setSort] = useState<Sort>({ key: "rating", dir: -1 });
   const [open, setOpen] = useState<
     | { kind: "sizes" | "buy" | "history"; symbol: string }
     | { kind: "cancel"; order: DtOrder }
@@ -342,7 +415,7 @@ export function Coins() {
   return (
     <Section
       title="Coins"
-      hint="The coins the Day Trader agent may analyse every morning (switched on), with their prices and moves. Buy limit places a limit buy at the price you pick; Settings sets a coin's own order sizes."
+      hint="The coins the Swing Trader agent scans every morning (switched on), with your stars, their prices and moves; the list opens with the most stars first. Buy limit places a limit buy at the price you pick; Settings sets a coin's own order sizes."
       action={
         <Button
           size="sm"
@@ -361,6 +434,13 @@ export function Coins() {
               <SortHead
                 k="symbol"
                 label="Symbol"
+                sort={sort}
+                onSort={setSort}
+                align="left"
+              />
+              <SortHead
+                k="rating"
+                label="Rating"
                 sort={sort}
                 onSort={setSort}
                 align="left"
@@ -398,7 +478,7 @@ export function Coins() {
             {rows.length === 0 && (
               <tr>
                 <td
-                  colSpan={8}
+                  colSpan={9}
                   className="px-3 py-4 text-center text-sm text-fg-muted"
                 >
                   No coins yet: add one below.
@@ -435,6 +515,25 @@ export function Coins() {
                       </button>
                     ))}
                   </span>
+                </td>
+                <td>
+                  {r.watch ? (
+                    <Stars
+                      value={r.watch.rating}
+                      label={`Your rating of ${coin(r.symbol)}`}
+                      disabled={set.isPending}
+                      onRate={(rating) =>
+                        set.mutate({ symbol: r.symbol, rating }, { onError })
+                      }
+                    />
+                  ) : (
+                    <span
+                      className="text-fg-subtle"
+                      title="Not on the list: switch Analyse on to rate it"
+                    >
+                      —
+                    </span>
+                  )}
                 </td>
                 <td className="text-right tabular-nums">{formatPx(r.price)}</td>
                 <td className="text-right tabular-nums">

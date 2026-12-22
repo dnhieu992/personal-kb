@@ -423,7 +423,12 @@ export type DtCoinSizeInput = z.infer<typeof DtCoinSizeInput>;
 
 export const DtWatchAdd = z.object({ symbol: DtSymbol });
 export type DtWatchAdd = z.infer<typeof DtWatchAdd>;
-export const DtWatchSet = z.object({ enabled: z.boolean() });
+/** A coin's stars: yours, 1 to 5; 0 = not rated. The Setup tab lists the coins by them, most stars first. */
+export const DT_MAX_RATING = 5;
+/** PATCH watchlist/:symbol: switch the coin's analysis on or off, rate it, or both. */
+export const DtWatchSet = z
+  .object({ enabled: z.boolean().optional(), rating: z.number().int().min(0).max(DT_MAX_RATING).optional() })
+  .refine((v) => v.enabled !== undefined || v.rating !== undefined, { message: 'Give enabled, rating or both', path: ['enabled'] });
 export type DtWatchSet = z.infer<typeof DtWatchSet>;
 
 /** you = written on the page · lesson = written by the agent from its graded signals */
@@ -511,6 +516,8 @@ export interface DtWatchItem {
   symbol: string;
   /** analysed every morning */
   enabled: boolean;
+  /** your stars, 1 to 5; 0 = not rated */
+  rating: number;
   addedAt: string;
 }
 

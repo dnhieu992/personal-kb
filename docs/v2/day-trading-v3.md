@@ -157,3 +157,11 @@ lệnh), giá tăng mà P&L vẫn âm 0,45 USDT.
   đóng khớp nhau.
 - Lệnh cũ có `dustQty` null: lệnh đã đóng giữ nguyên lãi lỗ; lệnh đang mở được lần đồng bộ kế tiếp điền lại (đọc phí của
   lệnh mua trên sàn).
+
+## 11. Xếp hạng sao cho coin (2026-12-22)
+
+Tab Setup có cột **Rating**: mỗi coin trong watchlist được bạn chấm 1–5 sao (`dt_watchlist.rating`, 0 = chưa chấm,
+migration `1766700000000-DtWatchlistRating`). Bấm sao thứ n để chấm n sao, bấm lại đúng sao đang sáng cuối cùng để xoá.
+Danh sách mở ra mặc định xếp từ nhiều sao xuống ít sao (cùng số sao thì A→Z); bấm tiêu đề cột để xếp theo cột khác.
+`PATCH /daytrading/watchlist/:symbol` nhận `enabled`, `rating` hoặc cả hai (`DtWatchSet`); bật/tắt phân tích không đổi
+số sao. Sao là đánh giá của bạn: agent đọc được qua watchlist (`rating`) nhưng luật swing chưa dùng tới.

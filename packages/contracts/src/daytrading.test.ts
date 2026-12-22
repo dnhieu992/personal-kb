@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
+import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtWatchSet, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -51,6 +51,12 @@ describe('day trading contracts', () => {
   it('watchlist symbols are normalised like every symbol', () => {
     expect(DtWatchAdd.parse({ symbol: ' ethusdt ' }).symbol).toBe('ETHUSDT');
     expect(DtWatchAdd.safeParse({ symbol: 'ETH' }).success).toBe(false);
+    // a coin of the list is switched on or off, or rated 0 (not rated) to 5 stars
+    expect(DtWatchSet.parse({ enabled: false })).toEqual({ enabled: false });
+    expect(DtWatchSet.parse({ rating: 5 })).toEqual({ rating: 5 });
+    expect(DtWatchSet.safeParse({ rating: 6 }).success).toBe(false);
+    expect(DtWatchSet.safeParse({ rating: 2.5 }).success).toBe(false);
+    expect(DtWatchSet.safeParse({}).success).toBe(false);
   });
 
   it('a note needs text; evidence defaults to empty', () => {

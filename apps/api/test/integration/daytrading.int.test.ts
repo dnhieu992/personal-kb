@@ -680,7 +680,12 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     const w = new WatchlistService(db.ds.getRepository(DtWatchlistEntity));
     await w.add('LINKUSDT');
     await w.add('ETHUSDT');
-    expect((await w.setEnabled('ETHUSDT', false)).map((x) => [x.symbol, x.enabled])).toEqual([['ETHUSDT', false], ['LINKUSDT', true]]);
+    expect((await w.set('ETHUSDT', { enabled: false })).map((x) => [x.symbol, x.enabled, x.rating])).toEqual([['ETHUSDT', false, 0], ['LINKUSDT', true, 0]]);
+    // stars: yours, 0 (not rated) to 5; switching a coin on or off keeps them
+    expect((await w.set('LINKUSDT', { rating: 4 })).map((x) => [x.symbol, x.enabled, x.rating])).toEqual([['ETHUSDT', false, 0], ['LINKUSDT', true, 4]]);
+    expect((await w.set('LINKUSDT', { enabled: false })).find((x) => x.symbol === 'LINKUSDT')).toMatchObject({ enabled: false, rating: 4 });
+    expect((await w.add('LINKUSDT')).find((x) => x.symbol === 'LINKUSDT')).toMatchObject({ enabled: true, rating: 4 });
+    await expect(w.set('SOLUSDT', { rating: 3 })).rejects.toThrow(/not on the watchlist/);
     expect((await w.add('ETHUSDT')).find((x) => x.symbol === 'ETHUSDT')?.enabled).toBe(true);
     expect((await w.remove('LINKUSDT')).map((x) => x.symbol)).toEqual(['ETHUSDT']);
     await expect(w.remove('LINKUSDT')).rejects.toThrow(/not on the watchlist/);

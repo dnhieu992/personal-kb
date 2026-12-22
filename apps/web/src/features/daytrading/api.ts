@@ -114,10 +114,15 @@ export const dtApi = {
   watchlist: () => http.get<DtWatchItem[]>("/daytrading/watchlist"),
   watchAdd: (symbol: string) =>
     http.post<DtWatchItem[]>("/daytrading/watchlist", { symbol }),
-  watchSet: (v: { symbol: string; enabled: boolean }) =>
-    http.patch<DtWatchItem[]>(`/daytrading/watchlist/${v.symbol}`, {
-      enabled: v.enabled,
-    }),
+  /** switch a coin's analysis on or off, or rate it (0 to 5 stars) */
+  watchSet: ({
+    symbol,
+    ...body
+  }: {
+    symbol: string;
+    enabled?: boolean;
+    rating?: number;
+  }) => http.patch<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`, body),
   watchRemove: (symbol: string) =>
     http.del<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`),
   notes: () => http.get<DtNote[]>("/daytrading/notes"),

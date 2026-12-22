@@ -168,7 +168,7 @@ export class DaytradingController {
 
   @Patch('watchlist/:symbol')
   watchSet(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string, @Body(new ZodPipe(DtWatchSet)) dto: DtWatchSet) {
-    return this.watchlist.setEnabled(symbol, dto.enabled);
+    return this.watchlist.set(symbol, dto);
   }
 
   @Delete('watchlist/:symbol')
