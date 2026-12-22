@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSale, buyPlan, checkSize, defaultSizeFor, exitPlan, floorToStep, planExits, fmt, netRR, realisedPnl, roundToTick, sellableQty } from './orders';
+import { addSale, buyPlan, checkSize, defaultSizeFor, exitPlan, floorToStep, planExits, fmt, netRR, realisedPnl, roundToTick, sellableQty, dustQty, tradedCost } from './orders';
 
 const row = (safe: number, medium: number, risk: number, high_risk: number) => ({ safe, medium, risk, high_risk });
 const setup = { global: { row: row(100, 60, 30, 0), maxOpenUsdt: 300 }, coins: [{ symbol: 'ETHUSDT', row: row(150, 100, 50, 10) }] };
@@ -49,6 +49,24 @@ describe('order math', () => {
     expect(sellableQty(0.0648, 0, 0.05, 0.0001)).toBe(0.05);
   });
 
+  it('dust is what a buy left that is too few to sell: under one step, after a fee in the coin; a bigger gap is not dust', () => {
+    // 0.067 BNB bought, 0.000067 fee in BNB, lot step 0.001: 0.066 goes on sale, 0.000933 stays in the wallet
+    expect(dustQty(0.067, 0.000067, 0.066, 0.001)).toBeCloseTo(0.000933, 12);
+    expect(dustQty(0.0648, 0.0000648, 0.0647, 0.0001)).toBeCloseTo(0.0000352, 12);
+    expect(dustQty(0.2, 0.0002, 0.1998, 0.0001)).toBe(0);
+    // coins missing from the wallet (sold or moved elsewhere) are not dust
+    expect(dustQty(0.0648, 0, 0.05, 0.0001)).toBe(0);
+    expect(dustQty(0.066, 0, 0.067, 0.001)).toBe(0);
+  });
+
+  it('the cost of the coins a position can sell leaves out the share of its dust', () => {
+    const bnb = { buyQuote: 29.87999, filledQty: 0.067, sellQty: 0.066, dustQty: 0.000933 };
+    expect(tradedCost(bnb)).toBeCloseTo((29.87999 * 0.066) / 0.066933, 10);
+    expect(tradedCost({ ...bnb, dustQty: null })).toBe(29.87999);
+    expect(tradedCost({ ...bnb, dustQty: 0 })).toBe(29.87999);
+    expect(tradedCost({ buyQuote: 20, filledQty: 0.2, sellQty: null })).toBe(20);
+  });
+
   it('profit is sale minus cost of the sold coins minus USDT fees; net R:R includes fees', () => {
     expect(realisedPnl({ buyQuote: 100, buyQty: 1, soldQty: 1, sellQuote: 104, quoteFees: 0.2 })).toBe(3.8);
     expect(realisedPnl({ buyQuote: 100, buyQty: 1, soldQty: 0.5, sellQuote: 49, quoteFees: 0 })).toBe(-1);
@@ -84,6 +102,27 @@ describe('addSale', () => {
     const r = addSale(pos, { qty: 0.1, quote: 11, fee: 0 }, f, true);
     expect(r.done).toBe(true);
     expect(r.pnlUsdt).toBeCloseTo(11 - 10.01001, 5);
+  });
+});
+
+describe('addSale with dust', () => {
+  // 0.067 BNB for 29.87999 USDT, the fee taken in BNB; the exit can sell 0.066, and 0.000933 BNB stays in the wallet
+  const bnb = { buyQuote: 29.87999, buyQuoteFee: 0, filledQty: 0.067, sellQty: 0.066, dustQty: 0.000933, soldQty: null, sellQuote: null, sellQuoteFee: null };
+  const f = { stepSize: 0.001, minQty: 0.001 };
+
+  it('the profit counts the cost of the coins sold: the dust still in the wallet is no loss, the coin fee still is', () => {
+    const r = addSale(bnb, { qty: 0.066, quote: 0.066 * 455.52, fee: 0.03006 }, f, true);
+    const cost = (29.87999 * 0.066) / 0.066933;
+    expect(r.pnlUsdt).toBeCloseTo(0.066 * 455.52 - cost - 0.03006, 8);
+    expect(r.pnlUsdt).toBeGreaterThan(0.5);
+    // sold where it was bought: the loss is the two fees (the buy's in the coin), not the dust
+    const flat = addSale(bnb, { qty: 0.066, quote: 0.066 * 445.97, fee: 0.02943 }, f, true);
+    expect(flat.pnlUsdt).toBeCloseTo(-0.02943 - 0.000067 * 445.97, 2);
+  });
+
+  it('a row from before dust was recorded keeps the old count (the whole buy cost)', () => {
+    const r = addSale({ ...bnb, dustQty: null }, { qty: 0.066, quote: 0.066 * 455.52, fee: 0.03006 }, f, true);
+    expect(r.pnlUsdt).toBeCloseTo(0.066 * 455.52 - 29.87999 - 0.03006, 8);
   });
 });
 

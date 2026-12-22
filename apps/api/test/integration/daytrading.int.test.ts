@@ -369,6 +369,37 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     expect((await orders.summary({ from: new Date(Date.now() + 60_000).toISOString() })).closed).toBe(0);
   });
 
+  it('coins too few to sell (dust) stay out of the profit, held and closed; an open position from before is filled in by the sync', async () => {
+    const repo = db.ds.getRepository(DtOrderEntity);
+    const { signals: [s] } = await signals.submit(agentSignals());
+    const o = await orders.place({ signalId: s.id, sizeUsdt: 51 });
+    ex.fill('1');
+    await orders.sync();
+    // 0.51 bought, 0.00051 fee in the coin: 0.5094 goes on sale (step 0.0001), 0.00009 stays in the wallet
+    let row = await repo.findOneByOrFail({ id: o.id });
+    expect(row).toMatchObject({ status: 'open', filledQty: 0.51, sellQty: 0.5094 });
+    expect(row.dustQty).toBeCloseTo(0.00009, 10);
+    const cost = (51 * 0.5094) / 0.50949;
+    const held = async () => (await orders.list({ limit: 20, status: 'open' })).items[0];
+    expect(await held()).toMatchObject({ heldQty: 0.5094, dustQty: expect.closeTo(0.00009, 10), costLeftUsdt: expect.closeTo(cost, 6) });
+    expect((await orders.summary({})).open[0].costLeftUsdt).toBeCloseTo(cost, 6);
+
+    // a position bought before dust was recorded counts the whole buy, until the next sync works its dust out
+    await db.ds.query('UPDATE dt_order SET dustQty = NULL');
+    expect((await held()).costLeftUsdt).toBe(51);
+    await orders.sync();
+    expect((await held()).costLeftUsdt).toBeCloseTo(cost, 6);
+
+    row = await repo.findOneByOrFail({ id: o.id });
+    ex.hit(row.ocoListId!, 'tp');
+    await orders.sync();
+    row = await repo.findOneByOrFail({ id: o.id });
+    expect(row).toMatchObject({ status: 'closed', closeReason: 'tp', soldQty: 0.5094 });
+    // the sale, less the cost of the coins sold (the coin fee is in it, the dust is not), less the sell fee
+    expect(row.pnlUsdt).toBeCloseTo(0.5094 * 104 * 0.999 - cost, 6);
+    expect(row.pnlUsdt!).toBeGreaterThan(0.5094 * 104 * 0.999 - 51);
+  });
+
   it('limit buys from Setup: no signal, sized like the rest, listed as waiting, held without TP / SL once filled', async () => {
     // high risk has no default (0): a size must be given, and then any goes
     await expect(orders.limitBuy({ symbol: 'ETHUSDT', price: 95, risk: 'high_risk' })).rejects.toThrow(/no default size for high_risk/);

@@ -65,11 +65,20 @@ function PriceCell({ o, last }: { o: DtOrder; last: number | undefined }) {
   );
 }
 
+/** Coins of the buy too few to sell: they stay in the wallet and are left out of the P&L. */
+const dustNote = (o: DtOrder) =>
+  o.dustQty
+    ? `${formatPx(o.dustQty)} ${coin(o.symbol)} of the buy is too little to sell: it stays in your wallet and is left out of this figure`
+    : undefined;
+
 /** P&L: realised once closed; while held, unrealised at the live price (fees in, the sale's estimated). */
 function PnlCell({ o, last }: { o: DtOrder; last: number | undefined }) {
   if (o.status === "closed")
     return (
-      <span className={cx("whitespace-nowrap", tone(o.pnlUsdt))}>
+      <span
+        className={cx("whitespace-nowrap", tone(o.pnlUsdt))}
+        title={dustNote(o)}
+      >
         {pnl(o.pnlUsdt)}
       </span>
     );
@@ -78,7 +87,7 @@ function PnlCell({ o, last }: { o: DtOrder; last: number | undefined }) {
   return (
     <span
       className="inline-flex flex-col items-end"
-      title={`If the ${formatPx(o.heldQty)} ${coin(o.symbol)} held sold at ${formatPx(last ?? null)} now, after fees (the sale's estimated at ${DT_FEE_PCT}%)`}
+      title={`If the ${formatPx(o.heldQty)} ${coin(o.symbol)} held sold at ${formatPx(last ?? null)} now, after fees (the sale's estimated at ${DT_FEE_PCT}%)${dustNote(o) ? `. ${dustNote(o)}` : ""}`}
     >
       <span className={cx("whitespace-nowrap", tone(u))}>{pnl(u)}</span>
       <span className="text-2xs text-fg-subtle">unrealised</span>

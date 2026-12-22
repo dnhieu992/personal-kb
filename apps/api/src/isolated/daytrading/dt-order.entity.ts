@@ -34,6 +34,11 @@ export class DtOrderEntity {
   @Column({ type: 'datetime', precision: 3, nullable: true }) filledAt: Date | null;
   /** coins the OCO sells (bought, less a fee charged in the coin) */
   @Column({ ...num, nullable: true }) sellQty: number | null;
+  /**
+   * coins bought that are too few to sell (under one lot step after the fee in the coin): they stay in the wallet and
+   * are left out of the profit; null on rows from before this was recorded (then the whole buy cost counts)
+   */
+  @Column({ ...num, nullable: true }) dustQty: number | null;
   /** coins sold so far, the USDT they brought and the sale fees paid in USDT (added up over partial sales) */
   @Column({ ...num, nullable: true }) soldQty: number | null;
   @Column({ ...num, nullable: true }) sellQuote: number | null;

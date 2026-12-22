@@ -7,7 +7,7 @@ import { ExchangeError, type ExListedOrder, type ExOrder, isStopLeg, isUnknownOr
 import { allocateSale, buyShape, classify, isWorking } from './domain/exchange-sync';
 import { groupRuns } from './domain/positions';
 import { summarise } from './domain/report';
-import { addSale, buyPlan, checkSize, defaultSizeFor, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
+import { addSale, buyPlan, checkSize, defaultSizeFor, dustQty, type ExitPlan, type Filters, floorToStep, planExits, sellableQty } from './domain/orders';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { held as heldOf, toOrder } from './dt-mappers';
 import { DtOrderEntity } from './dt-order.entity';
@@ -247,6 +247,7 @@ export class OrdersService {
         buyQuoteFee: null,
         filledAt: null,
         sellQty: null,
+        dustQty: null,
         soldQty: null,
         sellQuote: null,
         sellQuoteFee: null,
@@ -413,6 +414,7 @@ export class OrdersService {
   }
 
   private async syncOpen(ex: TradeExchange, o: DtOrderEntity) {
+    if (o.dustQty === null) await this.recordDust(ex, o).catch((e: Error) => this.logger.warn(`dust of ${o.symbol} ${o.id} not worked out: ${e.message}`));
     // protect() leaves alone a position without TP/SL (one from the exchange until they are set)
     if (o.ocoListId === null && o.exitOrderId === null) return this.protect(ex, o);
     if (o.exitOrderId !== null) {
@@ -455,6 +457,7 @@ export class OrdersService {
     const fees = await ex.fees(o.symbol, buy.orderId);
     const free = (await ex.balances())[base(o.symbol)]?.free ?? 0;
     const f = await this.filters(o.symbol);
+    const sellQty = sellableQty(buy.executedQty, fees.base, free, f.stepSize);
     Object.assign(o, {
       status: 'open',
       filledQty: buy.executedQty,
@@ -462,7 +465,8 @@ export class OrdersService {
       buyQuoteFee: fees.quote,
       filledPrice: Number((buy.quoteQty / buy.executedQty).toPrecision(12)),
       filledAt: new Date(buy.updateTime || Date.now()),
-      sellQty: sellableQty(buy.executedQty, fees.base, free, f.stepSize),
+      sellQty,
+      dustQty: dustQty(buy.executedQty, fees.base, sellQty, f.stepSize),
       error: null,
     });
     // a market buy (placed by hand) has no price until it fills
@@ -477,8 +481,24 @@ export class OrdersService {
       filledPrice: o.filledPrice,
       filledAt: o.filledAt,
       sellQty: o.sellQty,
+      dustQty: o.dustQty,
       error: null,
     });
+  }
+
+  /**
+   * A position bought before dust was recorded: works it out from the buy's fees, once (0 when the buy order cannot
+   * be read any more), so its profit stops counting the dust in the wallet as a loss.
+   */
+  private async recordDust(ex: TradeExchange, o: DtOrderEntity) {
+    let dust = 0;
+    if (o.exchangeOrderId && o.filledQty !== null && o.sellQty !== null) {
+      const fees = await ex.fees(o.symbol, o.exchangeOrderId);
+      dust = dustQty(o.filledQty, fees.base, o.sellQty, (await this.filters(o.symbol)).stepSize);
+    }
+    o.dustQty = dust;
+    await this.orders.update({ id: o.id }, { dustQty: dust });
+    if (dust > 0) this.logger.log(`${o.symbol} ${o.id}: ${dust} too few to sell, left out of its profit`);
   }
 
   /** Puts the row's TP / SL on the exchange for the coins held; one that cannot go on is flagged for a manual close. */
@@ -654,6 +674,7 @@ export class OrdersService {
       buyQuoteFee: null,
       filledAt: null,
       sellQty: null,
+      dustQty: null,
       soldQty: null,
       sellQuote: null,
       sellQuoteFee: null,

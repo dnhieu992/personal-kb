@@ -362,8 +362,8 @@ export type DtPrices = Record<string, number>;
 
 /**
  * Profit of an open position if what is still held sold at `price` now: held coins at that price less an estimated
- * sale fee (DT_FEE_PCT), less what the position still has to earn back (buy cost and fees, less what partial sales
- * brought). null when nothing is held.
+ * sale fee (DT_FEE_PCT), less what the position still has to earn back (the buy cost of the coins it can sell and fees,
+ * less what partial sales brought; dust left in the wallet is out of it). null when nothing is held.
  */
 export function unrealisedPnl(o: { heldQty: number | null; costLeftUsdt: number | null }, price: number): number | null {
   if (o.heldQty == null || o.costLeftUsdt == null || !(price > 0)) return null;
@@ -546,9 +546,14 @@ export interface DtOrder {
   filledAt: string | null;
   /** coins sold so far (a position synced from the exchange may be sold in parts there) */
   soldQty: number | null;
+  /**
+   * coins bought that are too few to sell (under one lot step once the fee in the coin is taken): they stay in the
+   * wallet and are left out of the profit; null on orders from before this was recorded
+   */
+  dustQty: number | null;
   /** coins still held, while open (bought less fees in the coin, less what was sold); null otherwise */
   heldQty: number | null;
-  /** USDT the open position still has to earn back: buy cost and fees less what sales brought; null unless open */
+  /** USDT the open position still has to earn back: the buy cost of the coins it can sell and fees, less what sales brought; null unless open */
   costLeftUsdt: number | null;
   /** average sale price */
   exitPrice: number | null;

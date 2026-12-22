@@ -1,4 +1,5 @@
 import { type DtAgentSignalRow, type DtNote, type DtOrder, type DtRun, type DtSignal, type DtSignalDetail, type DtSizeRow, type DtWatchItem, swingOf } from '@pkb/contracts';
+import { tradedCost } from './domain/orders';
 import type { DtNoteEntity } from './dt-note.entity';
 import type { DtOrderEntity } from './dt-order.entity';
 import type { DtRunEntity } from './dt-run.entity';
@@ -51,13 +52,16 @@ export const toNote = (n: DtNoteEntity): DtNote => ({
   updatedAt: n.updatedAt.toISOString(),
 });
 
-/** What an open position still holds and has to earn back (the web prices it live for its unrealised P&L). */
+/**
+ * What an open position still holds and has to earn back (the web prices it live for its unrealised P&L): the cost of
+ * the coins it can sell, so dust left in the wallet is no loss, exactly as in the profit once it is closed.
+ */
 export const held = (o: DtOrderEntity): Pick<DtOrder, 'heldQty' | 'costLeftUsdt'> =>
   o.status !== 'open'
     ? { heldQty: null, costLeftUsdt: null }
     : {
         heldQty: Math.max(0, Number(((o.sellQty ?? o.filledQty ?? 0) - (o.soldQty ?? 0)).toPrecision(12))),
-        costLeftUsdt: Number(((o.buyQuote ?? 0) + (o.buyQuoteFee ?? 0) - ((o.sellQuote ?? 0) - (o.sellQuoteFee ?? 0))).toFixed(8)),
+        costLeftUsdt: Number((tradedCost(o) + (o.buyQuoteFee ?? 0) - ((o.sellQuote ?? 0) - (o.sellQuoteFee ?? 0))).toFixed(8)),
       };
 
 export const toOrder = (o: DtOrderEntity): DtOrder => ({
@@ -77,6 +81,7 @@ export const toOrder = (o: DtOrderEntity): DtOrder => ({
   filledPrice: o.filledPrice,
   filledAt: iso(o.filledAt),
   soldQty: o.soldQty,
+  dustQty: o.dustQty,
   ...held(o),
   exitPrice: o.exitPrice,
   closedAt: iso(o.closedAt),

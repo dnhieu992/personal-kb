@@ -123,6 +123,27 @@ export function sellableQty(bought: number, baseFee: number, free: number, step:
 }
 
 /**
+ * Coins a buy brought that are too few to sell: what filled, less a fee charged in the coin, less what the exit sells
+ * (rounded down to the lot step). They stay in the wallet, so they are kept out of the profit: neither their cost nor
+ * their value counts. 0 when the gap is a whole step or more: coins missing from the wallet are not dust.
+ */
+export function dustQty(filled: number, baseFee: number, sellQty: number, step: number): number {
+  const d = Number((filled - baseFee - sellQty).toPrecision(12));
+  return d > 1e-12 && d < step - 1e-12 ? d : 0;
+}
+
+/**
+ * The buy cost of the coins a position can sell: the whole cost, less the share of its dust. A fee charged in the
+ * coin stays a cost (the same money bought fewer coins). Rows from before dust was recorded count the whole cost.
+ */
+export function tradedCost(p: { buyQuote: number | null; filledQty: number | null; sellQty: number | null; dustQty?: number | null }): number {
+  const cost = p.buyQuote ?? 0;
+  const sell = p.sellQty ?? p.filledQty ?? 0;
+  const dust = p.dustQty ?? 0;
+  return dust > 0 && sell > 0 ? Number(((cost * sell) / (sell + dust)).toPrecision(15)) : cost;
+}
+
+/**
  * Realised profit of a closed position in USDT: what the sale brought minus what the sold coins cost, each side less
  * fees paid in USDT. Fees paid in the coin are already out of the sold quantity.
  */
@@ -139,6 +160,8 @@ export interface Position {
   filledQty: number | null;
   /** coins the buy left to sell (bought less a fee in the coin) */
   sellQty: number | null;
+  /** coins bought that are too few to sell (see dustQty); null on rows from before it was recorded */
+  dustQty?: number | null;
   soldQty: number | null;
   sellQuote: number | null;
   sellQuoteFee: number | null;
@@ -148,8 +171,8 @@ const r12 = (n: number) => Number(n.toPrecision(15));
 
 /**
  * Adds (part of) a sale to a position. It is done when `final` (the app sold it all, or an OCO leg filled) or when
- * what is left is too few to sell; then its profit counts the whole buy cost over the coins it could sell, so a buy
- * fee taken in the coin is a cost too.
+ * what is left is too few to sell; then its profit counts the buy cost of the coins it could sell (tradedCost: a buy
+ * fee taken in the coin is a cost too, dust left in the wallet is not).
  */
 export function addSale(
   p: Position,
@@ -166,6 +189,6 @@ export function addSale(
   const done = final || left <= 1e-12 || left < f.stepSize - 1e-12 || left < f.minQty - 1e-12;
   if (!done) return { soldQty, sellQuote, sellQuoteFee, exitPrice, done, pnlUsdt: null };
   const share = held > 0 ? Math.min(1, soldQty / held) : 0;
-  const pnlUsdt = realisedPnl({ buyQuote: p.buyQuote ?? 0, buyQty: held, soldQty: Math.min(soldQty, held), sellQuote, quoteFees: (p.buyQuoteFee ?? 0) * share + sellQuoteFee });
+  const pnlUsdt = realisedPnl({ buyQuote: tradedCost(p), buyQty: held, soldQty: Math.min(soldQty, held), sellQuote, quoteFees: (p.buyQuoteFee ?? 0) * share + sellQuoteFee });
   return { soldQty, sellQuote, sellQuoteFee, exitPrice, done, pnlUsdt };
 }

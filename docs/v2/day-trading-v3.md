@@ -142,3 +142,18 @@ Trang không tính gì: mọi con số đến từ agent, kb chỉ lưu và hi�
 - **Hộp chi tiết** (nút biểu đồ của dòng): vì sao luật chọn (cổng, breakout, khối lượng), kế hoạch từng bước với số của
   chính setup đó (mua, stop = N × ATR ngày, target, thoát sớm), ghi chú của agent, rồi biểu đồ 30m. Với setup đang giữ, dòng
   "Early exit" hiện mức đáy N ngày hôm nay, tính từ `dt_price_day` (`trailLevel`; chỉ hiện khi đủ N ngày liền nhau).
+
+## 10. Bụi không tính vào lãi lỗ (2026-12-22)
+
+Phí mua thường bị trừ bằng chính coin, nên số coin còn lại không tròn bước lot của sàn: lệnh bán chỉ đặt được phần tròn
+xuống (`sellQty`), phần lẻ ("bụi", `dt_order.dustQty`, migration `1766600000000-DtOrderDust`) nằm lại trong ví. Trước đây
+lãi lỗ tính toàn bộ tiền mua trên phần bán được, nên bụi bị coi là lỗ: với lệnh 30 USDT mua BNB (bước 0,001 BNB ≈ 1,5%
+lệnh), giá tăng mà P&L vẫn âm 0,45 USDT.
+
+- `dustQty` = coin khớp − phí bằng coin − `sellQty`, chỉ khi nhỏ hơn một bước lot (`dustQty()` trong `domain/orders.ts`);
+  chênh từ một bước trở lên là coin đã rời ví, không phải bụi.
+- Giá vốn tính vào lãi lỗ = tiền mua × `sellQty` / (`sellQty` + `dustQty`) (`tradedCost()`): phí bằng coin vẫn là chi phí,
+  bụi thì không. Dùng chung cho lãi lỗ đã đóng (`addSale`) và `costLeftUsdt` của lệnh đang giữ, nên P&L tạm tính và P&L khi
+  đóng khớp nhau.
+- Lệnh cũ có `dustQty` null: lệnh đã đóng giữ nguyên lãi lỗ; lệnh đang mở được lần đồng bộ kế tiếp điền lại (đọc phí của
+  lệnh mua trên sàn).
