@@ -70,6 +70,7 @@ export const TIMEFRAME_NAME: Record<DtChartInterval, string> = {
 const OPEN_BARS = 120;
 const BUY = "#2962ff";
 const SELL = "#ff9800";
+const TP = "#089981";
 
 /** Index of the candle a time falls in (the last one opening at or before it); -1 before the first. */
 function candleAt(opens: number[], ms: number): number {
@@ -91,6 +92,8 @@ interface Mark {
   side: "buy" | "sell";
   price: number;
   focus: boolean;
+  /** a sale at the take profit */
+  tp: boolean;
 }
 
 /** The orders' buys (fills) and sales (exits) on the candles they happened in, oldest first. */
@@ -101,11 +104,11 @@ function marksOf(orders: DtOrder[], candles: DtCandle[], focusId?: string): Mark
     const focus = o.id === focusId;
     if (o.filledAt && o.filledPrice != null) {
       const idx = candleAt(opens, Date.parse(o.filledAt));
-      if (idx >= 0) out.push({ idx, side: "buy", price: o.filledPrice, focus });
+      if (idx >= 0) out.push({ idx, side: "buy", price: o.filledPrice, focus, tp: false });
     }
     if (o.status === "closed" && o.closedAt && o.exitPrice != null) {
       const idx = candleAt(opens, Date.parse(o.closedAt));
-      if (idx >= 0) out.push({ idx, side: "sell", price: o.exitPrice, focus });
+      if (idx >= 0) out.push({ idx, side: "sell", price: o.exitPrice, focus, tp: o.closeReason === "tp" });
     }
   }
   return out.sort((a, b) => a.idx - b.idx || (a.side === "buy" ? -1 : 1));
@@ -227,25 +230,43 @@ function CoinChart({
           time: toTime(candles[k.idx][0]),
           position: k.side === "buy" ? "belowBar" : "aboveBar",
           shape: k.side === "buy" ? "arrowUp" : "arrowDown",
-          color: k.side === "buy" ? BUY : SELL,
+          color: k.side === "buy" ? BUY : k.tp ? TP : SELL,
           size: k.focus ? 1.6 : 1,
-          text: k.focus || marks.length <= 12 ? `${k.side === "buy" ? "B" : "S"} ${formatPx(k.price)}` : k.side === "buy" ? "B" : "S",
+          text: (() => {
+            const tag = k.side === "buy" ? "B" : k.tp ? "TP" : "S";
+            return k.focus || marks.length <= 12 ? `${tag} ${formatPx(k.price)}` : tag;
+          })(),
         }),
       ),
     );
     for (const l of m.lines) m.c.price.removePriceLine(l);
+    // each open position: its fill, and its take profit when one is set
     m.lines = orders
       .filter((o) => o.status === "open" && o.filledPrice != null)
-      .map((o) =>
-        m.c.price.createPriceLine({
+      .flatMap((o) => {
+        const width = o.id === focusId ? 2 : 1;
+        const buy = m.c.price.createPriceLine({
           price: o.filledPrice!,
           color: BUY,
-          lineWidth: o.id === focusId ? 2 : 1,
+          lineWidth: width,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
           title: "Buy",
-        }),
-      );
+        });
+        if (o.tp == null) return [buy];
+        const pct = ((o.tp - o.filledPrice!) / o.filledPrice!) * 100;
+        return [
+          buy,
+          m.c.price.createPriceLine({
+            price: o.tp,
+            color: TP,
+            lineWidth: width,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `TP ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
+          }),
+        ];
+      });
   }, [marks, orders, candles, focusId]);
 
   useEffect(() => {
@@ -470,8 +491,9 @@ export function CoinChartDialog({
           </div>
         )}
         <p className="text-xs leading-relaxed text-fg-subtle">
-          <span style={{ color: BUY }}>▲ B</span> your buys · <span style={{ color: SELL }}>▼ S</span> sales · dashed
-          line: an open position&apos;s fill · volume bars brighter above their average, 2× / 3× marked · Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
+          <span style={{ color: BUY }}>▲ B</span> your buys · <span style={{ color: SELL }}>▼ S</span> sales ·{" "}
+          <span style={{ color: TP }}>▼ TP</span> sold at the take profit · dashed lines: an open position&apos;s fill
+          and its TP · volume bars brighter above their average, 2× / 3× marked · Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
           {buyLimit && " · + at the right edge: a limit buy at that price"}
         </p>
         {orders.error && <Alert>Could not load your orders of this coin: {errorMessage(orders.error)}</Alert>}
