@@ -16,3 +16,4 @@ export * from './finance-asset';
 export * from './daytrading';
 export * from './agent';
 export * from './sr-channel';
+export * from './indicators';

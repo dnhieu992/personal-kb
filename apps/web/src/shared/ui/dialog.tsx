@@ -1,19 +1,29 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+
+/** Open dialogs, oldest first: Esc closes only the top one (a dialog opened over another). */
+const stack: object[] = [];
 
 /** Centered modal: Esc / click outside / × closes; body scrolls inside. `full`: the whole window, its own close button. */
 export function Dialog({ open, onClose, children, wide, full }: { open: boolean; onClose: () => void; children: React.ReactNode; wide?: boolean; full?: boolean }) {
+  const me = useRef({});
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
+    const id = me.current;
+    stack.push(id);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('keydown', onKey);
+      stack.splice(stack.indexOf(id), 1);
       document.body.style.overflow = prev;
     };
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && stack[stack.length - 1] === me.current && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
   if (!open) return null;
   if (full)

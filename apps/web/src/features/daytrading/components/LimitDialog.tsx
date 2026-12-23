@@ -28,13 +28,15 @@ const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
  * A limit buy for one coin, placed by hand with no signal (Setup → Buy limit). Top to bottom: what the account has,
  * the price (starts at the price now; typed, or picked on a slider of % below it), then the size (filled in from the
  * size setup for the risk level picked, coin row else global; any amount may be typed). GTC on the exchange; TP and SL are set in Order
- * history once it fills.
+ * history once it fills. `price`: a price picked elsewhere (on the chart) to start from in place of the price now.
  */
 export function LimitDialog({
   symbol,
+  price,
   onClose,
 }: {
   symbol: string;
+  price?: number;
   onClose: () => void;
 }) {
   const setup = useDtSetup();
@@ -43,8 +45,8 @@ export function LimitDialog({
   const last = useDtPrices(symbol ? [symbol] : []).data?.[symbol];
   // the slider counts from the price when the dialog opened (not the live one, so a level stays put)
   const [base, setBase] = useState<number | null>(null);
-  const [value, setValue] = useState("");
-  const [touched, setTouched] = useState(false);
+  const [value, setValue] = useState(price != null ? String(price) : "");
+  const [touched, setTouched] = useState(price != null);
   const [risk, setRisk] = useState<DtRisk | null>(null);
   const [size, setSize] = useState<string | null>(null);
 

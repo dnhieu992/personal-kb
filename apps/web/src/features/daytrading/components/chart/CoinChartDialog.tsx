@@ -1,15 +1,21 @@
 import {
   DT_CHART_INTERVALS,
+  rsiStudy,
   srChannels,
+  volumeStudy,
   type DtCandle,
   type DtChartInterval,
   type DtOrder,
+  type IndBar,
+  type RsiStudy,
   type SrChannel,
+  type VolumeStudy,
 } from "@pkb/contracts";
 import {
   createSeriesMarkers,
   LineStyle,
   type IPriceLine,
+  type MouseEventParams,
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
@@ -27,13 +33,26 @@ import {
   toTime,
   type Legend,
 } from "../candle-chart";
+import { LimitDialog } from "../LimitDialog";
+import { sig } from "../PriceSlider";
+import { IndicatorPanes } from "./indicator-panes";
+import {
+  RsiSettings,
+  useRsiPrefs,
+  useVolumePrefs,
+  VolumeSettings,
+  type RsiPrefs,
+  type VolumePrefs,
+} from "./IndicatorSettings";
 import { SrChannelSettings, useSrPrefs } from "./SrChannelSettings";
 import { SrChannelsPrimitive, type SrColors } from "./sr-channel-primitive";
 
 /**
  * A coin's live candle chart, for anywhere on the page: pass the coin, and optionally the order it was opened from.
  * Timeframes W1 to M5, the coin's buys and sales marked on the candles, the open ones' fill price as a dashed line,
- * and TradingView's SR channel indicator (on / off, its settings kept in this browser).
+ * TradingView's SR channel indicator on the candles, and Volume and RSI panes under them (each on / off, their
+ * settings kept in this browser). With `buyLimit`, a + follows
+ * the mouse up and down the chart: clicking it opens a limit buy at the price under the mouse.
  */
 
 /** The timeframes as traders write them. */
@@ -100,6 +119,9 @@ function CoinChart({
   focusId,
   channels,
   colors,
+  volume,
+  rsi,
+  onPick,
 }: {
   candles: DtCandle[];
   title: string;
@@ -108,30 +130,76 @@ function CoinChart({
   focusId?: string;
   channels: SrChannel[];
   colors: SrColors;
+  volume: { prefs: VolumePrefs; study: VolumeStudy };
+  rsi: { prefs: RsiPrefs; study: RsiStudy };
+  /** Set: a + at the mouse's height picks that price. */
+  onPick?: (price: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const made = useRef<{
     c: ReturnType<typeof createCandleChart>;
     markers: ReturnType<typeof createSeriesMarkers<Time>>;
     sr: SrChannelsPrimitive;
+    panes: IndicatorPanes;
     lines: IPriceLine[];
   } | null>(null);
+  // the hovered bar, for the panes' legends; where each pane starts
+  const [at, setAt] = useState<number | null>(null);
+  const [tops, setTops] = useState<{ volume?: number; rsi?: number }>({});
+  const byTime = useRef(new Map<number, number>());
   // the first view: placed once, then once more when the opened-from order's buy shows up (orders load later)
   const placed = useRef<"no" | "plain" | "focus">("no");
   const [hover, setHover] = useState<Legend | null>(null);
+  // the + at the mouse's height, at the right edge of the candles, and the price there
+  const [plus, setPlus] = useState<{ x: number; y: number; price: number } | null>(null);
+
+  const track = (e: React.MouseEvent) => {
+    const m = made.current;
+    if (!m || !onPick) return;
+    const r = box.current!.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const pane = m.c.chart.paneSize();
+    const price = m.c.price.coordinateToPrice(y);
+    if (x < 0 || x > pane.width || y < 0 || y > pane.height || price == null || price <= 0) return setPlus(null);
+    setPlus({ x: pane.width, y, price: sig(price) });
+  };
 
   useEffect(() => {
-    const c = createCandleChart(box.current!, { days });
+    const c = createCandleChart(box.current!, { days, volume: false });
     c.onHover(setHover);
+    c.chart.subscribeCrosshairMove((p: MouseEventParams<Time>) =>
+      setAt(p.time == null ? null : (byTime.current.get(p.time as number) ?? null)),
+    );
     const sr = new SrChannelsPrimitive();
     c.price.attachPrimitive(sr);
-    made.current = { c, markers: createSeriesMarkers(c.price, []), sr, lines: [] };
+    const panes = new IndicatorPanes(c.chart);
+    made.current = { c, markers: createSeriesMarkers(c.price, []), sr, panes, lines: [] };
     placed.current = "no";
+    // the panes' legends follow the panes when the window is resized
+    const ro = new ResizeObserver(() => requestAnimationFrame(() => made.current && setTops(made.current.panes.tops())));
+    ro.observe(box.current!);
     return () => {
+      ro.disconnect();
       made.current = null;
       c.chart.remove();
     };
   }, [days]);
+
+  useEffect(() => {
+    byTime.current = new Map(candles.map((r, i) => [toTime(r[0]) as number, i]));
+  }, [candles]);
+
+  // the Volume and RSI panes
+  useEffect(() => {
+    const m = made.current;
+    if (!m) return;
+    m.panes.layout(volume.prefs.on, rsi.prefs.on);
+    m.panes.setVolume(candles, volume.study, volume.prefs);
+    m.panes.setRsi(candles, rsi.study, rsi.prefs);
+    const id = requestAnimationFrame(() => made.current && setTops(made.current.panes.tops()));
+    return () => cancelAnimationFrame(id);
+  }, [candles, volume, rsi]);
 
   const marks = useMemo(() => marksOf(orders, candles, focusId), [orders, candles, focusId]);
 
@@ -185,10 +253,84 @@ function CoinChart({
   }, [channels, colors]);
 
   return (
-    <>
+    <div className="absolute inset-0" onMouseMove={track} onMouseLeave={() => setPlus(null)}>
       <div ref={box} className="absolute inset-0" />
       <ChartLegend title={title} legend={hover ?? legendOf(candles[candles.length - 1])} />
-    </>
+      {volume.prefs.on && (
+        <PaneLegend top={tops.volume}>
+          {(() => {
+            const i = at ?? candles.length - 1;
+            const a = volume.study.avg[i];
+            return (
+              <>
+                <span className="font-semibold">
+                  Volume {volume.prefs.opts.length} {volume.prefs.opts.maType === "ema" ? "EMA" : "SMA"}
+                </span>
+                <span style={{ color: volume.study.up[i] ? "#089981" : "#f23645" }}>{COMPACT.format(candles[i][5])}</span>
+                <span style={{ color: volume.prefs.levelColor }}>avg {a == null ? "—" : COMPACT.format(a)}</span>
+                {a != null && a > 0 && <span className="text-fg-muted">{(candles[i][5] / a).toFixed(2)}×</span>}
+              </>
+            );
+          })()}
+        </PaneLegend>
+      )}
+      {rsi.prefs.on && (
+        <PaneLegend top={tops.rsi}>
+          {(() => {
+            const i = at ?? candles.length - 1;
+            const o = rsi.prefs.opts;
+            return (
+              <>
+                <span className="font-semibold">
+                  RSI {o.length} {o.source}
+                </span>
+                <span style={{ color: rsi.prefs.colors.rsi }}>{f2(rsi.study.rsi[i])}</span>
+                {o.maType !== "none" && <span style={{ color: rsi.prefs.colors.ma }}>{f2(rsi.study.ma[i])}</span>}
+                {o.maType === "sma-bb" && (
+                  <span style={{ color: rsi.prefs.colors.bands }}>
+                    {f2(rsi.study.upper[i])} {f2(rsi.study.lower[i])}
+                  </span>
+                )}
+              </>
+            );
+          })()}
+        </PaneLegend>
+      )}
+      {onPick && plus && (
+        <button
+          type="button"
+          // the + stays put while the mouse is on it
+          onMouseMove={(e) => e.stopPropagation()}
+          onClick={() => onPick(plus.price)}
+          aria-label={`Buy limit at ${formatPx(plus.price)}`}
+          className="group absolute z-10 flex -translate-x-full -translate-y-1/2 items-center gap-1.5 pr-1"
+          style={{ left: plus.x, top: plus.y }}
+        >
+          <span className="hidden whitespace-nowrap rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-fg shadow group-hover:inline">
+            Buy limit @ {formatPx(plus.price)}
+          </span>
+          <span className="flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface text-fg-muted shadow-sm group-hover:border-accent group-hover:bg-accent group-hover:text-accent-fg">
+            <Icon name="plus" className="h-3 w-3" />
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+const COMPACT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+const f2 = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(2));
+
+/** An indicator pane's name, inputs and values at the hovered (or last) bar, over its top left corner. */
+function PaneLegend({ top, children }: { top: number | undefined; children: React.ReactNode }) {
+  if (top == null) return null;
+  return (
+    <div
+      className="pointer-events-none absolute left-2 z-10 flex flex-wrap items-baseline gap-x-2 text-[11px] tabular-nums"
+      style={{ top: top + 4 }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -199,16 +341,22 @@ export function CoinChartDialog({
   symbol,
   orderId,
   initialInterval = "1d",
+  buyLimit = false,
   onClose,
 }: {
   symbol: string;
   orderId?: string;
   initialInterval?: DtChartInterval;
+  /** Place limit buys from the chart: a + at the mouse's height opens one at that price. */
+  buyLimit?: boolean;
   onClose: () => void;
 }) {
+  const [buyAt, setBuyAt] = useState<number | null>(null);
   const [interval, setTimeframe] = useState<DtChartInterval>(initialInterval);
   const [prefs, setPrefs] = useSrPrefs();
-  const [settings, setSettings] = useState(false);
+  const [volPrefs, setVolPrefs] = useVolumePrefs();
+  const [rsiPrefs, setRsiPrefs] = useRsiPrefs();
+  const [settings, setSettings] = useState<"sr" | "volume" | "rsi" | null>(null);
   const q = useDtCandles(symbol, interval);
   const orders = useDtCoinOrders(symbol);
   const candles = useMemo(() => q.data ?? [], [q.data]);
@@ -223,6 +371,12 @@ export function CoinChartDialog({
     [candles, prefs.on, prefs.opts],
   );
   const orderRows = useMemo(() => orders.data?.items ?? [], [orders.data]);
+  const bars = useMemo<IndBar[]>(() => candles.map((r) => ({ o: r[1], h: r[2], l: r[3], c: r[4], v: r[5] })), [candles]);
+  const volume = useMemo(
+    () => ({ prefs: volPrefs, study: volumeStudy(bars, volPrefs.opts) }),
+    [bars, volPrefs],
+  );
+  const rsi = useMemo(() => ({ prefs: rsiPrefs, study: rsiStudy(bars, rsiPrefs.opts) }), [bars, rsiPrefs]);
 
   return (
     <Dialog open onClose={onClose} full>
@@ -245,29 +399,24 @@ export function CoinChartDialog({
               </button>
             ))}
           </div>
-          <div className="inline-flex items-center overflow-hidden rounded-lg border border-line text-xs">
-            <button
-              type="button"
-              aria-pressed={prefs.on}
-              onClick={() => setPrefs({ ...prefs, on: !prefs.on })}
-              title={prefs.on ? "Hide the SR channels" : "Show the SR channels"}
-              className={cx(
-                "px-2.5 py-1.5 font-medium transition-colors",
-                prefs.on ? "bg-accent-soft text-accent-text" : "text-fg-muted hover:bg-subtle hover:text-fg",
-              )}
-            >
-              SR channel
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettings((s) => !s)}
-              aria-label="SR channel settings"
-              title="Settings"
-              className="border-l border-line px-2 py-1.5 text-fg-subtle hover:bg-subtle hover:text-fg"
-            >
-              <Icon name="settings" className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          <IndicatorToggle
+            label="SR channel"
+            on={prefs.on}
+            onToggle={() => setPrefs({ ...prefs, on: !prefs.on })}
+            onSettings={() => setSettings((s) => (s === "sr" ? null : "sr"))}
+          />
+          <IndicatorToggle
+            label="Volume"
+            on={volPrefs.on}
+            onToggle={() => setVolPrefs({ ...volPrefs, on: !volPrefs.on })}
+            onSettings={() => setSettings((s) => (s === "volume" ? null : "volume"))}
+          />
+          <IndicatorToggle
+            label="RSI"
+            on={rsiPrefs.on}
+            onToggle={() => setRsiPrefs({ ...rsiPrefs, on: !rsiPrefs.on })}
+            onSettings={() => setSettings((s) => (s === "rsi" ? null : "rsi"))}
+          />
           <span className="flex-1" />
           <Button size="sm" onClick={onClose} title="Close the chart (Esc)">
             <Icon name="x" className="h-4 w-4" /> Close
@@ -284,6 +433,9 @@ export function CoinChartDialog({
               focusId={orderId}
               channels={channels}
               colors={prefs.colors}
+              volume={volume}
+              rsi={rsi}
+              onPick={buyLimit ? setBuyAt : undefined}
             />
           ) : q.error ? (
             <div className="p-4">
@@ -294,9 +446,13 @@ export function CoinChartDialog({
           ) : (
             <Loading />
           )}
-          {settings && (
-            <SrChannelSettings value={prefs} onSave={setPrefs} onClose={() => setSettings(false)} />
+          {settings === "sr" && (
+            <SrChannelSettings value={prefs} onSave={setPrefs} onClose={() => setSettings(null)} />
           )}
+          {settings === "volume" && (
+            <VolumeSettings value={volPrefs} onSave={setVolPrefs} onClose={() => setSettings(null)} />
+          )}
+          {settings === "rsi" && <RsiSettings value={rsiPrefs} onSave={setRsiPrefs} onClose={() => setSettings(null)} />}
         </div>
         {prefs.on && candles.length > 0 && (
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
@@ -315,10 +471,51 @@ export function CoinChartDialog({
         )}
         <p className="text-xs leading-relaxed text-fg-subtle">
           <span style={{ color: BUY }}>▲ B</span> your buys · <span style={{ color: SELL }}>▼ S</span> sales · dashed
-          line: an open position&apos;s fill · Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
+          line: an open position&apos;s fill · volume bars brighter above their average, 2× / 3× marked · Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
+          {buyLimit && " · + at the right edge: a limit buy at that price"}
         </p>
         {orders.error && <Alert>Could not load your orders of this coin: {errorMessage(orders.error)}</Alert>}
       </div>
+      {buyAt != null && <LimitDialog symbol={symbol} price={buyAt} onClose={() => setBuyAt(null)} />}
     </Dialog>
+  );
+}
+
+/** An indicator's on / off button and its settings button. */
+function IndicatorToggle({
+  label,
+  on,
+  onToggle,
+  onSettings,
+}: {
+  label: string;
+  on: boolean;
+  onToggle: () => void;
+  onSettings: () => void;
+}) {
+  return (
+    <div className="inline-flex items-center overflow-hidden rounded-lg border border-line text-xs">
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={onToggle}
+        title={on ? `Hide ${label}` : `Show ${label}`}
+        className={cx(
+          "px-2.5 py-1.5 font-medium transition-colors",
+          on ? "bg-accent-soft text-accent-text" : "text-fg-muted hover:bg-subtle hover:text-fg",
+        )}
+      >
+        {label}
+      </button>
+      <button
+        type="button"
+        onClick={onSettings}
+        aria-label={`${label} settings`}
+        title="Settings"
+        className="border-l border-line px-2 py-1.5 text-fg-subtle hover:bg-subtle hover:text-fg"
+      >
+        <Icon name="settings" className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }

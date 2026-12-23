@@ -62,8 +62,12 @@ const VOL = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-/** An empty chart in the page's theme; `setCandles` (oldest first) fills it, `onHover` gives the candle under the cursor. */
-export function createCandleChart(el: HTMLElement, opts: { days?: boolean } = {}) {
+/**
+ * An empty chart in the page's theme; `setCandles` (oldest first) fills it, `onHover` gives the candle under the cursor.
+ * `volume: false`: no volume under the candles (the caller draws its own), the candles use the pane's full height.
+ */
+export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volume?: boolean } = {}) {
+  const withVolume = opts.volume !== false;
   const dark = document.documentElement.dataset.theme === "dark";
   const theme = dark ? DARK : LIGHT;
   const chart = createChart(el, {
@@ -83,7 +87,7 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean } = {}
     crosshair: { mode: CrosshairMode.Normal },
     rightPriceScale: {
       borderColor: theme.border,
-      scaleMargins: { top: 0.08, bottom: 0.22 },
+      scaleMargins: { top: 0.08, bottom: withVolume ? 0.22 : 0.06 },
     },
     timeScale: {
       borderColor: theme.border,
@@ -103,13 +107,17 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean } = {}
     priceLineVisible: true,
     lastValueVisible: true,
   });
-  const volume = chart.addSeries(HistogramSeries, {
-    priceFormat: { type: "volume" },
-    priceScaleId: "",
-    lastValueVisible: false,
-    priceLineVisible: false,
-  });
-  volume.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  const volume = withVolume
+    ? chart.addSeries(HistogramSeries, {
+        priceFormat: { type: "volume" },
+        priceScaleId: "",
+        lastValueVisible: false,
+        priceLineVisible: false,
+      })
+    : null;
+  volume?.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  // each candle's volume by its time, for the legend when there is no volume series
+  const vols = new Map<number, number>();
 
   return {
     chart,
@@ -125,7 +133,9 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean } = {}
           close: r[4],
         })),
       );
-      volume.setData(
+      vols.clear();
+      for (const r of rows) vols.set(toTime(r[0]), r[5]);
+      volume?.setData(
         rows.map((r) => ({
           time: toTime(r[0]),
           value: r[5],
@@ -139,7 +149,9 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean } = {}
         const bar = p.seriesData.get(price) as
           | { open: number; high: number; low: number; close: number }
           | undefined;
-        const vol = p.seriesData.get(volume) as { value: number } | undefined;
+        const vol = volume
+          ? (p.seriesData.get(volume) as { value: number } | undefined)
+          : { value: vols.get(p.time as number) ?? 0 };
         fn(
           bar
             ? {

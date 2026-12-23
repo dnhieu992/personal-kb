@@ -670,7 +670,11 @@ export function Coins() {
         />
       )}
       {open?.kind === "chart" && (
-        <CoinChartDialog symbol={open.symbol} onClose={() => setOpen(null)} />
+        <CoinChartDialog
+          symbol={open.symbol}
+          buyLimit
+          onClose={() => setOpen(null)}
+        />
       )}
       {open?.kind === "global" && (
         <GlobalSizesDialog onClose={() => setOpen(null)} />

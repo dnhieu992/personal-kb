@@ -29,8 +29,11 @@ export function alpha(hex: string, a: number): string {
 
 /**
  * The SR channels as TradingView draws them: bands across the whole chart (extend both), and a thin border. Call `set` with new channels; it redraws.
+ * `look`: the fill's and the border's opacity (0: none), for other bands such as RSI's 30 to 70.
  */
 export class SrChannelsPrimitive implements ISeriesPrimitive<Time> {
+  constructor(private look: { fill: number; border: number } = { fill: 0.18, border: 0.55 }) {}
+
   private series: ISeriesApi<"Candlestick"> | null = null;
   private requestUpdate: (() => void) | null = null;
   private channels: SrChannel[] = [];
@@ -66,9 +69,10 @@ export class SrChannelsPrimitive implements ISeriesPrimitive<Time> {
             const top = Math.min(yHi, yLo);
             const h = Math.max(1, Math.abs(yLo - yHi));
             const color = this.colors[ch.kind];
-            c.fillStyle = alpha(color, 0.18);
+            c.fillStyle = alpha(color, this.look.fill);
             c.fillRect(0, top, mediaSize.width, h);
-            c.strokeStyle = alpha(color, 0.55);
+            if (!this.look.border) continue;
+            c.strokeStyle = alpha(color, this.look.border);
             c.lineWidth = 1;
             c.strokeRect(-1, Math.round(top) + 0.5, mediaSize.width + 2, Math.round(h));
           }
