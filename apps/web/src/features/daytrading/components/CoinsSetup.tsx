@@ -34,7 +34,7 @@ import {
   toDraft,
   type Draft,
 } from "./setup-parts";
-import { CoinChartDialog } from "./CoinChartDialog";
+import { CoinChartDialog } from "./chart/CoinChartDialog";
 import { GlobalSizesDialog } from "./GlobalSizesDialog";
 import { PriceHistoryDialog } from "./PriceHistoryDialog";
 import { RISK } from "./SignalDialogs";
@@ -515,7 +515,7 @@ export function Coins() {
                     <button
                       type="button"
                       aria-label={`${coin(r.symbol)} chart`}
-                      title={`${coin(r.symbol)} candle chart: D1, H4, H1, M30, M15`}
+                      title={`${coin(r.symbol)} candle chart: W1 to M5, your buys, SR channels`}
                       onClick={() =>
                         setOpen({ kind: "chart", symbol: r.symbol })
                       }

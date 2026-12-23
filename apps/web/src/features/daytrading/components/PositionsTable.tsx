@@ -19,6 +19,7 @@ import {
   usdt,
   vnTime,
 } from "../api";
+import { CoinName } from "./chart/CoinName";
 import { Chip } from "./Chip";
 import { hours, pnl, REASON, tone } from "./order-format";
 import { Pager } from "./Pager";
@@ -264,8 +265,8 @@ export function PositionsTable({
                         <td className="whitespace-nowrap px-3 py-3 text-fg-muted">
                           {vnTime(p.firstBuyAt)}
                         </td>
-                        <td className="px-3 py-3 font-semibold">
-                          {coin(p.symbol)}
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <CoinName symbol={p.symbol} />
                         </td>
                         <td className="px-3 py-3">
                           <Chip map={STATUS} k={p.status} />

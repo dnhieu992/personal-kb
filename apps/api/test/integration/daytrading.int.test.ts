@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { DtAgentSignals } from '@pkb/contracts';
+import { DT_CHART_CANDLES, type DtAgentSignals } from '@pkb/contracts';
 import { ExchangeError as BinanceError, type ExListedOrder, type ExOrder, type ExOrderList, type OrderStatus } from '../../src/isolated/daytrading/exchange';
 import { BinanceBadRequest, type BinanceClient } from '../../src/isolated/daytrading/binance.client';
 import { DtExchangeSellEntity } from '../../src/isolated/daytrading/dt-exchange-sell.entity';
@@ -350,6 +350,9 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     // a range ending before the fill leaves it out; one from now on still has it (held now)
     expect((await orders.list({ limit: 20, status: 'all', to: new Date(Date.now() - 3_600_000).toISOString() })).items).toHaveLength(0);
     expect((await orders.list({ limit: 20, status: 'all', from: new Date().toISOString() })).items).toHaveLength(1);
+    // one coin only (its chart marks its buys)
+    expect((await orders.list({ limit: 20, status: 'all', symbol: s.symbol })).items.map((x) => x.id)).toEqual([o.id]);
+    expect((await orders.list({ limit: 20, status: 'all', symbol: 'XRPUSDT' })).items).toHaveLength(0);
     expect(await orders.summary({})).toMatchObject({ realisedUsdt: 0, closed: 0, boughtUsdt: 50, open: [{ id: o.id, heldQty: 0.4995, costLeftUsdt: 50 }] });
     let row = await db.ds.getRepository(DtOrderEntity).findOneByOrFail({ id: o.id });
     expect(row).toMatchObject({ status: 'open', filledQty: 0.5, filledPrice: 100, sellQty: 0.4995 });
@@ -731,7 +734,7 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     ]);
   });
 
-  it("a coin's chart: its last 90 candles in the timeframe asked, the open one too; an unknown pair is a 404", async () => {
+  it("a coin's chart: its last DT_CHART_CANDLES candles in the timeframe asked, the open one too; an unknown pair is a 404", async () => {
     const asked: unknown[] = [];
     const binance = {
       klines: async (s: string, i: string, o: { limit: number; withOpen: boolean }) => {
@@ -743,7 +746,7 @@ describe.skipIf(!IT_URL)("the agent's data kept here: watchlist, notebook, journ
     } as unknown as BinanceClient;
     const m = new MarketService(db.ds.getRepository(DtPriceDayEntity), db.ds.getRepository(DtWatchlistEntity), db.ds.getRepository(DtSizeSetupEntity), binance);
     expect(await m.candles({ symbol: 'ETHUSDT', interval: '4h' })).toEqual([[T, 1, 3, 0.5, 2, 9]]);
-    expect(asked).toEqual([['ETHUSDT', '4h', { limit: 90, withOpen: true }]]);
+    expect(asked).toEqual([['ETHUSDT', '4h', { limit: DT_CHART_CANDLES, withOpen: true }]]);
     await expect(m.candles({ symbol: 'BADUSDT', interval: '1d' })).rejects.toMatchObject({ status: 404 });
     await expect(m.candles({ symbol: 'DOWNUSDT', interval: '1d' })).rejects.toMatchObject({ status: 503 });
   });

@@ -300,6 +300,8 @@ export type DtRange = z.infer<typeof DtRange>;
 
 export const DtOrderQuery = DtPageQuery.extend({
   status: z.enum(['all', 'open', 'closed']).default('all'),
+  /** one coin only (its chart marks its buys) */
+  symbol: DtSymbol.optional(),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
 }).refine((v) => !v.from || !v.to || Date.parse(v.from) < Date.parse(v.to), { message: 'From must be before to', path: ['to'] });
@@ -405,10 +407,13 @@ export const DtPriceDayQuery = z.object({
 });
 export type DtPriceDayQuery = z.infer<typeof DtPriceDayQuery>;
 
-/** A coin's chart (Setup): its timeframes, D1 to M15, and how many candles it shows. */
-export const DT_CHART_INTERVALS = ['1d', '4h', '1h', '30m', '15m'] as const;
+/**
+ * A coin's chart: its timeframes, W1 to M5, and how many candles it loads (enough history for the SR channel
+ * indicator's 290-bar loopback; the chart opens on the last ~120).
+ */
+export const DT_CHART_INTERVALS = ['1w', '1d', '4h', '1h', '30m', '15m', '5m'] as const;
 export type DtChartInterval = (typeof DT_CHART_INTERVALS)[number];
-export const DT_CHART_CANDLES = 90;
+export const DT_CHART_CANDLES = 600;
 /** GET candles: the coin's last DT_CHART_CANDLES candles as DtCandle[], oldest first, the last one still open. */
 export const DtCandleQuery = z.object({ symbol: DtSymbol, interval: z.enum(DT_CHART_INTERVALS).default('1d') });
 export type DtCandleQuery = z.infer<typeof DtCandleQuery>;

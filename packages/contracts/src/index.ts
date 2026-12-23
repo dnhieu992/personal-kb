@@ -15,3 +15,4 @@ export * from './finance';
 export * from './finance-asset';
 export * from './daytrading';
 export * from './agent';
+export * from './sr-channel';

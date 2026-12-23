@@ -78,6 +78,9 @@ export const dtApi = {
       ...rangeQuery(range),
       ...(cursor ? { cursor } : {}),
     }),
+  /** One coin's bought orders, newest first (its chart marks them). */
+  coinOrders: (symbol: string) =>
+    http.get<Page<DtOrder>>("/daytrading/orders", { symbol, limit: 100 }),
   summary: (range: OrderRange) =>
     http.get<DtOrdersSummary>("/daytrading/orders/summary", rangeQuery(range)),
   /** DCA runs: each coin's buys from the first while not held until all are sold */
@@ -152,6 +155,8 @@ export const dtKeys = {
     ["daytrading", "orders", status, rangeKey(range), cursor ?? ""] as const,
   summary: (range: OrderRange) =>
     ["daytrading", "orders-summary", rangeKey(range)] as const,
+  coinOrders: (symbol: string) =>
+    ["daytrading", "orders", "coin", symbol] as const,
   positions: (status: OrderFilter, range: OrderRange, cursor?: string) =>
     ["daytrading", "positions", status, rangeKey(range), cursor ?? ""] as const,
   waiting: () => ["daytrading", "orders-waiting"] as const,
@@ -211,6 +216,14 @@ export const useDtCandles = (symbol: string, interval: DtChartInterval) =>
     queryKey: dtKeys.candles(symbol, interval),
     queryFn: () => dtApi.candles(symbol, interval),
     refetchInterval: 10_000,
+  });
+
+/** One coin's bought orders, for the buys and sales its chart marks. */
+export const useDtCoinOrders = (symbol: string) =>
+  useQuery({
+    queryKey: dtKeys.coinOrders(symbol),
+    queryFn: () => dtApi.coinOrders(symbol),
+    refetchInterval: 30_000,
   });
 
 export const useDtSetup = () =>

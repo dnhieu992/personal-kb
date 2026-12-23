@@ -90,11 +90,13 @@ export class OrdersService {
     if (positionsOnly) {
       const qb = this.held(q).orderBy('o.id', 'DESC').take(q.limit + 1);
       if (q.status !== 'all') qb.andWhere('o.status = :status', { status: ORDER_STATUS[q.status] });
+      if (q.symbol) qb.andWhere('o.symbol = :symbol', { symbol: q.symbol });
       if (q.cursor) qb.andWhere('o.id < :cursor', { cursor: q.cursor });
       return page(await qb.getMany(), q.limit, toOrder);
     }
     const where: FindOptionsWhere<DtOrderEntity> = {
       ...(q.status !== 'all' ? { status: AGENT_STATUS[q.status] } : {}),
+      ...(q.symbol ? { symbol: q.symbol } : {}),
       ...(q.cursor ? { id: LessThan(q.cursor) } : {}),
     };
     return page(await this.orders.find({ where, order: { id: 'DESC' }, take: q.limit + 1 }), q.limit, toOrder);

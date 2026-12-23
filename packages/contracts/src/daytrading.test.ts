@@ -7,8 +7,8 @@ const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98,
 describe('day trading contracts', () => {
   it("a coin's chart: one of its timeframes, D1 unless said", () => {
     expect(DtCandleQuery.parse({ symbol: 'solusdt' })).toEqual({ symbol: 'SOLUSDT', interval: '1d' });
-    for (const interval of ['1d', '4h', '1h', '30m', '15m']) expect(DtCandleQuery.parse({ symbol: 'SOLUSDT', interval }).interval).toBe(interval);
-    expect(DtCandleQuery.safeParse({ symbol: 'SOLUSDT', interval: '1w' }).success).toBe(false);
+    for (const interval of ['1w', '1d', '4h', '1h', '30m', '15m', '5m']) expect(DtCandleQuery.parse({ symbol: 'SOLUSDT', interval }).interval).toBe(interval);
+    expect(DtCandleQuery.safeParse({ symbol: 'SOLUSDT', interval: '1M' }).success).toBe(false);
     expect(DtCandleQuery.safeParse({ interval: '1h' }).success).toBe(false);
   });
 

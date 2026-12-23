@@ -1,8 +1,8 @@
 import type { Candle } from './domain/types';
 
-export type Interval = '1m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w';
+export type Interval = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w';
 
-const INTERVAL_MS: Record<Interval, number> = { '1m': 60_000, '15m': 900_000, '30m': 1_800_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000, '1w': 604_800_000 };
+const INTERVAL_MS: Record<Interval, number> = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '30m': 1_800_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000, '1w': 604_800_000 };
 const PAGE = 1000;
 const WAITS = [500, 1500];
 

@@ -20,6 +20,7 @@ import {
   usdt,
   vnTime,
 } from "../api";
+import { CoinName } from "./chart/CoinName";
 import { Chip } from "./Chip";
 import { hours, pct, pnl, REASON, tone } from "./order-format";
 import { RangePicker, ReportCards } from "./OrdersReport";
@@ -500,10 +501,10 @@ export function OrderHistory({
           type="button"
           onClick={() => setOpen({ kind: "chart", o })}
           className="rounded p-1.5 text-fg-subtle hover:bg-muted hover:text-fg"
-          aria-label={`Chart of ${coin(o.symbol)}`}
-          title="Chart"
+          aria-label={`Signal setup of ${coin(o.symbol)}`}
+          title="Signal setup: entry, TP and SL on the M30 chart"
         >
-          <Icon name="chart" className="h-4 w-4" />
+          <Icon name="target" className="h-4 w-4" />
         </button>
       )}
       {o.status === "open" && (
@@ -654,10 +655,7 @@ export function OrderHistory({
             {rows.map((o) => (
               <div key={o.id} className="card p-3">
                 <div className="flex items-center gap-2">
-                  <span className="font-semibold">{coin(o.symbol)}</span>
-                  <span className="text-xs text-fg-subtle">
-                    {vnTime(o.createdAt)}
-                  </span>
+                  <CoinName symbol={o.symbol} orderId={o.id} />
                   <RiskCell o={o} />
                   <span className="flex-1" />
                   <StatusCell o={o} />
@@ -711,7 +709,6 @@ export function OrderHistory({
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-subtle text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
                 <tr>
-                  <th className={th}>Placed</th>
                   <th className={th}>Coin</th>
                   <th className={th}>Status</th>
                   <th className={cx(th, "text-right")}>Limit</th>
@@ -740,11 +737,8 @@ export function OrderHistory({
               <tbody>
                 {rows.map((o) => (
                   <tr key={o.id} className="border-b border-line last:border-0">
-                    <td className="whitespace-nowrap px-3 py-3 text-fg-muted">
-                      {vnTime(o.createdAt)}
-                    </td>
-                    <td className="px-3 py-3 font-semibold">
-                      {coin(o.symbol)}
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <CoinName symbol={o.symbol} orderId={o.id} />
                     </td>
                     <td className="px-3 py-3">
                       <StatusCell o={o} />
