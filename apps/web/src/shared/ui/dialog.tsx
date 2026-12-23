@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 /** Open dialogs, oldest first: Esc closes only the top one (a dialog opened over another). */
 const stack: object[] = [];
@@ -21,18 +22,25 @@ export function Dialog({ open, onClose, children, wide, full }: { open: boolean;
   }, [open]);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && stack[stack.length - 1] === me.current && onClose();
+    // the top dialog takes the key and marks it handled: the one under it, once on top, must not close on the same press
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== me.current) return;
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
+  // on the body: a transformed ancestor (a tab's animation) would otherwise shift `fixed`
   if (full)
-    return (
+    return createPortal(
       <div role="dialog" aria-modal className="fixed inset-0 z-50 flex flex-col bg-surface">
         {children}
-      </div>
+      </div>,
+      document.body,
     );
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-4 pt-[6vh]" onMouseDown={onClose}>
       <div
         className={`relative max-h-[88vh] w-full overflow-y-auto rounded-xl bg-surface shadow-2xl ${wide ? 'max-w-3xl' : 'max-w-lg'}`}
@@ -43,6 +51,7 @@ export function Dialog({ open, onClose, children, wide, full }: { open: boolean;
         </button>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
