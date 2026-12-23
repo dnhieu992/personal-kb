@@ -12,7 +12,7 @@ import { ago, coin, formatPx, usdt, vnTime } from "../api";
 /**
  * The top of the Signals tab: what the Swing Trader's last morning scan saw, in plain words. The agent in studio-hq
  * runs fixed rules on the daily candles (BTC's market gate, a breakout, a stop from the daily ATR, a trail) and
- * sends what it saw with its run; nothing is worked out here. A run from before the scan was sent shows its note only.
+ * sends what it saw with its run; nothing is worked out here. Labels stay English, the analysis sentences are Vietnamese. A run from before the scan was sent shows its note only.
  */
 
 const names = (symbols: string[]) => symbols.map(coin).join(", ");
@@ -28,44 +28,44 @@ const HEAD: Record<DtSwingDay, { tone: string; dot: string }> = {
   setups: { tone: "tone-green", dot: "bg-success-text" },
 };
 
-/** The day's verdict as a title and one or two plain sentences. */
+/** The day's verdict as a title and one or two plain sentences, in Vietnamese (analysis content; labels stay English). */
 function verdict(scan: DtRunScan): { title: string; text: string } {
   const { gate: g, rules: r, slots, breakouts } = scan;
   const of = (state: DtRunScan["breakouts"][number]["state"]) =>
     breakouts.filter((b) => b.state === state).map((b) => b.symbol);
-  const avg = `${g.maDays ?? r.gateMa ?? ""}-day average`;
+  const avg = `đường trung bình ${g.maDays ?? r.gateMa ?? ""} ngày`;
   const day = swingDay(scan);
   if (day === "gate_shut")
     return {
-      title: "Stand aside: no new buys today",
+      title: "Đứng ngoài: hôm nay không mở lệnh mua mới",
       text:
         g.ma === null || g.gapPct === null
-          ? `There are not enough days yet to work out BTC's ${avg}, so the market gate stays shut.`
-          : `BTC closed at ${formatPx(g.close)}, ${Math.abs(g.gapPct).toFixed(1)}% under its ${avg} (${formatPx(g.ma)}). The rules buy only while BTC closes above it. Setups already running keep their stop, target and exit.`,
+          ? `Chưa đủ dữ liệu để tính ${avg} của BTC, nên cổng thị trường vẫn đóng.`
+          : `BTC đóng cửa ở ${formatPx(g.close)}, thấp hơn ${avg} (${formatPx(g.ma)}) ${Math.abs(g.gapPct).toFixed(1)}%. Luật chỉ mua khi BTC đóng cửa trên đường này. Các setup đang chạy vẫn giữ nguyên stop, target và luật thoát.`,
     };
   const above =
     g.gapPct === null
-      ? "The market gate is open"
-      : `BTC is ${Math.abs(g.gapPct).toFixed(1)}% above its ${avg}, so buying is allowed`;
+      ? "Cổng thị trường mở"
+      : `BTC cao hơn ${avg} ${Math.abs(g.gapPct).toFixed(1)}%, nên được phép mua`;
   const running = of("running");
   const again = running.length
-    ? ` ${names(running)} broke out again, but ${running.length > 1 ? "their setups are" : "its setup is"} already running.`
+    ? ` ${names(running)} lại breakout, nhưng setup của ${running.length > 1 ? "các coin này" : "coin này"} đang chạy rồi.`
     : "";
   if (day === "no_breakout")
     return {
-      title: "No setup today",
-      text: `${above}, but no ${running.length ? "other " : ""}coin closed above its ${r.breakout}-day high.${again}`,
+      title: "Hôm nay không có setup",
+      text: `${above}, nhưng không coin nào ${running.length ? "khác " : ""}đóng cửa trên đỉnh ${r.breakout} ngày.${again}`,
     };
   if (day === "no_room")
     return {
-      title: `No room: ${slots.used} of ${slots.max ?? "∞"} setups are running`,
-      text: `${names(of("no_slot"))} broke out, but the rules follow at most ${slots.max} setups at once.${again}`,
+      title: `Hết chỗ: đang chạy ${slots.used}/${slots.max ?? "∞"} setup`,
+      text: `${names(of("no_slot"))} đã breakout, nhưng luật chỉ theo tối đa ${slots.max} setup cùng lúc.${again}`,
     };
   const sent = of("sent");
   const left = of("no_slot");
   return {
-    title: `${sent.length} new setup${sent.length > 1 ? "s" : ""} today: ${names(sent)}`,
-    text: `${above}. Each is a limit buy at yesterday's close that waits up to ${r.fillDays} days to fill; Claude's review is on its row.${left.length ? ` No room left for ${names(left)}.` : ""}${again}`,
+    title: `${sent.length} setup mới hôm nay: ${names(sent)}`,
+    text: `${above}. Mỗi setup là một lệnh mua limit ở giá đóng cửa hôm qua, chờ khớp tối đa ${r.fillDays} ngày; nhận xét của Claude nằm trên từng dòng.${left.length ? ` Không còn chỗ cho ${names(left)}.` : ""}${again}`,
   };
 }
 
@@ -136,7 +136,7 @@ function Fact({
   );
 }
 
-/** The rules as numbered steps, with the numbers the agent actually runs. */
+/** The rules as numbered steps, with the numbers the agent actually runs (titles English, the explanation Vietnamese). */
 export function swingSteps(
   r: DtSwingRules,
   z: DtSwingSizing,
@@ -146,35 +146,35 @@ export function swingSteps(
       title: "Market gate",
       text:
         r.gateMa === null
-          ? "No gate: a breakout may be bought in any market."
-          : `New buys only while BTC's daily close is above its ${r.gateMa}-day average. Below it: stand aside.`,
+          ? "Không có cổng: breakout nào cũng có thể mua, bất kể thị trường."
+          : `Chỉ mở lệnh mua mới khi giá đóng cửa ngày của BTC nằm trên đường trung bình ${r.gateMa} ngày. Dưới đó: đứng ngoài.`,
     },
     {
       title: "Signal",
-      text: `A coin's daily candle closes above its highest high of the ${r.breakout} days before.`,
+      text: `Nến ngày của một coin đóng cửa trên đỉnh cao nhất của ${r.breakout} ngày trước đó.`,
     },
     {
       title: "Buy",
-      text: `A limit buy at that close. Not filled within ${r.fillDays} days: cancelled.`,
+      text: `Đặt lệnh mua limit ở giá đóng cửa đó. Không khớp trong ${r.fillDays} ngày thì huỷ.`,
     },
     {
       title: "Stop and target",
-      text: `Stop ${r.stopAtr} × the daily ATR under the buy, outside the day's noise.${r.tpR === null ? " No fixed target." : ` Target ${r.tpR} × that distance above (${r.tpR}R).`}`,
+      text: `Stop đặt dưới giá mua ${r.stopAtr} × ATR ngày, ngoài biên độ dao động thường ngày.${r.tpR === null ? " Không có target cố định." : ` Target cách giá mua ${r.tpR} lần khoảng đó (${r.tpR}R).`}`,
     },
   ];
   if (r.trailLow !== null)
     steps.push({
       title: "Early exit",
-      text: `Sell when a daily candle closes under the lowest low of the ${r.trailLow} days before. Not placed on the exchange: close by hand when the morning note says so.`,
+      text: `Bán khi một nến ngày đóng cửa dưới đáy thấp nhất của ${r.trailLow} ngày trước đó. Lệnh này không đặt trên sàn: đóng tay khi ghi chú buổi sáng báo.`,
     });
   if (r.maxHoldDays !== null)
     steps.push({
       title: "Longest hold",
-      text: `Sold after ${r.maxHoldDays} days whatever the price.`,
+      text: `Bán sau ${r.maxHoldDays} ngày, bất kể giá.`,
     });
   steps.push({
     title: "Size",
-    text: `A stop-out costs ${z.riskPct}% of the trading capital (a wide stop means a small position, ${z.maxPosPct}% in one coin at most)${z.maxPositions === null ? "." : `; ${z.maxPositions} setups at once at most.`}`,
+    text: `Mỗi lần dính stop mất ${z.riskPct}% vốn giao dịch (stop rộng thì vị thế nhỏ, tối đa ${z.maxPosPct}% vốn vào một coin)${z.maxPositions === null ? "." : `; tối đa ${z.maxPositions} setup cùng lúc.`}`,
   });
   return steps;
 }
@@ -182,12 +182,12 @@ export function swingSteps(
 /** One line always in view; the steps open under it. */
 function Rules({ rules, sizing }: { rules: DtSwingRules; sizing: DtSwingSizing }) {
   const line = [
-    `buy a ${rules.breakout}-day breakout`,
-    rules.gateMa !== null && `only while BTC is above its ${rules.gateMa}-day average`,
+    `mua khi breakout đỉnh ${rules.breakout} ngày`,
+    rules.gateMa !== null && `chỉ khi BTC trên đường trung bình ${rules.gateMa} ngày`,
     `stop ${rules.stopAtr} × ATR`,
     rules.tpR !== null && `target ${rules.tpR}R`,
-    rules.trailLow !== null && `exit under the ${rules.trailLow}-day low`,
-    `${sizing.riskPct}% of capital at risk per trade`,
+    rules.trailLow !== null && `thoát khi thủng đáy ${rules.trailLow} ngày`,
+    `rủi ro ${sizing.riskPct}% vốn mỗi lệnh`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -220,9 +220,8 @@ function Rules({ rules, sizing }: { rules: DtSwingRules; sizing: DtSwingSizing }
             i
           </span>
           <span className="text-fg-muted">
-            The code sets every price. Claude only reviews each setup against
-            the news and the context (Take, Caution or Skip) and never changes a
-            price.
+            Code đặt mọi mức giá. Claude chỉ xem xét từng setup theo tin tức và
+            bối cảnh (Take, Caution hoặc Skip) và không bao giờ đổi giá.
           </span>
         </li>
       </ol>
@@ -258,8 +257,8 @@ export function SwingToday({ run }: { run: DtRun | null }) {
   const stale = Date.now() - Date.parse(run.createdAt) > 26 * 3_600_000;
   const late = stale && (
     <p className="border-t border-line px-4 py-2.5 text-xs text-warning-text">
-      The last run was {ago(run.createdAt)}: the agent has not scanned this
-      morning, so this may be out of date.
+      Lần chạy gần nhất lúc {vnTime(run.createdAt)} ({ago(run.createdAt)}):
+      sáng nay agent chưa quét, nên thông tin này có thể đã cũ.
     </p>
   );
   const scan = run.scan;
@@ -269,8 +268,8 @@ export function SwingToday({ run }: { run: DtRun | null }) {
         <div className="px-4 py-3">
           <p className="eyebrow">Latest run · {vnTime(run.createdAt)}</p>
           <p className="mt-1 text-sm text-fg-muted">
-            This run came without its scan. The next morning run shows the
-            market gate, the day&apos;s breakouts and the rules here.
+            Lần chạy này không kèm dữ liệu quét. Lần chạy sáng mai sẽ hiện cổng
+            thị trường, các breakout trong ngày và luật ở đây.
           </p>
         </div>
         {late}
@@ -308,21 +307,21 @@ export function SwingToday({ run }: { run: DtRun | null }) {
         {scan.toClose.length > 0 && (
           <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-sm">
             <p className="font-semibold text-danger-text">
-              Close by hand: the exit rule has already sold{" "}
-              {scan.toClose.length > 1 ? "these" : "this"}, your real order is
-              still open
+              Cần đóng tay: luật thoát đã bán{" "}
+              {scan.toClose.length > 1 ? "các lệnh này" : "lệnh này"} trên giấy,
+              nhưng lệnh thật của bạn vẫn mở
             </p>
             <ul className="mt-1 space-y-0.5 tabular-nums">
               {scan.toClose.map((c) => (
                 <li key={c.symbol}>
-                  <span className="font-medium">{coin(c.symbol)}</span>: rule
-                  exit at {formatPx(c.exitPrice)} · your {usdt(c.sizeUsdt)} buy
-                  at {formatPx(c.boughtAt)}
+                  <span className="font-medium">{coin(c.symbol)}</span>: luật
+                  thoát ở {formatPx(c.exitPrice)} · lệnh mua {usdt(c.sizeUsdt)}{" "}
+                  của bạn ở giá {formatPx(c.boughtAt)}
                 </li>
               ))}
             </ul>
             <p className="mt-1 text-xs text-fg-muted">
-              The agent never sells for you: close it in Order history.
+              Agent không bao giờ tự bán: hãy đóng trong tab Order history.
             </p>
           </div>
         )}

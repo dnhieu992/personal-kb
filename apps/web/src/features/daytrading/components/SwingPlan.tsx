@@ -141,7 +141,7 @@ function TrailNow({ symbol, days }: { symbol: string; days: number }) {
   return (
     <>
       {" "}
-      Today that low is <B>{formatPx(level)}</B>.
+      Hôm nay mức đáy đó là <B>{formatPx(level)}</B>.
     </>
   );
 }
@@ -158,25 +158,24 @@ export function SwingPlan({ s, swing }: { s: DtSignal; swing: DtSwing }) {
         <ul className="mt-1">
           <Row mark="✓" done title="Market gate">
             {g.ma === null || g.gapPct === null ? (
-              "open."
+              "mở."
             ) : (
               <>
-                BTC closed at <B>{formatPx(g.close)}</B>,{" "}
-                {Math.abs(g.gapPct).toFixed(1)}% above its {g.maDays}-day
-                average ({formatPx(g.ma)}).
+                BTC đóng cửa ở <B>{formatPx(g.close)}</B>, cao hơn đường trung
+                bình {g.maDays} ngày ({formatPx(g.ma)}){" "}
+                {Math.abs(g.gapPct).toFixed(1)}%.
               </>
             )}
           </Row>
           <Row mark="✓" done title="Breakout">
-            The daily candle of {day} closed at <B>{formatPx(c.entry)}</B>,
-            above the {r.breakout}-day high of <B>{formatPx(c.level)}</B>.{" "}
-            {c.strength >= 0 ? "Up" : "Down"} {Math.abs(c.strength).toFixed(1)}%
-            in 30 days.
+            Nến ngày {day} đóng cửa ở <B>{formatPx(c.entry)}</B>, trên đỉnh{" "}
+            {r.breakout} ngày là <B>{formatPx(c.level)}</B>.{" "}
+            {c.strength >= 0 ? "Tăng" : "Giảm"}{" "}
+            {Math.abs(c.strength).toFixed(1)}% trong 30 ngày.
           </Row>
           <Row mark="i" title="Size">
-            <B>{c.sizePct}%</B> of your trading capital: with the stop{" "}
-            {c.stopPct.toFixed(1)}% away, a stop-out then costs {z.riskPct}% of
-            it.
+            <B>{c.sizePct}%</B> vốn giao dịch: stop cách{" "}
+            {c.stopPct.toFixed(1)}%, nên nếu dính stop sẽ mất {z.riskPct}% vốn.
           </Row>
         </ul>
       </div>
@@ -190,34 +189,34 @@ export function SwingPlan({ s, swing }: { s: DtSignal; swing: DtSwing }) {
           >
             Limit <B>{formatPx(s.entry)}</B>,{" "}
             {s.filledAt
-              ? `filled ${vnTime(s.filledAt)} (on paper).`
+              ? `đã khớp lúc ${vnTime(s.filledAt)} (trên giấy).`
               : stage === "not_filled"
-                ? `never reached by ${vnTime(s.validTo)}: cancelled.`
-                : `waits until ${vnTime(s.validTo)}, then it is cancelled.`}
+                ? `giá không chạm tới trước ${vnTime(s.validTo)}: đã huỷ.`
+                : `chờ khớp đến ${vnTime(s.validTo)}, sau đó huỷ.`}
           </Row>
           <Row mark="2" done={stage === "sl"} title="Stop">
-            <B>{formatPx(s.sl)}</B> ({fromEntry(s.entry, s.sl)}), {r.stopAtr} ×
-            the daily ATR ({c.atrPct.toFixed(1)}%), so a normal day does not
-            reach it.
+            <B>{formatPx(s.sl)}</B> ({fromEntry(s.entry, s.sl)}), bằng{" "}
+            {r.stopAtr} × ATR ngày ({c.atrPct.toFixed(1)}%), nên một ngày dao
+            động bình thường không chạm tới.
           </Row>
           <Row mark="3" done={stage === "tp"} title="Target">
-            <B>{formatPx(s.tp)}</B> ({fromEntry(s.entry, s.tp)}), reward:risk{" "}
-            {s.rr.toFixed(2)} after fees.
+            <B>{formatPx(s.tp)}</B> ({fromEntry(s.entry, s.tp)}), tỉ lệ lời:lỗ{" "}
+            {s.rr.toFixed(2)} sau phí.
           </Row>
           {r.trailLow !== null && (
             <Row mark="4" done={stage === "rule_exit"} title="Early exit">
-              Sell when a daily candle closes under the lowest low of the{" "}
-              {r.trailLow} days before it.
+              Bán khi một nến ngày đóng cửa dưới đáy thấp nhất của{" "}
+              {r.trailLow} ngày trước đó.
               {stage === "holding" && (
                 <TrailNow symbol={s.symbol} days={r.trailLow} />
               )}
               {stage === "rule_exit" && s.exitPrice !== null ? (
                 <>
                   {" "}
-                  It did: sold on paper at <B>{formatPx(s.exitPrice)}</B>.
+                  Đã kích hoạt: bán trên giấy ở <B>{formatPx(s.exitPrice)}</B>.
                 </>
               ) : (
-                " Not placed on the exchange: close by hand when the morning note says so."
+                " Lệnh này không đặt trên sàn: đóng tay khi ghi chú buổi sáng báo."
               )}
             </Row>
           )}
