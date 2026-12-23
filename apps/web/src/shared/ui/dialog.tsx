@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom';
 
 /** Open dialogs, oldest first: Esc closes only the top one (a dialog opened over another). */
 const stack: object[] = [];
+/** Esc presses a dialog has already closed on (others on the page may call preventDefault for their own reasons). */
+const handled = new WeakSet<Event>();
 
 /** Centered modal: Esc / click outside / × closes; body scrolls inside. `full`: the whole window, its own close button. */
 export function Dialog({ open, onClose, children, wide, full }: { open: boolean; onClose: () => void; children: React.ReactNode; wide?: boolean; full?: boolean }) {
@@ -24,8 +26,8 @@ export function Dialog({ open, onClose, children, wide, full }: { open: boolean;
     if (!open) return;
     // the top dialog takes the key and marks it handled: the one under it, once on top, must not close on the same press
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== me.current) return;
-      e.preventDefault();
+      if (e.key !== 'Escape' || handled.has(e) || stack[stack.length - 1] !== me.current) return;
+      handled.add(e);
       onClose();
     };
     window.addEventListener('keydown', onKey);
