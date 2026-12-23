@@ -2,8 +2,8 @@
 
 import { useEffect } from 'react';
 
-/** Centered modal: Esc / click outside / × closes; body scrolls inside. */
-export function Dialog({ open, onClose, children, wide }: { open: boolean; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+/** Centered modal: Esc / click outside / × closes; body scrolls inside. `full`: the whole window, its own close button. */
+export function Dialog({ open, onClose, children, wide, full }: { open: boolean; onClose: () => void; children: React.ReactNode; wide?: boolean; full?: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -16,6 +16,12 @@ export function Dialog({ open, onClose, children, wide }: { open: boolean; onClo
     };
   }, [open, onClose]);
   if (!open) return null;
+  if (full)
+    return (
+      <div role="dialog" aria-modal className="fixed inset-0 z-50 flex flex-col bg-surface">
+        {children}
+      </div>
+    );
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-4 pt-[6vh]" onMouseDown={onClose}>
       <div

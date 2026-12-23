@@ -1,5 +1,4 @@
 import {
-  DT_MAX_RATING,
   type DtCoinStats,
   type DtOrder,
   type DtSizeRow,
@@ -40,8 +39,7 @@ import { PriceHistoryDialog } from "./PriceHistoryDialog";
 import { RISK } from "./SignalDialogs";
 
 /**
- * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with your stars under its name
- * (1 to 5; the list opens with the most stars first), its candle chart, its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
+ * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes), A→Z: its candle chart, its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
  * history, the switch for the agent's morning analysis, a limit buy at the price now, and its order sizes. A coin
  * without its own sizes uses the global ones (Settings at the top).
  */
@@ -57,7 +55,6 @@ interface Row {
 
 type SortKey =
   | "symbol"
-  | "rating"
   | "price"
   | "change24h"
   | "change7d"
@@ -299,73 +296,9 @@ function SortHead(p: Parameters<typeof SortButton>[0]) {
 const value = (r: Row, k: SortKey): string | number | null =>
   k === "symbol"
     ? r.symbol
-    : k === "rating"
-      ? (r.watch?.rating ?? null)
-      : k === "price"
-        ? r.price
-        : (r.stats?.[k] ?? null);
-
-const STAR = "m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z";
-
-/** Your stars for a coin: click the n-th to give n; click the last one lit again to clear them. */
-function Stars({
-  value,
-  onRate,
-  label,
-  disabled,
-}: {
-  value: number;
-  onRate: (n: number) => void;
-  label: string;
-  disabled?: boolean;
-}) {
-  const [hover, setHover] = useState<number | null>(null);
-  const shown = hover ?? value;
-  return (
-    <span
-      className="-ml-0.5 mt-0.5 flex w-fit items-center"
-      role="group"
-      aria-label={`${label}: ${value} of ${DT_MAX_RATING} stars`}
-      onMouseLeave={() => setHover(null)}
-    >
-      {Array.from({ length: DT_MAX_RATING }, (_, i) => i + 1).map((n) => (
-        <button
-          key={n}
-          type="button"
-          disabled={disabled}
-          aria-label={
-            value === n ? `Clear the stars` : `${n} star${n > 1 ? "s" : ""}`
-          }
-          aria-pressed={n <= value}
-          title={value === n ? "Click again to clear" : `${n} of ${DT_MAX_RATING}`}
-          onMouseEnter={() => setHover(n)}
-          onFocus={() => setHover(null)}
-          onClick={() => onRate(value === n ? 0 : n)}
-          className={cx(
-            "rounded p-0.5 transition-colors disabled:opacity-50",
-            n > shown
-              ? "text-fg-faint"
-              : n <= value
-                ? "text-amber-400"
-                : "text-amber-400/40", // only pointed at, not given yet
-          )}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            className="h-4 w-4"
-            fill={n <= shown ? "currentColor" : "none"}
-            stroke="currentColor"
-            strokeWidth={1.75}
-            strokeLinejoin="round"
-            aria-hidden
-          >
-            <path d={STAR} />
-          </svg>
-        </button>
-      ))}
-    </span>
-  );
-}
+    : k === "price"
+      ? r.price
+      : (r.stats?.[k] ?? null);
 
 /** Sorted by the column; rows without a value go last either way. */
 function sorted(rows: Row[], s: Sort): Row[] {
@@ -387,8 +320,7 @@ export function Coins() {
   const add = useDtMutation(dtApi.watchAdd);
   const set = useDtMutation(dtApi.watchSet);
   const [sym, setSym] = useState("");
-  // opens with the most stars first (A→Z among equals)
-  const [sort, setSort] = useState<Sort>({ key: "rating", dir: -1 });
+  const [sort, setSort] = useState<Sort>({ key: "symbol", dir: 1 });
   const [open, setOpen] = useState<
     | { kind: "sizes" | "buy" | "history" | "chart"; symbol: string }
     | { kind: "cancel"; order: DtOrder }
@@ -429,7 +361,7 @@ export function Coins() {
   return (
     <Section
       title="Coins"
-      hint="The coins the Swing Trader agent scans every morning (switched on), with your stars, their prices and moves; the list opens with the most stars first. Buy limit places a limit buy at the price you pick; Settings sets a coin's own order sizes."
+      hint="The coins the Swing Trader agent scans every morning (switched on), with their prices and moves. Buy limit places a limit buy at the price you pick; Settings sets a coin's own order sizes."
       action={
         <Button
           size="sm"
@@ -447,22 +379,14 @@ export function Coins() {
             <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2">
               <th
                 className="text-left"
-                aria-sort={ariaSort(sort, "symbol", "rating")}
+                aria-sort={ariaSort(sort, "symbol")}
               >
-                <span className="flex items-center gap-3">
-                  <SortButton
-                    k="symbol"
-                    label="Symbol"
-                    sort={sort}
-                    onSort={setSort}
-                  />
-                  <SortButton
-                    k="rating"
-                    label="Stars"
-                    sort={sort}
-                    onSort={setSort}
-                  />
-                </span>
+                <SortButton
+                  k="symbol"
+                  label="Symbol"
+                  sort={sort}
+                  onSort={setSort}
+                />
               </th>
               <SortHead k="price" label="Price" sort={sort} onSort={setSort} />
               <SortHead
@@ -545,16 +469,6 @@ export function Coins() {
                       </button>
                     ))}
                   </span>
-                  {r.watch && (
-                    <Stars
-                      value={r.watch.rating}
-                      label={`Your rating of ${coin(r.symbol)}`}
-                      disabled={set.isPending}
-                      onRate={(rating) =>
-                        set.mutate({ symbol: r.symbol, rating }, { onError })
-                      }
-                    />
-                  )}
                 </td>
                 <td className="text-right tabular-nums">{formatPx(r.price)}</td>
                 <td className="text-right tabular-nums">

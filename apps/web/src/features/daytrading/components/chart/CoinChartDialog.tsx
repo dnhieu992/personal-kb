@@ -18,7 +18,7 @@ import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
 import { Alert, Loading } from "@/shared/ui/kit";
-import { cx } from "@/shared/ui/primitives";
+import { Button, cx } from "@/shared/ui/primitives";
 import { coin, formatPx, useDtCandles, useDtCoinOrders } from "../../api";
 import {
   ChartLegend,
@@ -225,9 +225,9 @@ export function CoinChartDialog({
   const orderRows = useMemo(() => orders.data?.items ?? [], [orders.data]);
 
   return (
-    <Dialog open onClose={onClose} wide>
-      <div className="space-y-3 p-5">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pr-8">
+    <Dialog open onClose={onClose} full>
+      <div className="flex h-full min-h-0 flex-col gap-3 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="text-base font-semibold">{coin(symbol)} · chart</h2>
           <div role="group" aria-label="Timeframe" className="inline-flex rounded-lg border border-line p-0.5">
             {DT_CHART_INTERVALS.map((i) => (
@@ -268,8 +268,12 @@ export function CoinChartDialog({
               <Icon name="settings" className="h-3.5 w-3.5" />
             </button>
           </div>
+          <span className="flex-1" />
+          <Button size="sm" onClick={onClose} title="Close the chart (Esc)">
+            <Icon name="x" className="h-4 w-4" /> Close
+          </Button>
         </div>
-        <div className="relative h-[60vh] max-h-[520px] min-h-[300px] w-full overflow-hidden rounded-md border border-line">
+        <div className="relative min-h-[260px] w-full flex-1 overflow-hidden rounded-md border border-line">
           {candles.length ? (
             <CoinChart
               key={`${symbol} ${interval}`}
@@ -309,7 +313,7 @@ export function CoinChartDialog({
             )}
           </div>
         )}
-        <p className="text-xs text-fg-subtle">
+        <p className="text-xs leading-relaxed text-fg-subtle">
           <span style={{ color: BUY }}>▲ B</span> your buys · <span style={{ color: SELL }}>▼ S</span> sales · dashed
           line: an open position&apos;s fill · Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
         </p>
