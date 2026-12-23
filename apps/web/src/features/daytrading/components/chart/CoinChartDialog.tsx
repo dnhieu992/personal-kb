@@ -276,7 +276,7 @@ function CoinChart({
   return (
     <div className="absolute inset-0" onMouseMove={track} onMouseLeave={() => setPlus(null)}>
       <div ref={box} className="absolute inset-0" />
-      <ChartLegend title={title} legend={hover ?? legendOf(candles[candles.length - 1])} />
+      <ChartLegend title={title} legend={hover ?? legendOf(candles[candles.length - 1])} volume={!volume.prefs.on} />
       {volume.prefs.on && (
         <PaneLegend top={tops.volume}>
           {(() => {
@@ -347,7 +347,7 @@ function PaneLegend({ top, children }: { top: number | undefined; children: Reac
   if (top == null) return null;
   return (
     <div
-      className="pointer-events-none absolute left-2 z-10 flex flex-wrap items-baseline gap-x-2 text-[11px] tabular-nums"
+      className="pointer-events-none absolute left-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-baseline gap-x-2 text-[11px] leading-4 tabular-nums"
       style={{ top: top + 4 }}
     >
       {children}
@@ -401,9 +401,17 @@ export function CoinChartDialog({
 
   return (
     <Dialog open onClose={onClose} full>
-      <div className="flex h-full min-h-0 flex-col gap-3 p-3 sm:p-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h2 className="text-base font-semibold">{coin(symbol)} · chart</h2>
+      <div className="flex h-full min-h-0 flex-col gap-2 p-2 sm:gap-3 sm:p-4">
+        {/* phone: the title and ✕ on one line, the tools on one line that scrolls sideways; wider: all on one line */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold">{coin(symbol)} · chart</h2>
+            <span className="flex-1 sm:hidden" />
+            <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close the chart" className="sm:hidden">
+              <Icon name="x" className="h-5 w-5" />
+            </Button>
+          </div>
+          <div className="-mx-2 flex items-center gap-2 overflow-x-auto px-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-3 sm:overflow-visible sm:px-0 [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
           <div role="group" aria-label="Timeframe" className="inline-flex rounded-lg border border-line p-0.5">
             {DT_CHART_INTERVALS.map((i) => (
               <button
@@ -438,8 +446,9 @@ export function CoinChartDialog({
             onToggle={() => setRsiPrefs({ ...rsiPrefs, on: !rsiPrefs.on })}
             onSettings={() => setSettings((s) => (s === "rsi" ? null : "rsi"))}
           />
-          <span className="flex-1" />
-          <Button size="sm" onClick={onClose} title="Close the chart (Esc)">
+          </div>
+          <span className="hidden flex-1 sm:block" />
+          <Button size="sm" onClick={onClose} title="Close the chart (Esc)" className="hidden sm:inline-flex">
             <Icon name="x" className="h-4 w-4" /> Close
           </Button>
         </div>
@@ -448,7 +457,7 @@ export function CoinChartDialog({
             <CoinChart
               key={`${symbol} ${interval}`}
               candles={candles}
-              title={`${symbol} · ${TIMEFRAME_NAME[interval]} · Binance`}
+              title={`${coin(symbol)} · ${TIMEFRAME_NAME[interval]}`}
               days={interval === "1d" || interval === "1w"}
               orders={orderRows}
               focusId={orderId}
@@ -476,7 +485,7 @@ export function CoinChartDialog({
           {settings === "rsi" && <RsiSettings value={rsiPrefs} onSave={setRsiPrefs} onClose={() => setSettings(null)} />}
         </div>
         {prefs.on && candles.length > 0 && (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+          <div className="-mx-2 flex gap-x-3 gap-y-1 overflow-x-auto whitespace-nowrap px-2 text-xs tabular-nums [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:px-0 [&::-webkit-scrollbar]:hidden">
             {channels.length ? (
               channels.map((ch) => (
                 <span key={`${ch.lo}-${ch.hi}`} className="inline-flex items-center gap-1.5" title={`Strength ${ch.strength}`}>
@@ -490,10 +499,10 @@ export function CoinChartDialog({
             )}
           </div>
         )}
-        <p className="text-xs leading-relaxed text-fg-subtle">
+        <p className="hidden text-xs leading-relaxed text-fg-subtle sm:block">
           <span style={{ color: BUY }}>▲ B</span> your buys · <span style={{ color: SELL }}>▼ S</span> sales ·{" "}
           <span style={{ color: TP }}>▼ TP</span> sold at the take profit · dashed lines: an open position&apos;s fill
-          and its TP · volume bars brighter above their average, 2× / 3× marked · Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
+          and its TP · volume bars brighter above their average, 2× / 3× marked · candles from Binance, Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
           {buyLimit && " · + at the right edge: a limit buy at that price"}
         </p>
         {orders.error && <Alert>Could not load your orders of this coin: {errorMessage(orders.error)}</Alert>}

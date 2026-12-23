@@ -128,7 +128,8 @@ export class IndicatorPanes {
       const avg = this.chart.addSeries(LineSeries, line("#f9cf3a", 2), at);
       const x2 = this.chart.addSeries(LineSeries, line("#f9cf3a", 1, LineStyle.Dashed), at);
       const x3 = this.chart.addSeries(LineSeries, line("#f9cf3a", 1, LineStyle.Dashed), at);
-      hist.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0 } });
+      // room at the top for the legend and the 2× / 3× marks
+      hist.priceScale().applyOptions({ scaleMargins: { top: 0.3, bottom: 0 } });
       this.vol = { hist, avg, x2, x3, markers: createSeriesMarkers(hist, []) };
     }
     if (rsi) {

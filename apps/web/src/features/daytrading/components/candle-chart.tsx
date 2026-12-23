@@ -172,14 +172,17 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volum
 export function ChartLegend({
   title,
   legend,
+  volume = true,
 }: {
   title: string;
   legend: Legend | null;
+  /** false: no Vol (a volume pane shows it) */
+  volume?: boolean;
 }) {
   const tone =
     legend && legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]";
   return (
-    <div className="pointer-events-none absolute left-2 top-1.5 z-10 flex flex-wrap items-baseline gap-x-2 text-[11px] tabular-nums">
+    <div className="pointer-events-none absolute left-2 top-1.5 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-baseline gap-x-2 text-[11px] leading-4 tabular-nums">
       <span className="font-semibold">{title}</span>
       {legend && (
         <>
@@ -195,9 +198,11 @@ export function ChartLegend({
           <span>
             C<span className={tone}> {formatPx(legend.c)}</span>
           </span>
-          <span>
-            Vol<span className={tone}> {VOL.format(legend.v)}</span>
-          </span>
+          {volume && (
+            <span>
+              Vol<span className={tone}> {VOL.format(legend.v)}</span>
+            </span>
+          )}
         </>
       )}
     </div>
