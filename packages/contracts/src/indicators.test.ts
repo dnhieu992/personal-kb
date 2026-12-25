@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type IndBar, movingAverage, rsi, rsiDivergences, rsiStudy, RSI_DEFAULTS, volumeStudy } from './indicators';
+import { type IndBar, movingAverage, rsi, rsiDivergences, rsiStudy, RSI_DEFAULTS, volumeStudy, utBotStudy } from './indicators';
 
 const bar = (c: number, v = 100, o = c): IndBar => ({ o, h: Math.max(o, c) + 0.5, l: Math.min(o, c) - 0.5, c, v });
 
@@ -81,5 +81,25 @@ describe('volumeStudy', () => {
     const big = volumeStudy([bar(1, 10), bar(1, 10), bar(1, 100)], { length: 2, maType: 'sma' });
     expect(big.level[2]).toBe(1);
     expect(volumeStudy([bar(1, 10), bar(1, 10), bar(1, 10), bar(1, 100)], { length: 3, maType: 'sma' }).level[3]).toBe(2);
+  });
+});
+
+describe('UT Bot', () => {
+  const bar = (c: number): IndBar => ({ o: c, h: c + 1, l: c - 1, c, v: 1 });
+
+  it('trails the close by key × ATR, only with the trend, and flips on a close through it', () => {
+    const s = utBotStudy([10, 11, 12, 11, 7, 8, 7, 12].map(bar), { key: 2, atrLength: 1 });
+    // ATR 1 bar = the true range: 2, 2, 2, 2, 5, 2, 2, 6
+    expect(s.stop).toEqual([6, 7, 8, 8, 17, 12, 11, 0]);
+    expect(s.up).toEqual([true, true, true, true, false, false, false, true]);
+    expect(s.signals).toEqual([{ idx: 4, side: 'sell' }, { idx: 7, side: 'buy' }]);
+  });
+
+  it('has no stop and no signal before the ATR is known', () => {
+    const s = utBotStudy([10, 11, 12, 5].map(bar), { key: 1, atrLength: 3 });
+    expect(s.stop.slice(0, 2)).toEqual([null, null]);
+    expect(s.stop[2]).toBe(10);
+    expect(s.signals).toEqual([{ idx: 3, side: 'sell' }]);
+    expect(utBotStudy([], { key: 3, atrLength: 10 })).toEqual({ stop: [], up: [], signals: [] });
   });
 });

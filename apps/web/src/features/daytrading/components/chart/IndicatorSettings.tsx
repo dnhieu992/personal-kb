@@ -3,11 +3,14 @@ import {
   RSI_LIMITS,
   RSI_MA_TYPES,
   RSI_SOURCES,
+  UT_BOT_DEFAULTS,
+  UT_BOT_LIMITS,
   VOLUME_DEFAULTS,
   VOLUME_LIMITS,
   type RsiMaType,
   type RsiOptions,
   type RsiSource,
+  type UtBotOptions,
   type VolumeMaType,
   type VolumeOptions,
 } from "@pkb/contracts";
@@ -15,7 +18,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Button, cx, Input, Select } from "@/shared/ui/primitives";
 
 /**
- * The coin chart's RSI and Volume indicators: on or off, inputs and colours (view preferences, kept in this browser
+ * The coin chart's RSI, Volume and UT Bot indicators: on or off, inputs and colours (view preferences, kept in this browser
  * like the theme), and TradingView-like settings boxes for them.
  */
 
@@ -230,6 +233,78 @@ export function VolumeSettings({
         <>
           <ColorRow label="Color of Levels" v={d.levelColor} onChange={(v) => setD((x) => ({ ...x, levelColor: v }))} />
           <NumRow label="Width of Levels" v={d.levelWidth} lim={LEVEL_WIDTH} onChange={(v) => setD((x) => ({ ...x, levelWidth: v }))} />
+        </>
+      }
+    />
+  );
+}
+
+// ---------- UT Bot ----------
+
+export interface UtBotPrefs {
+  on: boolean;
+  opts: UtBotOptions;
+  labels: boolean;
+  colors: { up: string; down: string };
+}
+const UT_BOT_PREFS: UtBotPrefs = {
+  on: true,
+  opts: UT_BOT_DEFAULTS,
+  labels: true,
+  colors: { up: "#089981", down: "#f23645" },
+};
+
+function cleanUtBot(raw: unknown): UtBotPrefs {
+  const r = obj(raw);
+  const o = obj(r.opts);
+  const c = obj(r.colors);
+  return {
+    on: bool(r.on, UT_BOT_PREFS.on),
+    opts: {
+      key: num(o.key, UT_BOT_LIMITS.key, UT_BOT_DEFAULTS.key),
+      atrLength: num(o.atrLength, UT_BOT_LIMITS.atrLength, UT_BOT_DEFAULTS.atrLength),
+    },
+    labels: bool(r.labels, UT_BOT_PREFS.labels),
+    colors: { up: hex(c.up, UT_BOT_PREFS.colors.up), down: hex(c.down, UT_BOT_PREFS.colors.down) },
+  };
+}
+export const useUtBotPrefs = () => useStoredPrefs("pkb.dt.chart.utbot", UT_BOT_PREFS, cleanUtBot);
+
+export function UtBotSettings({
+  value,
+  onSave,
+  onClose,
+}: {
+  value: UtBotPrefs;
+  onSave: (p: UtBotPrefs) => void;
+  onClose: () => void;
+}) {
+  const [d, setD] = useState(value);
+  const set = (k: keyof UtBotOptions, v: number) => setD((x) => ({ ...x, opts: { ...x.opts, [k]: v } }));
+  const color = (k: "up" | "down", v: string) => setD((x) => ({ ...x, colors: { ...x.colors, [k]: v } }));
+  return (
+    <SettingsPanel
+      title="UT Bot"
+      onDefaults={() => setD({ ...UT_BOT_PREFS, on: d.on })}
+      onClose={onClose}
+      onOk={() => (onSave({ ...d, on: true }), onClose())}
+      inputs={
+        <>
+          <NumRow
+            label="Key Value (sensitivity)"
+            hint="How many ATRs the stop trails the price by: smaller = closer, more signals"
+            v={d.opts.key}
+            lim={UT_BOT_LIMITS.key}
+            onChange={(v) => set("key", v)}
+          />
+          <NumRow label="ATR Period" v={d.opts.atrLength} lim={UT_BOT_LIMITS.atrLength} onChange={(v) => set("atrLength", v)} />
+        </>
+      }
+      style={
+        <>
+          <ColorRow label="Stop, trend up" v={d.colors.up} onChange={(v) => color("up", v)} />
+          <ColorRow label="Stop, trend down" v={d.colors.down} onChange={(v) => color("down", v)} />
+          <CheckRow label="Buy / Sell labels" v={d.labels} onChange={(v) => setD((x) => ({ ...x, labels: v }))} />
         </>
       }
     />

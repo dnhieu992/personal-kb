@@ -234,3 +234,58 @@ export function volumeStudy(bars: IndBar[], o: Pick<VolumeOptions, 'length' | 'm
   });
   return { avg, level, up: bars.map((b) => b.c >= b.o) };
 }
+
+// ---------- UT Bot ----------
+
+export interface UtBotOptions {
+  /** How many ATRs the stop trails the close by: smaller = closer, more signals. */
+  key: number;
+  atrLength: number;
+}
+export const UT_BOT_DEFAULTS: UtBotOptions = { key: 3, atrLength: 10 };
+export const UT_BOT_LIMITS = {
+  key: { min: 0.1, max: 20, step: 0.1 },
+  atrLength: { min: 1, max: 200, step: 1 },
+} as const;
+
+/** Average true range with Wilder's smoothing (Pine's ta.atr); the first bar's range is its high less its low. */
+export function atr(bars: IndBar[], length: number): (number | null)[] {
+  const tr = bars.map((b, i) => (i === 0 ? b.h - b.l : Math.max(b.h - b.l, Math.abs(b.h - bars[i - 1].c), Math.abs(b.l - bars[i - 1].c))));
+  return movingAverage(tr, length, 'smma');
+}
+
+export interface UtBotStudy {
+  /** The trailing stop: under the price while it is up, over it while it is down. */
+  stop: (number | null)[];
+  up: boolean[];
+  signals: { idx: number; side: 'buy' | 'sell' }[];
+}
+
+/**
+ * TradingView's UT Bot: a stop trails the close by `key` ATRs and only moves with the trend; a close through it flips
+ * the trend, which is the Buy (up through it) or Sell (down through it).
+ */
+export function utBotStudy(bars: IndBar[], o: UtBotOptions): UtBotStudy {
+  const range = atr(bars, o.atrLength);
+  const stop: (number | null)[] = bars.map(() => null);
+  const up = bars.map(() => true);
+  const signals: UtBotStudy['signals'] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const r = range[i];
+    if (r == null) continue;
+    const c = bars[i].c;
+    const gap = o.key * r;
+    const was = i > 0 ? stop[i - 1] : null;
+    if (was == null) {
+      stop[i] = c - gap;
+      continue;
+    }
+    const before = bars[i - 1].c;
+    if (c > was) stop[i] = before > was ? Math.max(was, c - gap) : c - gap;
+    else stop[i] = c < was && before < was ? Math.min(was, c + gap) : c + gap;
+    up[i] = c > stop[i]!;
+    if (c > stop[i]! && before <= was) signals.push({ idx: i, side: 'buy' });
+    if (c < stop[i]! && before >= was) signals.push({ idx: i, side: 'sell' });
+  }
+  return { stop, up, signals };
+}

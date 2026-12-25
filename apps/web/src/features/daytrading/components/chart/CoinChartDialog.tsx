@@ -2,6 +2,7 @@ import {
   DT_CHART_INTERVALS,
   rsiStudy,
   srChannels,
+  utBotStudy,
   volumeStudy,
   type DtCandle,
   type DtChartInterval,
@@ -9,12 +10,15 @@ import {
   type IndBar,
   type RsiStudy,
   type SrChannel,
+  type UtBotStudy,
   type VolumeStudy,
 } from "@pkb/contracts";
 import {
   createSeriesMarkers,
+  LineSeries,
   LineStyle,
   type IPriceLine,
+  type ISeriesApi,
   type MouseEventParams,
   type SeriesMarker,
   type Time,
@@ -39,9 +43,12 @@ import { IndicatorPanes } from "./indicator-panes";
 import {
   RsiSettings,
   useRsiPrefs,
+  useUtBotPrefs,
   useVolumePrefs,
+  UtBotSettings,
   VolumeSettings,
   type RsiPrefs,
+  type UtBotPrefs,
   type VolumePrefs,
 } from "./IndicatorSettings";
 import { SrChannelSettings, useSrPrefs } from "./SrChannelSettings";
@@ -50,7 +57,7 @@ import { SrChannelsPrimitive, type SrColors } from "./sr-channel-primitive";
 /**
  * A coin's live candle chart, for anywhere on the page: pass the coin, and optionally the order it was opened from.
  * Timeframes W1 to M5, the coin's buys and sales marked on the candles, the open ones' fill price as a dashed line,
- * TradingView's SR channel indicator on the candles, and Volume and RSI panes under them (each on / off, their
+ * TradingView's SR channel and UT Bot indicators on the candles, and Volume and RSI panes under them (each on / off, their
  * settings kept in this browser). With `buyLimit`, a + follows
  * the mouse up and down the chart: clicking it opens a limit buy at the price under the mouse.
  */
@@ -124,6 +131,7 @@ function CoinChart({
   colors,
   volume,
   rsi,
+  ut,
   onPick,
 }: {
   candles: DtCandle[];
@@ -135,6 +143,7 @@ function CoinChart({
   colors: SrColors;
   volume: { prefs: VolumePrefs; study: VolumeStudy };
   rsi: { prefs: RsiPrefs; study: RsiStudy };
+  ut: { prefs: UtBotPrefs; study: UtBotStudy };
   /** Set: a + at the mouse's height picks that price. */
   onPick?: (price: number) => void;
 }) {
@@ -143,6 +152,7 @@ function CoinChart({
     c: ReturnType<typeof createCandleChart>;
     markers: ReturnType<typeof createSeriesMarkers<Time>>;
     sr: SrChannelsPrimitive;
+    stop: ISeriesApi<"Line">;
     panes: IndicatorPanes;
     lines: IPriceLine[];
   } | null>(null);
@@ -176,8 +186,15 @@ function CoinChart({
     );
     const sr = new SrChannelsPrimitive();
     c.price.attachPrimitive(sr);
+    // UT Bot's trailing stop, on the candles
+    const stop = c.chart.addSeries(LineSeries, {
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
     const panes = new IndicatorPanes(c.chart);
-    made.current = { c, markers: createSeriesMarkers(c.price, []), sr, panes, lines: [] };
+    made.current = { c, markers: createSeriesMarkers(c.price, []), sr, stop, panes, lines: [] };
     placed.current = "no";
     // the panes' legends follow the panes when the window is resized
     const ro = new ResizeObserver(() => requestAnimationFrame(() => made.current && setTops(made.current.panes.tops())));
@@ -220,12 +237,35 @@ function CoinChart({
     m.c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(-2, from), to: last + 4 });
   }, [candles, marks]);
 
-  // buys and sales; the open positions' fill price
+  useEffect(() => {
+    const { prefs, study } = ut;
+    made.current?.stop.setData(
+      prefs.on
+        ? candles.flatMap((r, i) => {
+            const value = study.stop[i];
+            return value == null ? [] : [{ time: toTime(r[0]), value, color: study.up[i] ? prefs.colors.up : prefs.colors.down }];
+          })
+        : [],
+    );
+  }, [candles, ut]);
+
+  // buys and sales, UT Bot's signals; the open positions' fill price
   useEffect(() => {
     const m = made.current;
     if (!m) return;
-    m.markers.setMarkers(
-      marks.map(
+    const signals = ut.prefs.on && ut.prefs.labels ? ut.study.signals : [];
+    m.markers.setMarkers([
+      ...signals.map(
+        (s): SeriesMarker<Time> => ({
+          time: toTime(candles[s.idx][0]),
+          position: s.side === "buy" ? "belowBar" : "aboveBar",
+          shape: "square",
+          color: s.side === "buy" ? ut.prefs.colors.up : ut.prefs.colors.down,
+          size: 0.6,
+          text: s.side === "buy" ? "UT Buy" : "UT Sell",
+        }),
+      ),
+      ...marks.map(
         (k): SeriesMarker<Time> => ({
           time: toTime(candles[k.idx][0]),
           position: k.side === "buy" ? "belowBar" : "aboveBar",
@@ -238,7 +278,7 @@ function CoinChart({
           })(),
         }),
       ),
-    );
+    ].sort((a, b) => (a.time as number) - (b.time as number)));
     for (const l of m.lines) m.c.price.removePriceLine(l);
     // each open position: its fill, and its take profit when one is set
     m.lines = orders
@@ -267,7 +307,7 @@ function CoinChart({
           }),
         ];
       });
-  }, [marks, orders, candles, focusId]);
+  }, [marks, orders, candles, focusId, ut]);
 
   useEffect(() => {
     made.current?.sr.set(channels, colors);
@@ -276,7 +316,26 @@ function CoinChart({
   return (
     <div className="absolute inset-0" onMouseMove={track} onMouseLeave={() => setPlus(null)}>
       <div ref={box} className="absolute inset-0" />
-      <ChartLegend title={title} legend={hover ?? legendOf(candles[candles.length - 1])} volume={!volume.prefs.on} />
+      <ChartLegend title={title} legend={hover ?? legendOf(candles[candles.length - 1])} volume={!volume.prefs.on}>
+        {ut.prefs.on &&
+          (() => {
+            const i = at ?? candles.length - 1;
+            const up = ut.study.up[i];
+            const stop = ut.study.stop[i];
+            return (
+              <>
+                <span className="font-semibold">
+                  UT Bot {ut.prefs.opts.key} {ut.prefs.opts.atrLength}
+                </span>
+                {stop != null && (
+                  <span style={{ color: up ? ut.prefs.colors.up : ut.prefs.colors.down }}>
+                    {up ? "Up" : "Down"} · stop {formatPx(stop)}
+                  </span>
+                )}
+              </>
+            );
+          })()}
+      </ChartLegend>
       {volume.prefs.on && (
         <PaneLegend top={tops.volume}>
           {(() => {
@@ -377,7 +436,8 @@ export function CoinChartDialog({
   const [prefs, setPrefs] = useSrPrefs();
   const [volPrefs, setVolPrefs] = useVolumePrefs();
   const [rsiPrefs, setRsiPrefs] = useRsiPrefs();
-  const [settings, setSettings] = useState<"sr" | "volume" | "rsi" | null>(null);
+  const [utPrefs, setUtPrefs] = useUtBotPrefs();
+  const [settings, setSettings] = useState<"sr" | "ut" | "volume" | "rsi" | null>(null);
   const q = useDtCandles(symbol, interval);
   const orders = useDtCoinOrders(symbol);
   const candles = useMemo(() => q.data ?? [], [q.data]);
@@ -398,6 +458,7 @@ export function CoinChartDialog({
     [bars, volPrefs],
   );
   const rsi = useMemo(() => ({ prefs: rsiPrefs, study: rsiStudy(bars, rsiPrefs.opts) }), [bars, rsiPrefs]);
+  const ut = useMemo(() => ({ prefs: utPrefs, study: utBotStudy(bars, utPrefs.opts) }), [bars, utPrefs]);
 
   return (
     <Dialog open onClose={onClose} full>
@@ -435,6 +496,12 @@ export function CoinChartDialog({
             onSettings={() => setSettings((s) => (s === "sr" ? null : "sr"))}
           />
           <IndicatorToggle
+            label="UT Bot"
+            on={utPrefs.on}
+            onToggle={() => setUtPrefs({ ...utPrefs, on: !utPrefs.on })}
+            onSettings={() => setSettings((s) => (s === "ut" ? null : "ut"))}
+          />
+          <IndicatorToggle
             label="Volume"
             on={volPrefs.on}
             onToggle={() => setVolPrefs({ ...volPrefs, on: !volPrefs.on })}
@@ -465,6 +532,7 @@ export function CoinChartDialog({
               colors={prefs.colors}
               volume={volume}
               rsi={rsi}
+              ut={ut}
               onPick={buyLimit ? setBuyAt : undefined}
             />
           ) : q.error ? (
@@ -479,6 +547,7 @@ export function CoinChartDialog({
           {settings === "sr" && (
             <SrChannelSettings value={prefs} onSave={setPrefs} onClose={() => setSettings(null)} />
           )}
+          {settings === "ut" && <UtBotSettings value={utPrefs} onSave={setUtPrefs} onClose={() => setSettings(null)} />}
           {settings === "volume" && (
             <VolumeSettings value={volPrefs} onSave={setVolPrefs} onClose={() => setSettings(null)} />
           )}

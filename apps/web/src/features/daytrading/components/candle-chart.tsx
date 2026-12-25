@@ -9,6 +9,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import type { ReactNode } from "react";
 import { formatPx } from "../api";
 
 /**
@@ -28,18 +29,25 @@ export interface Theme {
   grid: string;
   border: string;
   entry: string;
+  /** black and white candles: outline, wick and falling body in ink; a rising body is empty (the page behind it) */
+  ink: string;
+  empty: string;
 }
 const LIGHT: Theme = {
   text: "#131722",
   grid: "#f0f3fa",
   border: "#e0e3eb",
   entry: "#787b86",
+  ink: "#000000",
+  empty: "#ffffff",
 };
 const DARK: Theme = {
   text: "#d1d4dc",
   grid: "#2a2e39",
   border: "#2a2e39",
   entry: "#868993",
+  ink: "#d1d4dc",
+  empty: "#17171b",
 };
 
 export interface Legend {
@@ -99,12 +107,14 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volum
     localization: { priceFormatter: (p: number) => formatPx(p) },
   });
   const price = chart.addSeries(CandlestickSeries, {
-    upColor: UP,
-    downColor: DOWN,
-    borderVisible: false,
-    wickUpColor: UP,
-    wickDownColor: DOWN,
+    upColor: theme.empty,
+    downColor: theme.ink,
+    borderVisible: true,
+    borderColor: theme.ink,
+    wickColor: theme.ink,
     priceLineVisible: true,
+    // its own colour: the last candle's would be white after a rise
+    priceLineColor: theme.entry,
     lastValueVisible: true,
   });
   const volume = withVolume
@@ -173,11 +183,14 @@ export function ChartLegend({
   title,
   legend,
   volume = true,
+  children,
 }: {
   title: string;
   legend: Legend | null;
   /** false: no Vol (a volume pane shows it) */
   volume?: boolean;
+  /** a line of its own under the prices, for an indicator drawn on the candles */
+  children?: ReactNode;
 }) {
   const tone =
     legend && legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]";
@@ -205,6 +218,7 @@ export function ChartLegend({
           )}
         </>
       )}
+      {children && <span className="flex basis-full gap-x-2">{children}</span>}
     </div>
   );
 }
