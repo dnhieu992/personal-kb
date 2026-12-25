@@ -39,7 +39,8 @@ export class StyleService {
           ? []
           : [{ id: r.id, kind: r.kind, topic: r.topic, text: r.text, state: r.state, answer: r.answer, fits: trades(r.detail.fits), against: trades(r.detail.against), updatedAt: r.updatedAt.toISOString() }],
       ),
-      buys: { total: cases.length, noted: cases.filter((c) => c.reason).length, needed: DT_STYLE_MIN_NOTED },
+      // a buy that never filled has no place in the Journal to write a reason: it counts only when it came with one
+      buys: { total: cases.filter((c) => c.filledAt || c.reason).length, noted: cases.filter((c) => c.reason).length, needed: DT_STYLE_MIN_NOTED },
       exams: { all: examScore(list), last30: examScore(list.slice(0, 30)), recent: list.slice(0, RECENT) },
     };
   }

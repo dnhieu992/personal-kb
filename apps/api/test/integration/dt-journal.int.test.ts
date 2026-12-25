@@ -100,6 +100,15 @@ describe.skipIf(!IT_URL)('day trading: the journal and what is learned from it',
     expect((await journal.cases()).cases).toEqual([]);
   });
 
+  it('a buy that never filled is not one still waiting for a reason', async () => {
+    const o = await page.limitBuy(buy());
+    expect((await style.get()).buys).toMatchObject({ total: 0, noted: 0 });
+    await fill(o.id);
+    expect((await style.get()).buys).toMatchObject({ total: 1, noted: 0 });
+    await page.limitBuy(buy({ price: 90, reason: 'mua thêm nếu giảm' }));
+    expect((await style.get()).buys).toMatchObject({ total: 2, noted: 1 });
+  });
+
   it('takes reasons for old exchange orders and for coins passed on', async () => {
     await db.ds.getRepository(DtPastTradeEntity).insert({ exchangeOrderId: '777', symbol: 'SOLUSDT', side: 'BUY', qty: 1, quote: 50, at: new Date(START - 86_400_000) });
     await page.noteOrder('777', { kind: 'buy', reason: 'đáy cũ' });
