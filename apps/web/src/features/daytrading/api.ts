@@ -4,6 +4,8 @@ import type {
   AgentTokenCreated,
   DtAutoSet,
   DtAutoState,
+  DtBacktestItem,
+  DtBacktestReport,
   DtCandle,
   DtChartInterval,
   DtCoinStats,
@@ -148,6 +150,9 @@ export const dtApi = {
   autoSet: ({ symbol, ...body }: DtAutoSet & { symbol: string }) =>
     http.put<DtAutoState>(`/daytrading/watchlist/${symbol}/auto`, body),
   autoStop: () => http.post<DtAutoState>("/daytrading/auto/stop"),
+  backtests: () => http.get<DtBacktestItem[]>("/daytrading/backtests"),
+  backtest: (id: string) =>
+    http.get<DtBacktestReport>(`/daytrading/backtests/${id}`),
   notes: () => http.get<DtNote[]>("/daytrading/notes"),
   noteAdd: (v: DtNoteInput) => http.post<DtNote>("/daytrading/notes", v),
   noteUpdate: (v: { id: string; text: string }) =>
@@ -198,6 +203,8 @@ export const dtKeys = {
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
   auto: () => ["daytrading", "auto"] as const,
+  backtests: () => ["daytrading", "backtests"] as const,
+  backtest: (id: string) => ["daytrading", "backtests", id] as const,
   notes: () => ["daytrading", "notes"] as const,
   reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
     ["daytrading", "reviews", filter, symbol ?? "", cursor ?? ""] as const,
@@ -272,6 +279,17 @@ export const useDtAuto = () =>
     queryKey: dtKeys.auto(),
     queryFn: dtApi.auto,
     refetchInterval: 30_000,
+  });
+
+export const useDtBacktests = () =>
+  useQuery({ queryKey: dtKeys.backtests(), queryFn: dtApi.backtests });
+
+export const useDtBacktest = (id: string | null) =>
+  useQuery({
+    queryKey: dtKeys.backtest(id ?? ""),
+    queryFn: () => dtApi.backtest(id!),
+    enabled: !!id,
+    placeholderData: keepPreviousData,
   });
 
 export const useDtNotes = () =>

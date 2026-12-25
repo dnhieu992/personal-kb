@@ -871,3 +871,105 @@ export interface DtAutoState {
   /** newest first */
   decisions: DtAutoDecision[];
 }
+
+// ---- Backtest: dry runs of the auto trader on the past, made by the agent (no order is ever placed for one) ----
+
+const amount = z.number().finite();
+const day = z.string().datetime();
+export const DtBacktestTrade = z.object({
+  n: z.number().int().positive(),
+  /** which of the periods, from 0 */
+  segment: z.number().int().nonnegative(),
+  boughtAt: day,
+  buyPrice: price,
+  sizeUsdt: z.number().positive().finite(),
+  tp: price,
+  sl: price.nullable(),
+  soldAt: day.nullable(),
+  sellPrice: price.nullable(),
+  /** sold = Claude sold it by its own judgement; open = still held when its period ended, valued at the price then */
+  result: z.enum(['tp', 'sl', 'sold', 'open']),
+  pnlUsdt: amount,
+  /** the worst dip under the buy while held, % */
+  dipPct: amount,
+  reason: z.string().max(4000),
+  exitReason: z.string().max(4000).nullable(),
+});
+export type DtBacktestTrade = z.infer<typeof DtBacktestTrade>;
+
+/** One period: a fresh account of the budget, so the periods can be compared. */
+export const DtBacktestSegment = z.object({
+  from: day,
+  to: day,
+  buys: z.number().int(),
+  closed: z.number().int(),
+  wins: z.number().int(),
+  realisedUsdt: amount,
+  openUsdt: amount,
+  totalPct: amount,
+  /** the budget put in at its start and held to its end */
+  holdPct: amount,
+  drawdownPct: amount,
+  /** % of the random buyers it did better than */
+  beatRandomPct: amount,
+});
+export type DtBacktestSegment = z.infer<typeof DtBacktestSegment>;
+
+export const DtBacktestSummary = z.object({
+  budgetUsdt: amount,
+  buys: z.number().int(),
+  closed: z.number().int(),
+  wins: z.number().int(),
+  open: z.number().int(),
+  tp: z.number().int(),
+  sold: z.number().int(),
+  sl: z.number().int(),
+  realisedUsdt: amount,
+  openUsdt: amount,
+  totalUsdt: amount,
+  holdUsdt: amount,
+  drawdownUsdt: amount,
+  avgWinUsdt: amount.nullable(),
+  avgLossUsdt: amount.nullable(),
+  medianDays: amount.nullable(),
+  investedPct: amount,
+  looks: z.number().int(),
+  failedLooks: z.number().int(),
+  refused: z.number().int(),
+  costUsd: amount,
+  /** how often the low it expected (to hold 8 times of 10 for 30 days) did hold */
+  expectedLow: z.object({ tests: z.number().int(), held: z.number().int() }),
+  /** the same orders placed at random hours, many times: its total against theirs */
+  random: z.object({ runs: z.number().int(), beatPct: amount, low: amount, median: amount, high: amount }),
+  /** the part after the model's training ended: what it cannot have read about */
+  unseen: z.object({ from: day, buys: z.number().int(), closed: z.number().int(), totalUsdt: amount }),
+  /** asked outright which coin and month the hidden charts were */
+  guesses: z.object({ asked: z.number().int(), coin: z.number().int(), period: z.number().int() }).nullable(),
+});
+export type DtBacktestSummary = z.infer<typeof DtBacktestSummary>;
+
+export const DtBacktestId = z.string().regex(/^[a-z0-9-]{3,40}$/);
+export const DtBacktestReport = z.object({
+  id: DtBacktestId,
+  symbol: DtSymbol,
+  model: z.string().min(1).max(60),
+  createdAt: day,
+  /** periods planned; fewer in `segments` = the run was cut short */
+  planned: z.number().int().positive(),
+  summary: DtBacktestSummary,
+  segments: z.array(DtBacktestSegment).min(1).max(60),
+  /** profit in USDT at the end of each day, added up over the periods */
+  curve: z.array(z.object({ t: day, claude: amount, hold: amount })).max(4000),
+  trades: z.array(DtBacktestTrade).max(2000),
+});
+export type DtBacktestReport = z.infer<typeof DtBacktestReport>;
+
+export interface DtBacktestItem {
+  id: string;
+  symbol: string;
+  createdAt: string;
+  from: string;
+  to: string;
+  buys: number;
+  totalUsdt: number;
+}

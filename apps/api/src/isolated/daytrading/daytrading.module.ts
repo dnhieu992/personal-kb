@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ENV, Env } from '../../platform/config/config';
 import { AutoTradeService } from './auto-trade.service';
+import { BacktestsService } from './backtests.service';
 import { BinanceTradeClient } from './binance-trade.client';
 import { BinanceClient } from './binance.client';
 import { BingxTradeClient } from './bingx-trade.client';
@@ -9,6 +10,7 @@ import { DaytradingAgentController } from './daytrading-agent.controller';
 import { DaytradingSyncService } from './daytrading-sync.service';
 import { DaytradingController } from './daytrading.controller';
 import { DtAutoDecisionEntity } from './dt-auto-decision.entity';
+import { DtBacktestReportEntity } from './dt-backtest-report.entity';
 import { DtCoinFactsEntity } from './dt-coin-facts.entity';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
 import { DtNoteEntity } from './dt-note.entity';
@@ -38,7 +40,7 @@ import { WatchlistService } from './watchlist.service';
  * Orders placed on the exchange by hand (since DAYTRADING_IMPORT_FROM) are synced into the same history. No analysis and no model calls here.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtWatchlistEntity, DtNoteEntity, DtExchangeSellEntity, DtPriceDayEntity, DtPositionReviewEntity, DtPastTradeEntity, DtCoinFactsEntity, DtAutoDecisionEntity])],
+  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtWatchlistEntity, DtNoteEntity, DtExchangeSellEntity, DtPriceDayEntity, DtPositionReviewEntity, DtPastTradeEntity, DtCoinFactsEntity, DtAutoDecisionEntity, DtBacktestReportEntity])],
   controllers: [DaytradingController, DaytradingAgentController],
   providers: [
     SignalsService,
@@ -48,6 +50,7 @@ import { WatchlistService } from './watchlist.service';
     OrdersService,
     ReviewsService,
     AutoTradeService,
+    BacktestsService,
     MarketService,
     FactsService,
     DaytradingSyncService,

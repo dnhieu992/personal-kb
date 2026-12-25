@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   DtAutoSet,
+  DtBacktestId,
   DtCandleQuery,
   DtCoinSizeInput,
   DtGlobalSizeInput,
@@ -27,6 +28,7 @@ import {
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { AutoTradeService } from './auto-trade.service';
+import { BacktestsService } from './backtests.service';
 import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { OrdersService } from './orders.service';
@@ -50,6 +52,7 @@ export class DaytradingController {
     private readonly reviews: ReviewsService,
     private readonly facts: FactsService,
     private readonly auto: AutoTradeService,
+    private readonly backtests: BacktestsService,
   ) {}
 
   @Get('overview')
@@ -238,6 +241,18 @@ export class DaytradingController {
   @HttpCode(200)
   autoStop() {
     return this.auto.stopAll();
+  }
+
+  // ---- backtests (dry runs the agent made on the past) ----
+
+  @Get('backtests')
+  backtestList() {
+    return this.backtests.list();
+  }
+
+  @Get('backtests/:id')
+  backtest(@Param('id', new ZodPipe(DtBacktestId)) id: string) {
+    return this.backtests.get(id);
   }
 
   // ---- notebook (the agent reads it before analysing) ----

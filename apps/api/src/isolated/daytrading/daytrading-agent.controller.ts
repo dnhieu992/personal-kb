@@ -1,9 +1,10 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignalQuery, DtAgentSignals, DtAutoDecide, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
+import { DtAgentSignalQuery, DtAgentSignals, DtAutoDecide, DtBacktestReport, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
 import { AutoTradeService } from './auto-trade.service';
+import { BacktestsService } from './backtests.service';
 import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { NotesService } from './notes.service';
@@ -31,6 +32,7 @@ export class DaytradingAgentController {
     private readonly reviews: ReviewsService,
     private readonly facts: FactsService,
     private readonly auto: AutoTradeService,
+    private readonly backtests: BacktestsService,
   ) {}
 
   @Get('watchlist')
@@ -108,6 +110,14 @@ export class DaytradingAgentController {
   @AgentRoute('daytrading:read')
   setup() {
     return this.sizes.get();
+  }
+
+  /** A dry run on the past, for the Backtest tab; the same id again replaces it. */
+  @Post('backtests')
+  @AgentRoute('daytrading:write')
+  @HttpCode(200)
+  backtest(@Body(new ZodPipe(DtBacktestReport)) dto: DtBacktestReport) {
+    return this.backtests.save(dto);
   }
 
   /** The coins Claude trades on its own (switched on by the owner), their budgets, its orders and past decisions. */
