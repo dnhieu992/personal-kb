@@ -179,6 +179,7 @@ export function PlaceOrderDialog({
   const def = defaultSizeFor(setup.data, signal.symbol, signal.risk);
   const [size, setSize] = useState<string | null>(null);
   const place = useDtMutation(dtApi.place);
+  const [reason, setReason] = useState("");
   // filled in from the size setup for this risk level; any amount may be typed
   const suggested = def != null && def > 0 ? def : null;
   const shown = size ?? (suggested != null ? String(suggested) : "");
@@ -192,7 +193,7 @@ export function PlaceOrderDialog({
         onSubmit={(e) => {
           e.preventDefault();
           place.mutate(
-            { signalId: signal.id, sizeUsdt: value },
+            { signalId: signal.id, sizeUsdt: value, reason: reason.trim() },
             {
               onSuccess: (o) => {
                 toast(
@@ -267,6 +268,16 @@ export function PlaceOrderDialog({
             )}
           </label>
         )}
+        <label className="block space-y-1 text-sm">
+          <span className="text-fg-muted">Why you take it</span>
+          <Textarea
+            rows={2}
+            maxLength={2000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="In your own words: Claude learns your way of trading from this"
+          />
+        </label>
         <p className="text-xs text-fg-subtle">
           A GTC limit buy on{" "}
           {exchange.data?.exchange === "bingx" ? "BingX" : "Binance"}

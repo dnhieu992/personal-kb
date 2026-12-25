@@ -46,6 +46,10 @@ export type DtCandle = z.infer<typeof DtCandle>;
 export const DtCandles = z.array(DtCandle).max(2000);
 
 const price = z.number().positive().finite();
+
+/** The timeframes of a coin's chart. */
+export const DT_CHART_INTERVALS = ['1w', '1d', '4h', '1h', '30m', '15m', '5m'] as const;
+export type DtChartInterval = (typeof DT_CHART_INTERVALS)[number];
 const isLong = (v: { entry: number; take_profit: number; stop_loss: number }) => v.stop_loss < v.entry && v.entry < v.take_profit;
 const LONG_MSG = { message: 'A long needs stop loss < entry < take profit', path: ['entry'] };
 
@@ -322,24 +326,36 @@ export interface DtOrdersSummary {
   open: { id: string; symbol: string; heldQty: number; costLeftUsdt: number }[];
 }
 
+/** Why you did it, in your own words: what the agent learns your way of trading from (Journal). */
+const reason = z.string().trim().max(2000);
+
 /** Place a real limit buy for a signal; size defaults to the size setup for its risk level, any size may be asked for. */
 export const DtPlaceOrder = z.object({
   signalId: z.string().uuid(),
   sizeUsdt: z.number().positive().finite().optional(),
+  reason: reason.optional(),
 });
 export type DtPlaceOrder = z.infer<typeof DtPlaceOrder>;
 
 /**
  * A limit buy placed by hand (Setup → Limit buys), with no signal: at `price` for the coin, any size (defaults to the
  * size setup for the risk level picked). GTC: it waits until it fills or is
- * cancelled; TP and SL are set on the position once bought.
+ * cancelled. TP and SL, when given, go on the exchange once it fills; they can also be set on the position later.
  */
-export const DtLimitBuy = z.object({
-  symbol: DtSymbol,
-  price,
-  risk: DtRisk,
-  sizeUsdt: z.number().positive().finite().optional(),
-});
+export const DtLimitBuy = z
+  .object({
+    symbol: DtSymbol,
+    price,
+    risk: DtRisk,
+    sizeUsdt: z.number().positive().finite().optional(),
+    tp: price.nullable().optional(),
+    sl: price.nullable().optional(),
+    reason: reason.optional(),
+    /** the chart it was placed from, when it was */
+    timeframe: z.enum(DT_CHART_INTERVALS).optional(),
+  })
+  .refine((v) => v.tp == null || v.tp > v.price, { message: 'Take profit must be above the buy price', path: ['tp'] })
+  .refine((v) => v.sl == null || v.sl < v.price, { message: 'Stop loss must be below the buy price', path: ['sl'] });
 export type DtLimitBuy = z.infer<typeof DtLimitBuy>;
 
 /**
@@ -347,10 +363,14 @@ export type DtLimitBuy = z.infer<typeof DtLimitBuy>;
  * is a limit sell, SL alone a stop-limit sell, both one OCO.
  */
 export const DtSetExits = z
-  .object({ tp: price.nullable().optional(), sl: price.nullable().optional() })
+  .object({ tp: price.nullable().optional(), sl: price.nullable().optional(), reason: reason.optional() })
   .refine((v) => v.tp !== undefined || v.sl !== undefined, { message: 'Give tp, sl or both', path: ['tp'] })
   .refine((v) => v.tp == null || v.sl == null || v.sl < v.tp, { message: 'Stop loss must be below take profit', path: ['sl'] });
 export type DtSetExits = z.infer<typeof DtSetExits>;
+
+/** Cancelling a waiting buy or selling a held position at market, with why. */
+export const DtCloseOrder = z.object({ reason: reason.optional() });
+export type DtCloseOrder = z.infer<typeof DtCloseOrder>;
 
 /** Last prices of up to 50 pairs: `symbols=ETHUSDT,NEARUSDT`. */
 export const DtPricesQuery = z.object({
@@ -409,11 +429,9 @@ export const DtPriceDayQuery = z.object({
 export type DtPriceDayQuery = z.infer<typeof DtPriceDayQuery>;
 
 /**
- * A coin's chart: its timeframes, W1 to M5, and how many candles it loads (enough history for the SR channel
- * indicator's 290-bar loopback; the chart opens on the last ~120).
+ * How many candles a coin's chart loads (enough history for the SR channel indicator's 290-bar loopback; the chart
+ * opens on the last ~120).
  */
-export const DT_CHART_INTERVALS = ['1w', '1d', '4h', '1h', '30m', '15m', '5m'] as const;
-export type DtChartInterval = (typeof DT_CHART_INTERVALS)[number];
 export const DT_CHART_CANDLES = 600;
 /** GET candles: the coin's last DT_CHART_CANDLES candles as DtCandle[], oldest first, the last one still open. */
 export const DtCandleQuery = z.object({ symbol: DtSymbol, interval: z.enum(DT_CHART_INTERVALS).default('1d') });
@@ -609,6 +627,9 @@ export interface DtPositionBuy {
   source: DtBuySource;
   /** the run's average buy price once this buy is in */
   avgAfter: number;
+  /** its take profit and stop loss as they stand (or stood at the end) */
+  tp: number | null;
+  sl: number | null;
   status: DtOrderStatus;
   soldQty: number | null;
   exitPrice: number | null;
@@ -680,8 +701,8 @@ export const DtReviewKey = z.string().regex(/^[A-Za-z0-9-]{1,64}$/, 'An order id
 export const DtReviewInput = z.object({ rating: DtRating, comment: z.string().trim().max(2000).default('') });
 export type DtReviewInput = z.infer<typeof DtReviewInput>;
 
-/** unreviewed also lists the positions bought into again since they were rated. */
-export const DT_REVIEW_FILTERS = ['unreviewed', 'all', ...DT_RATINGS] as const;
+/** noreason: a buy of yours in it has no reason yet. unreviewed also lists the positions bought into again since they were rated. */
+export const DT_REVIEW_FILTERS = ['noreason', 'unreviewed', 'all', ...DT_RATINGS] as const;
 export type DtReviewFilter = (typeof DT_REVIEW_FILTERS)[number];
 export const DtReviewQuery = z.object({
   filter: z.enum(DT_REVIEW_FILTERS).default('unreviewed'),
@@ -709,11 +730,56 @@ export interface DtReviewItem {
   review: DtReview | null;
   /** bought into again since it was rated */
   stale: boolean;
+  /** why you bought, moved the exits and sold, oldest first */
+  notes: DtJournalEntry[];
 }
+
+export interface DtReviewCounts {
+  unreviewed: number;
+  total: number;
+  /** positions with a buy of yours that has no reason yet */
+  noReason: number;
+}
+
+/** buy / sell: the reason of that order's buy or sale · exits: its TP / SL changed · skip: a coin looked at and passed on. */
+export const DT_JOURNAL_KINDS = ['buy', 'exits', 'sell', 'skip'] as const;
+export type DtJournalKind = (typeof DT_JOURNAL_KINDS)[number];
+
+export interface DtJournalEntry {
+  id: string;
+  kind: DtJournalKind;
+  symbol: string;
+  /** null for a skip */
+  orderId: string | null;
+  /** '' = not written yet */
+  reason: string;
+  /** buy: the plan when it was placed · exits: the exits after the change, and before it */
+  detail: {
+    price?: number;
+    sizeUsdt?: number;
+    tp?: number | null;
+    sl?: number | null;
+    before?: { tp: number | null; sl: number | null };
+    timeframe?: DtChartInterval;
+  };
+  /** when it was done */
+  at: string;
+  /** when the reason was written; null while there is none */
+  notedAt: string | null;
+}
+
+/** The reason of a buy or a sale, written or changed afterwards. */
+export const DtOrderNoteInput = z.object({ kind: z.enum(['buy', 'sell']), reason });
+export type DtOrderNoteInput = z.infer<typeof DtOrderNoteInput>;
+export const DtJournalInput = z.object({ reason });
+export type DtJournalInput = z.infer<typeof DtJournalInput>;
+/** A coin you looked at and did not buy, with why: what you leave alone is half of how you trade. */
+export const DtSkipInput = z.object({ symbol: DtSymbol, reason: reason.pipe(z.string().min(1, 'Say why')) });
+export type DtSkipInput = z.infer<typeof DtSkipInput>;
 
 export interface DtReviewPage extends Page<DtReviewItem> {
   /** over every position, whatever the filter */
-  counts: { unreviewed: number; total: number };
+  counts: DtReviewCounts;
   /** every coin with a position, A→Z */
   symbols: string[];
 }
@@ -721,7 +787,7 @@ export interface DtReviewPage extends Page<DtReviewItem> {
 export interface DtReviewSaved {
   key: string;
   review: DtReview;
-  counts: { unreviewed: number; total: number };
+  counts: DtReviewCounts;
 }
 
 /** POST reviews/import: what reading the exchange's older orders brought in. */
@@ -872,104 +938,144 @@ export interface DtAutoState {
   decisions: DtAutoDecision[];
 }
 
-// ---- Backtest: dry runs of the auto trader on the past, made by the agent (no order is ever placed for one) ----
+// ---- Your style: what the agent learned from your journal, and how well it can copy you ----
 
-const amount = z.number().finite();
-const day = z.string().datetime();
-export const DtBacktestTrade = z.object({
-  n: z.number().int().positive(),
-  /** which of the periods, from 0 */
-  segment: z.number().int().nonnegative(),
-  boughtAt: day,
-  buyPrice: price,
-  sizeUsdt: z.number().positive().finite(),
-  tp: price,
-  sl: price.nullable(),
-  soldAt: day.nullable(),
-  sellPrice: price.nullable(),
-  /** sold = Claude sold it by its own judgement; open = still held when its period ended, valued at the price then */
-  result: z.enum(['tp', 'sl', 'sold', 'open']),
-  pnlUsdt: amount,
-  /** the worst dip under the buy while held, % */
-  dipPct: amount,
-  reason: z.string().max(4000),
-  exitReason: z.string().max(4000).nullable(),
-});
-export type DtBacktestTrade = z.infer<typeof DtBacktestTrade>;
+/** Buys of yours with a reason that the agent needs before it may buy on its own. */
+export const DT_STYLE_MIN_NOTED = 30;
 
-/** One period: a fresh account of the budget, so the periods can be compared. */
-export const DtBacktestSegment = z.object({
-  from: day,
-  to: day,
-  buys: z.number().int(),
-  closed: z.number().int(),
-  wins: z.number().int(),
-  realisedUsdt: amount,
-  openUsdt: amount,
-  totalPct: amount,
-  /** the budget put in at its start and held to its end */
-  holdPct: amount,
-  drawdownPct: amount,
-  /** % of the random buyers it did better than */
-  beatRandomPct: amount,
-});
-export type DtBacktestSegment = z.infer<typeof DtBacktestSegment>;
-
-export const DtBacktestSummary = z.object({
-  budgetUsdt: amount,
-  buys: z.number().int(),
-  closed: z.number().int(),
-  wins: z.number().int(),
-  open: z.number().int(),
-  tp: z.number().int(),
-  sold: z.number().int(),
-  sl: z.number().int(),
-  realisedUsdt: amount,
-  openUsdt: amount,
-  totalUsdt: amount,
-  holdUsdt: amount,
-  drawdownUsdt: amount,
-  avgWinUsdt: amount.nullable(),
-  avgLossUsdt: amount.nullable(),
-  medianDays: amount.nullable(),
-  investedPct: amount,
-  looks: z.number().int(),
-  failedLooks: z.number().int(),
-  refused: z.number().int(),
-  costUsd: amount,
-  /** how often the low it expected (to hold 8 times of 10 for 30 days) did hold */
-  expectedLow: z.object({ tests: z.number().int(), held: z.number().int() }),
-  /** the same orders placed at random hours, many times: its total against theirs */
-  random: z.object({ runs: z.number().int(), beatPct: amount, low: amount, median: amount, high: amount }),
-  /** the part after the model's training ended: what it cannot have read about */
-  unseen: z.object({ from: day, buys: z.number().int(), closed: z.number().int(), totalUsdt: amount }),
-  /** asked outright which coin and month the hidden charts were */
-  guesses: z.object({ asked: z.number().int(), coin: z.number().int(), period: z.number().int() }).nullable(),
-});
-export type DtBacktestSummary = z.infer<typeof DtBacktestSummary>;
-
-export const DtBacktestId = z.string().regex(/^[a-z0-9-]{3,40}$/);
-export const DtBacktestReport = z.object({
-  id: DtBacktestId,
-  symbol: DtSymbol,
-  model: z.string().min(1).max(60),
-  createdAt: day,
-  /** periods planned; fewer in `segments` = the run was cut short */
-  planned: z.number().int().positive(),
-  summary: DtBacktestSummary,
-  segments: z.array(DtBacktestSegment).min(1).max(60),
-  /** profit in USDT at the end of each day, added up over the periods */
-  curve: z.array(z.object({ t: day, claude: amount, hold: amount })).max(4000),
-  trades: z.array(DtBacktestTrade).max(2000),
-});
-export type DtBacktestReport = z.infer<typeof DtBacktestReport>;
-
-export interface DtBacktestItem {
-  id: string;
+/** One buy of yours as the agent reads it to learn from (GET agent/daytrading/journal). */
+export interface DtTradeCase {
+  orderId: string;
   symbol: string;
-  createdAt: string;
-  from: string;
-  to: string;
-  buys: number;
-  totalUsdt: number;
+  /** from before this app followed the exchange: rebuilt, fees estimated */
+  past: boolean;
+  placedAt: string;
+  filledAt: string | null;
+  price: number;
+  sizeUsdt: number;
+  /** the exits planned when it was placed, or as they stand when that was not recorded */
+  tp: number | null;
+  sl: number | null;
+  timeframe: DtChartInterval | null;
+  reason: string;
+  reasonAt: string | null;
+  /** 1 = opened the position, 2 and more = bought into it again (DCA); null while not filled */
+  buyNo: number | null;
+  avgBefore: number | null;
+  status: DtOrderStatus;
+  exitPrice: number | null;
+  closedAt: string | null;
+  closeReason: DtOrderCloseReason | null;
+  pnlUsdt: number | null;
+  /** what you changed on it later, oldest first */
+  changes: { at: string; kind: 'exits' | 'sell'; tp: number | null; sl: number | null; reason: string }[];
+  /** your rating of the position it belongs to */
+  rating: DtRating | null;
+  comment: string;
 }
+export interface DtAgentJournal {
+  /** oldest first; only your own buys, never the agent's */
+  cases: DtTradeCase[];
+  skips: { id: string; symbol: string; at: string; reason: string }[];
+}
+
+export const DT_STYLE_TOPICS = ['coin', 'entry', 'size', 'tp', 'dca', 'exit', 'stay_out'] as const;
+export const DtStyleTopic = z.enum(DT_STYLE_TOPICS);
+export type DtStyleTopic = z.infer<typeof DtStyleTopic>;
+
+/** draft: the agent's, replaced each time it learns · confirmed / edited / rejected / answered: yours, it never changes them. */
+export type DtStyleState = 'draft' | 'confirmed' | 'edited' | 'rejected' | 'answered';
+
+export interface DtStyleTrade {
+  orderId: string;
+  symbol: string;
+  at: string;
+}
+export interface DtStyleItem {
+  id: string;
+  kind: 'rule' | 'question';
+  topic: DtStyleTopic;
+  text: string;
+  state: DtStyleState;
+  /** your answer to a question */
+  answer: string;
+  /** trades of yours that show it, and that go against it */
+  fits: DtStyleTrade[];
+  against: DtStyleTrade[];
+  updatedAt: string;
+}
+
+/** How often the agent, shown only the market of that moment, would have done what you did. */
+export interface DtExamScore {
+  tests: number;
+  /** picked the coin you bought */
+  hits: number;
+  /** what blind guessing would have got */
+  chance: number;
+  /** on the hits: the middle distance (%) between its entry, TP and yours; null without any */
+  entryOff: number | null;
+  tpOff: number | null;
+}
+export interface DtExam {
+  orderId: string;
+  /** the coin you bought, and when you placed it */
+  symbol: string;
+  at: string;
+  /** the coins it could pick from */
+  options: string[];
+  /** null: it would have bought nothing */
+  pick: string | null;
+  entry: number | null;
+  tp: number | null;
+  why: string;
+  yours: { price: number; tp: number | null };
+  takenAt: string;
+}
+export interface DtStyle {
+  /** your way of trading in a few sentences; null until it learned once */
+  summary: { text: string; at: string; trades: number } | null;
+  items: DtStyleItem[];
+  /** buys of yours, and those with a reason; the agent buys on its own from `needed` noted ones on */
+  buys: { total: number; noted: number; needed: number };
+  exams: { all: DtExamScore; last30: DtExamScore; recent: DtExam[] };
+}
+
+const styleText = z.string().trim().min(1).max(1000);
+/** A rule in your own words. */
+export const DtStyleInput = z.object({ topic: DtStyleTopic, text: styleText });
+export type DtStyleInput = z.infer<typeof DtStyleInput>;
+/** state draft gives a rule back to the agent; a new text makes it yours; an answer closes a question. */
+export const DtStylePatch = z
+  .object({ text: styleText.optional(), state: z.enum(['draft', 'confirmed', 'rejected']).optional(), answer: styleText.optional() })
+  .refine((v) => v.text !== undefined || v.state !== undefined || v.answer !== undefined, { message: 'Nothing to change' });
+export type DtStylePatch = z.infer<typeof DtStylePatch>;
+
+const caseIds = z.array(DtReviewKey).max(200).default([]);
+/** What the agent learned: replaces its own drafts and open questions, and leaves yours alone. */
+export const DtAgentStyle = z.object({
+  summary: z.string().trim().min(1).max(3000),
+  trades: z.number().int().min(0),
+  rules: z.array(z.object({ topic: DtStyleTopic, text: styleText, fits: caseIds, against: caseIds })).max(40),
+  questions: z.array(z.object({ topic: DtStyleTopic, text: styleText, about: caseIds })).max(5),
+});
+export type DtAgentStyle = z.infer<typeof DtAgentStyle>;
+
+export const DtAgentExams = z.object({
+  items: z
+    .array(
+      z.object({
+        orderId: DtReviewKey,
+        symbol: DtSymbol,
+        at: z.string().datetime(),
+        options: z.array(DtSymbol).min(2).max(20),
+        pick: DtSymbol.nullable(),
+        entry: price.nullable(),
+        tp: price.nullable(),
+        why: z.string().trim().max(2000),
+        yours: z.object({ price, tp: price.nullable() }),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+export type DtAgentExams = z.infer<typeof DtAgentExams>;

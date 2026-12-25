@@ -576,7 +576,7 @@ export function CoinChartDialog({
         </p>
         {orders.error && <Alert>Could not load your orders of this coin: {errorMessage(orders.error)}</Alert>}
       </div>
-      {buyAt != null && <LimitDialog symbol={symbol} price={buyAt} onClose={() => setBuyAt(null)} />}
+      {buyAt != null && <LimitDialog symbol={symbol} price={buyAt} timeframe={interval} onClose={() => setBuyAt(null)} />}
     </Dialog>
   );
 }

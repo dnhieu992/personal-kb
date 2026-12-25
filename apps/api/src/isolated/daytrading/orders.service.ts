@@ -211,9 +211,9 @@ export class OrdersService {
     });
   }
 
-  /** A limit buy placed by hand from Setup: no signal, no expiry (GTC), no TP / SL until they are set once held. */
+  /** A limit buy placed by hand from Setup: no signal, no expiry (GTC); its TP / SL, when given, go on once it fills. */
   limitBuy(dto: DtLimitBuy): Promise<DtOrder> {
-    return this.exclusive(() => this.placeBuy({ signalId: null, symbol: dto.symbol, risk: dto.risk, entry: dto.price, sizeUsdt: dto.sizeUsdt, tp: null, sl: null, validTo: null }));
+    return this.exclusive(() => this.placeBuy({ signalId: null, symbol: dto.symbol, risk: dto.risk, entry: dto.price, sizeUsdt: dto.sizeUsdt, tp: dto.tp ?? null, sl: dto.sl ?? null, validTo: null }));
   }
 
   /** Limit buys waiting to fill that no signal shows: placed from Setup, or by hand on the exchange. Newest first. */
@@ -337,6 +337,12 @@ export class OrdersService {
       await this.orders.update({ id }, { error: `Sent, no answer yet (${msg(e)}); checking on the next sync.` });
     }
     return toOrder((await this.orders.findOneByOrFail({ id }))!);
+  }
+
+  async one(id: string): Promise<DtOrder> {
+    const o = await this.orders.findOneBy({ id });
+    if (!o) throw new NotFoundException('Order not found.');
+    return toOrder(o);
   }
 
   /** Cancels a waiting buy, or sells a held position at market (its OCO cancelled first). */

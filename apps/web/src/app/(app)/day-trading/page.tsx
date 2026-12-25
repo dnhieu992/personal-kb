@@ -9,12 +9,12 @@ import {
 } from "@/features/daytrading/api";
 import { AgentTokens } from "@/features/daytrading/components/AgentTokens";
 import { AutoTab } from "@/features/daytrading/components/AutoTab";
-import { BacktestTab } from "@/features/daytrading/components/BacktestTab";
+import { JournalTab } from "@/features/daytrading/components/JournalTab";
 import { OrderHistory } from "@/features/daytrading/components/OrderHistory";
-import { ReviewTab } from "@/features/daytrading/components/ReviewTab";
 import { SetupTab } from "@/features/daytrading/components/SetupTab";
 import { ManualSignalDialog } from "@/features/daytrading/components/SignalDialogs";
 import { SignalsTab } from "@/features/daytrading/components/SignalsTab";
+import { StyleTab } from "@/features/daytrading/components/StyleTab";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
@@ -26,9 +26,9 @@ import { Button, cx } from "@/shared/ui/primitives";
  * every morning with fixed rules and writes its run and signals here; it keeps no data of its own: its watchlist and
  * notebook live here too. This page shows what the scan saw and the signals (their plan and a 30m chart each), places
  * and follows real orders on the exchange, and holds the size setup by risk level.
- * Tabs: Order history (opens first), Signals (both keyset-paged), Claude (the coins it
- * trades on its own, its orders and its decisions), Backtest (dry runs of Claude on the past), Review (your rating of past positions, for the agent
- * to learn from), Setup (the coins). The agent's tokens open from the
+ * Tabs: Order history (opens first), Journal (why you traded, your rating of past positions, the coins you passed on),
+ * My style (what the agent learned from it and how well it copies you), Signals, Claude (the coins it
+ * trades on its own, its orders and its decisions), Setup (the coins). The agent's tokens open from the
  * header. The notebook is the agent's (read and written over the Agent API) and has no tab.
  */
 
@@ -70,13 +70,13 @@ function ExchangeChip() {
   );
 }
 
-type Tab = "signals" | "orders" | "auto" | "backtest" | "review" | "setup";
+type Tab = "signals" | "orders" | "auto" | "journal" | "style" | "setup";
 const TABS: [Tab, string][] = [
   ["orders", "Order history"],
+  ["journal", "Journal"],
+  ["style", "My style"],
   ["signals", "Signals"],
   ["auto", "Claude"],
-  ["backtest", "Backtest"],
-  ["review", "Review"],
   ["setup", "Setup"],
 ];
 
@@ -160,10 +160,10 @@ export default function DayTradingPage() {
             <OrderHistory filter={filter} onFilter={setFilter} />
           ) : tab === "auto" ? (
             <AutoTab onSetup={() => setTab("setup")} />
-          ) : tab === "backtest" ? (
-            <BacktestTab />
-          ) : tab === "review" ? (
-            <ReviewTab />
+          ) : tab === "journal" ? (
+            <JournalTab />
+          ) : tab === "style" ? (
+            <StyleTab onJournal={() => setTab("journal")} />
           ) : (
             <SetupTab />
           )}

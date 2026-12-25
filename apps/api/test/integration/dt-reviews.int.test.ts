@@ -3,6 +3,7 @@ import { newId } from '../../src/platform/database/ids';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DtReviewQuery } from '@pkb/contracts';
 import { DtExchangeSellEntity } from '../../src/isolated/daytrading/dt-exchange-sell.entity';
+import { DtJournalEntity } from '../../src/isolated/daytrading/dt-journal.entity';
 import { DtOrderEntity } from '../../src/isolated/daytrading/dt-order.entity';
 import { DtPastTradeEntity } from '../../src/isolated/daytrading/dt-past-trade.entity';
 import { DtPositionReviewEntity } from '../../src/isolated/daytrading/dt-position-review.entity';
@@ -46,7 +47,7 @@ describe.skipIf(!IT_URL)('day trading: reviews of past positions', () => {
   };
 
   beforeAll(async () => {
-    db = await freshDb([DtOrderEntity, DtExchangeSellEntity, DtPositionReviewEntity, DtPastTradeEntity]);
+    db = await freshDb([DtOrderEntity, DtExchangeSellEntity, DtPositionReviewEntity, DtPastTradeEntity, DtJournalEntity]);
   });
   afterAll(async () => db?.drop());
   beforeEach(async () => {
@@ -55,7 +56,7 @@ describe.skipIf(!IT_URL)('day trading: reviews of past positions', () => {
     oldest = 0;
     const r = <E extends object>(e: new () => E) => db.ds.getRepository(e);
     orders = new OrdersService(db.ds, r(DtOrderEntity), null as never, null as never, ex as never, START);
-    reviews = new ReviewsService(orders, r(DtPositionReviewEntity), r(DtPastTradeEntity), r(DtOrderEntity), r(DtExchangeSellEntity), ex as never, START);
+    reviews = new ReviewsService(orders, r(DtPositionReviewEntity), r(DtPastTradeEntity), r(DtOrderEntity), r(DtExchangeSellEntity), r(DtJournalEntity), ex as never, START);
   });
 
   it('rates a position and changes the rating; the unreviewed list and its count follow', async () => {

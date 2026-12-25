@@ -28,6 +28,8 @@ import { Chip } from "./Chip";
 import { hours } from "./order-format";
 import { Pager } from "./Pager";
 import { heldHours, PnlCell, STATUS, Timeline } from "./PositionsTable";
+import { Reasons } from "./Reasons";
+import { Skips } from "./Skips";
 
 const RATING: Record<DtRating, { label: string; on: string }> = {
   good: { label: "Good", on: "tone-green" },
@@ -35,14 +37,15 @@ const RATING: Record<DtRating, { label: string; on: string }> = {
   bad: { label: "Bad", on: "tone-red" },
 };
 const FILTER: Record<DtReviewFilter, string> = {
-  unreviewed: "To review",
+  noreason: "No reason yet",
+  unreviewed: "To rate",
   all: "All",
   good: "Good",
   medium: "Medium",
   bad: "Bad",
 };
 
-/** One position: its buys and sales, then your rating and comment. Nothing is saved until Save. */
+/** One position: its buys and sales, why you made them, then your rating and comment. Nothing is saved until Save. */
 function ReviewCard({
   item,
   last,
@@ -115,6 +118,7 @@ function ReviewCard({
             Show the {p.buys.length} buys
           </button>
         )}
+        <Reasons item={item} />
       </div>
 
       <div className="space-y-2">
@@ -167,12 +171,13 @@ function ReviewCard({
 }
 
 /**
- * Review: every position (a coin's first buy and its DCA buys), held or closed, to rate Good / Medium / Bad with a
- * comment. The agent reads them to learn how you trade. Older orders are read from the exchange when you ask.
+ * Journal: every position (a coin's first buy and its DCA buys), held or closed, with why you bought, moved the exits
+ * and sold, and your rating Good / Medium / Bad with a comment; and the coins you passed on. Claude learns how you
+ * trade from it. Older orders are read from the exchange when you ask.
  */
-export function ReviewTab() {
+export function JournalTab() {
   const pager = useCursorPager();
-  const [filter, setFilter] = useState<DtReviewFilter>("unreviewed");
+  const [filter, setFilter] = useState<DtReviewFilter>("noreason");
   const [symbol, setSymbol] = useState("");
   const q = useDtReviews(filter, symbol || undefined, pager.cursor);
   const items = q.data?.items ?? [];
@@ -181,17 +186,20 @@ export function ReviewTab() {
       .filter((x) => x.position.status === "open")
       .map((x) => x.position.symbol),
   );
-  const load = useDtMutation<void, Awaited<ReturnType<typeof dtApi.importPast>>>(
-    () => dtApi.importPast(),
-  );
+  const load = useDtMutation<
+    void,
+    Awaited<ReturnType<typeof dtApi.importPast>>
+  >(() => dtApi.importPast());
   const got = load.data;
 
   return (
     <div className="space-y-3">
       <p className="text-[13px] text-fg-muted">
-        Rate the decision, not the result: a losing trade can still be Good. The
-        agent will learn how you trade from this.
+        Claude learns to trade like you from this: what you saw, why that price,
+        that TP, when you would buy lower or get out. Rate the decision, not the
+        result: a losing trade can still be Good.
       </p>
+      <Skips />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1">
           {DT_REVIEW_FILTERS.map((f) => (
@@ -211,9 +219,12 @@ export function ReviewTab() {
               )}
             >
               {FILTER[f]}
-              {f === "unreviewed" && q.data
-                ? ` (${q.data.counts.unreviewed})`
-                : ""}
+              {q.data &&
+                (f === "unreviewed"
+                  ? ` (${q.data.counts.unreviewed})`
+                  : f === "noreason"
+                    ? ` (${q.data.counts.noReason})`
+                    : "")}
             </button>
           ))}
         </div>
@@ -260,21 +271,23 @@ export function ReviewTab() {
       {q.isLoading ? (
         <Loading />
       ) : q.error ? (
-        <Alert>Could not load reviews: {errorMessage(q.error)}</Alert>
+        <Alert>Could not load the journal: {errorMessage(q.error)}</Alert>
       ) : !items.length ? (
         <EmptyState
           icon="check"
           title={
             q.data?.counts.total
-              ? filter === "unreviewed"
-                ? "Nothing left to review"
-                : "No positions here"
+              ? filter === "noreason"
+                ? "Every buy has its reason"
+                : filter === "unreviewed"
+                  ? "Nothing left to rate"
+                  : "No positions here"
               : "No positions yet"
           }
           description={
             q.data?.counts.total
               ? undefined
-              : "Load older orders to rate the trades you made before this app followed them."
+              : "Load older orders to note the trades you made before this app followed them."
           }
         />
       ) : (

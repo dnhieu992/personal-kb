@@ -68,6 +68,8 @@ export function pastRuns(trades: PastTrade[]): DtPosition[] {
         pnlUsdt: closed ? brought - (l.t.quote * sold) / l.got : null,
         heldQty: closed ? null : l.left,
         costLeftUsdt: closed ? null : l.t.quote - brought,
+        tp: null,
+        sl: null,
       });
     }
   }

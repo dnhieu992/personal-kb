@@ -158,7 +158,7 @@ function CancelOrderDialog({
             variant="danger"
             disabled={close.isPending}
             onClick={() =>
-              close.mutate(o.id, {
+              close.mutate({ id: o.id }, {
                 onSuccess: (r) => {
                   toast(
                     r.closeReason === "cancelled"

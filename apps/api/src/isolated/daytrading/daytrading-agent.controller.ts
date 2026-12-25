@@ -1,16 +1,17 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignalQuery, DtAgentSignals, DtAutoDecide, DtBacktestReport, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
+import { DtAgentExams, DtAgentSignalQuery, DtAgentSignals, DtAgentStyle, DtAutoDecide, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
 import { AutoTradeService } from './auto-trade.service';
-import { BacktestsService } from './backtests.service';
 import { FactsService } from './facts.service';
+import { JournalService } from './journal.service';
 import { MarketService } from './market.service';
 import { NotesService } from './notes.service';
 import { ReviewsService } from './reviews.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
+import { StyleService } from './style.service';
 import { WatchlistService } from './watchlist.service';
 
 /**
@@ -32,7 +33,8 @@ export class DaytradingAgentController {
     private readonly reviews: ReviewsService,
     private readonly facts: FactsService,
     private readonly auto: AutoTradeService,
-    private readonly backtests: BacktestsService,
+    private readonly journal: JournalService,
+    private readonly style: StyleService,
   ) {}
 
   @Get('watchlist')
@@ -75,6 +77,36 @@ export class DaytradingAgentController {
     return this.reviews.list(q);
   }
 
+  /** The owner's own buys with why, what became of them and the rating; and the coins passed on. Read only. */
+  @Get('journal')
+  @AgentRoute('daytrading:read')
+  cases() {
+    return this.journal.cases();
+  }
+
+  /** The owner's rules as learned so far, with what the owner said about them, and the tests taken. */
+  @Get('style')
+  @AgentRoute('daytrading:read')
+  styleGet() {
+    return this.style.get();
+  }
+
+  /** What the agent learned: replaces its own drafts and open questions, never what the owner touched. */
+  @Post('style')
+  @AgentRoute('daytrading:write')
+  @HttpCode(200)
+  learned(@Body(new ZodPipe(DtAgentStyle)) dto: DtAgentStyle) {
+    return this.style.learned(dto);
+  }
+
+  /** Tests on trades of the owner's it had not seen; the first test of a trade is kept. */
+  @Post('exams')
+  @AgentRoute('daytrading:write')
+  @HttpCode(200)
+  tested(@Body(new ZodPipe(DtAgentExams)) dto: DtAgentExams) {
+    return this.style.tested(dto);
+  }
+
   @Post('signals')
   @AgentRoute('daytrading:write')
   submit(@Body(new ZodPipe(DtAgentSignals)) dto: DtAgentSignals) {
@@ -110,14 +142,6 @@ export class DaytradingAgentController {
   @AgentRoute('daytrading:read')
   setup() {
     return this.sizes.get();
-  }
-
-  /** A dry run on the past, for the Backtest tab; the same id again replaces it. */
-  @Post('backtests')
-  @AgentRoute('daytrading:write')
-  @HttpCode(200)
-  backtest(@Body(new ZodPipe(DtBacktestReport)) dto: DtBacktestReport) {
-    return this.backtests.save(dto);
   }
 
   /** The coins Claude trades on its own (switched on by the owner), their budgets, its orders and past decisions. */

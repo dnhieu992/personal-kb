@@ -1,9 +1,14 @@
-import { DT_RISKS, type DtOrder, type DtRisk } from "@pkb/contracts";
+import {
+  DT_RISKS,
+  type DtChartInterval,
+  type DtOrder,
+  type DtRisk,
+} from "@pkb/contracts";
 import { type FormEvent, useEffect, useState } from "react";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Alert } from "@/shared/ui/kit";
-import { Button, cx, Input } from "@/shared/ui/primitives";
+import { Button, cx, Input, Textarea } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
 import {
   defaultSizeFor,
@@ -22,21 +27,27 @@ import { Stat } from "./Stat";
 
 /** Steps of the limit buy slider: % below the price when the coin was picked. */
 const MARKS = [-10, -7, -5, -2, -1];
+/** Quick take profits: % above the buy price. */
+const TP_PICKS = [2, 3, 5, 7, 10];
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 /**
  * A limit buy for one coin, placed by hand with no signal (Setup → Buy limit). Top to bottom: what the account has,
  * the price (starts at the price now; typed, or picked on a slider of % below it), then the size (filled in from the
- * size setup for the risk level picked, coin row else global; any amount may be typed). GTC on the exchange; TP and SL are set in Order
- * history once it fills. `price`: a price picked elsewhere (on the chart) to start from in place of the price now.
+ * size setup for the risk level picked, coin row else global; any amount may be typed), then the plan: TP and SL (both
+ * optional; they go on the exchange once it fills) and why, which is what Claude learns your way of trading from. GTC
+ * on the exchange. `price`: a price picked elsewhere (on the chart) to start from in place of the price now;
+ * `timeframe`: that chart's, kept with the reason.
  */
 export function LimitDialog({
   symbol,
   price,
+  timeframe,
   onClose,
 }: {
   symbol: string;
   price?: number;
+  timeframe?: DtChartInterval;
   onClose: () => void;
 }) {
   const setup = useDtSetup();
@@ -49,6 +60,9 @@ export function LimitDialog({
   const [touched, setTouched] = useState(price != null);
   const [risk, setRisk] = useState<DtRisk | null>(null);
   const [size, setSize] = useState<string | null>(null);
+  const [tp, setTp] = useState("");
+  const [sl, setSl] = useState("");
+  const [reason, setReason] = useState("");
 
   useEffect(() => {
     if (last == null || base != null) return;
@@ -83,13 +97,26 @@ export function LimitDialog({
       ? "Enter a price."
       : !(sizeN > 0)
         ? "Enter a size."
-        : null;
+        : tp && !(Number(tp) > n)
+          ? "Take profit must be above the buy price."
+          : sl && !(Number(sl) > 0 && Number(sl) < n)
+            ? "Stop loss must be below the buy price."
+            : null;
   const atOnce = !problem && last != null && n >= last;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     place.mutate(
-      { symbol, price: n, risk: level, sizeUsdt: sizeN },
+      {
+        symbol,
+        price: n,
+        risk: level,
+        sizeUsdt: sizeN,
+        tp: tp ? Number(tp) : null,
+        sl: sl ? Number(sl) : null,
+        reason: reason.trim(),
+        timeframe,
+      },
       {
         onSuccess: (o) => {
           toast(
@@ -115,8 +142,7 @@ export function LimitDialog({
               A GTC limit buy on{" "}
               {exchange.data?.exchange === "bingx" ? "BingX" : "the exchange"}
               {exchange.data?.testnet ? " (testnet)" : ""}: it waits on the book
-              until the price comes down to it, or you cancel it. Set TP and SL
-              in Order history once it fills.
+              until the price comes down to it, or you cancel it.
             </p>
           </div>
           <dl className="grid grid-cols-3 gap-3 rounded-lg bg-subtle px-3 py-2.5">
@@ -252,6 +278,44 @@ export function LimitDialog({
           </div>
         </section>
 
+        <section className="space-y-3 rounded-xl border border-line p-4">
+          <div className="grid grid-cols-2 gap-3">
+            <PlanPrice label="Take profit" value={tp} onValue={setTp} buy={n} />
+            <PlanPrice label="Stop loss" value={sl} onValue={setSl} buy={n} />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TP_PICKS.map((m) => (
+              <button
+                key={m}
+                type="button"
+                disabled={!(n > 0)}
+                onClick={() => setTp(String(sig(n * (1 + m / 100))))}
+                className="rounded-md border border-line px-2 py-0.5 text-xs tabular-nums text-fg-muted hover:text-fg"
+              >
+                TP +{m}%
+              </button>
+            ))}
+            <span className="text-xs text-fg-subtle">
+              Placed on the exchange once the buy fills; empty = none
+            </span>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-fg-muted">
+              Why this trade
+            </span>
+            <Textarea
+              rows={3}
+              maxLength={2000}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why this coin, this price and this TP? When would you buy lower, or sell early?"
+            />
+            <span className="block text-xs text-fg-subtle">
+              Claude learns your way of trading from this.
+            </span>
+          </label>
+        </section>
+
         <div className="flex flex-col-reverse gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">
           <p className="min-w-0 flex-1 text-xs">
             {problem && (touched || n > 0) ? (
@@ -287,6 +351,43 @@ export function LimitDialog({
   );
 }
 
+/** An exit planned with the buy: its price, and how far from the buy that is. */
+function PlanPrice({
+  label,
+  value,
+  onValue,
+  buy,
+}: {
+  label: string;
+  value: string;
+  onValue: (v: string) => void;
+  buy: number;
+}) {
+  const v = Number(value);
+  return (
+    <label className="block space-y-1">
+      <span className="flex items-center justify-between gap-2 text-xs font-medium text-fg-muted">
+        {label}
+        {v > 0 && buy > 0 && (
+          <span className="font-normal tabular-nums text-fg-subtle">
+            {pct((v / buy - 1) * 100)}
+          </span>
+        )}
+      </span>
+      <Input
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step="any"
+        className="tabular-nums"
+        placeholder="None"
+        value={value}
+        onChange={(e) => onValue(e.target.value)}
+      />
+    </label>
+  );
+}
+
 /** Asks before cancelling a waiting limit buy on the exchange. */
 export function CancelDialog({
   o,
@@ -315,13 +416,16 @@ export function CancelDialog({
             variant="danger"
             disabled={close.isPending}
             onClick={() =>
-              close.mutate(o.id, {
-                onSuccess: () => {
-                  toast("Limit buy cancelled");
-                  onClose();
+              close.mutate(
+                { id: o.id },
+                {
+                  onSuccess: () => {
+                    toast("Limit buy cancelled");
+                    onClose();
+                  },
+                  onError: (e) => toast(errorMessage(e), "error"),
                 },
-                onError: (e) => toast(errorMessage(e), "error"),
-              })
+              )
             }
           >
             Cancel buy

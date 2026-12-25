@@ -18,6 +18,8 @@ export interface RunRow {
   pnlUsdt: number | null;
   heldQty: number | null;
   costLeftUsdt: number | null;
+  tp: number | null;
+  sl: number | null;
 }
 
 /** exchange: bought by hand on the exchange · llm: placed by the agent · app: placed on the page (or before this was recorded). */
@@ -70,6 +72,8 @@ function toRun(rows: RunRow[]): DtPosition {
       usdt: r8(cost),
       source: buySource(r),
       avgAfter: px(usdt / qty),
+      tp: r.tp,
+      sl: r.sl,
       status: r.status,
       soldQty: r.soldQty,
       exitPrice: r.exitPrice,

@@ -4,7 +4,7 @@ import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
 import { Alert, EmptyState, Loading } from "@/shared/ui/kit";
-import { Button, cx, Input } from "@/shared/ui/primitives";
+import { Button, cx, Input, Textarea } from "@/shared/ui/primitives";
 import { toast } from "@/shared/ui/toast";
 import {
   coin,
@@ -167,6 +167,7 @@ function StatusCell({ o }: { o: DtOrder }) {
 /** Asks before closing: a waiting buy is cancelled, a held position sells at market. */
 function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
   const close = useDtMutation(dtApi.close);
+  const [reason, setReason] = useState("");
   return (
     <Dialog open onClose={onClose}>
       <div className="space-y-3 p-5">
@@ -178,6 +179,16 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
             ? `The limit buy at ${formatPx(o.price)} is cancelled on the exchange (anything already filled is sold at market).`
             : `${o.tp != null || o.sl != null ? "Its TP / SL on the exchange are cancelled and " : ""}${formatPx(o.heldQty)} ${coin(o.symbol)} is sold at market now. This cannot be undone.`}
         </p>
+        {o.status === "open" && (
+          <Textarea
+            rows={2}
+            maxLength={2000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Why sell now? Claude learns from it"
+            aria-label="Why you sell"
+          />
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Keep it
@@ -186,17 +197,20 @@ function CloseDialog({ o, onClose }: { o: DtOrder; onClose: () => void }) {
             variant="danger"
             disabled={close.isPending}
             onClick={() =>
-              close.mutate(o.id, {
-                onSuccess: (r) => {
-                  toast(
-                    r.closeReason === "cancelled"
-                      ? "Order cancelled"
-                      : `Closed: ${r.pnlUsdt != null ? usdt(r.pnlUsdt) : "done"}`,
-                  );
-                  onClose();
+              close.mutate(
+                { id: o.id, reason: reason.trim() },
+                {
+                  onSuccess: (r) => {
+                    toast(
+                      r.closeReason === "cancelled"
+                        ? "Order cancelled"
+                        : `Closed: ${r.pnlUsdt != null ? usdt(r.pnlUsdt) : "done"}`,
+                    );
+                    onClose();
+                  },
+                  onError: (e) => toast(errorMessage(e), "error"),
                 },
-                onError: (e) => toast(errorMessage(e), "error"),
-              })
+              )
             }
           >
             {o.status === "pending" ? "Cancel order" : "Sell at market"}
@@ -327,6 +341,7 @@ function ExitDialog({
     current != null ? String(current) : last != null ? String(last) : "",
   );
   const [touched, setTouched] = useState(current != null);
+  const [reason, setReason] = useState("");
   // the slider counts from the price when the dialog opened (not the live one, so a level stays put)
   const [base, setBase] = useState<number | null>(last ?? null);
   // the price may arrive after the dialog opens: take it, and fill the box if still empty, once
@@ -357,7 +372,7 @@ function ExitDialog({
       : null;
   const send = (v: number | null) =>
     save.mutate(
-      { id: o.id, [kind]: v },
+      { id: o.id, [kind]: v, reason: reason.trim() },
       {
         onSuccess: () => {
           toast(
@@ -415,6 +430,14 @@ function ExitDialog({
           }}
           base={base}
           o={o}
+        />
+        <Textarea
+          rows={2}
+          maxLength={2000}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder={`Why ${current != null ? "move" : "put"} the ${meta.short} here? Claude learns from it`}
+          aria-label={`Why this ${meta.name.toLowerCase()}`}
         />
 
         <div className="flex flex-col-reverse gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">

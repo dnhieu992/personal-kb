@@ -1,14 +1,16 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   DtAutoSet,
-  DtBacktestId,
   DtCandleQuery,
+  DtCloseOrder,
   DtCoinSizeInput,
   DtGlobalSizeInput,
+  DtJournalInput,
   DtLimitBuy,
   DtManualSignal,
   DtNoteInput,
   DtNoteUpdate,
+  DtOrderNoteInput,
   DtOrderQuery,
   DtPageQuery,
   DtPlaceOrder,
@@ -20,6 +22,9 @@ import {
   DtReviewQuery,
   DtSetExits,
   DtSignalQuery,
+  DtSkipInput,
+  DtStyleInput,
+  DtStylePatch,
   DtSymbol,
   DtWatchAdd,
   DtWatchSet,
@@ -28,14 +33,15 @@ import {
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { AutoTradeService } from './auto-trade.service';
-import { BacktestsService } from './backtests.service';
 import { FactsService } from './facts.service';
+import { JournalService } from './journal.service';
 import { MarketService } from './market.service';
 import { OrdersService } from './orders.service';
 import { NotesService } from './notes.service';
 import { ReviewsService } from './reviews.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
+import { StyleService } from './style.service';
 import { WatchlistService } from './watchlist.service';
 
 /** Finance → Day Trading, for the page (login session). The agent has its own routes (DaytradingAgentController). */
@@ -52,7 +58,8 @@ export class DaytradingController {
     private readonly reviews: ReviewsService,
     private readonly facts: FactsService,
     private readonly auto: AutoTradeService,
-    private readonly backtests: BacktestsService,
+    private readonly journal: JournalService,
+    private readonly style: StyleService,
   ) {}
 
   @Get('overview')
@@ -102,26 +109,35 @@ export class DaytradingController {
   }
 
   @Post('orders')
-  place(@Body(new ZodPipe(DtPlaceOrder)) dto: DtPlaceOrder) {
-    return this.orders.place(dto);
+  async place(@Body(new ZodPipe(DtPlaceOrder)) dto: DtPlaceOrder) {
+    const o = await this.orders.place(dto);
+    await this.journal.bought(o, dto.reason);
+    return o;
   }
 
   /** A limit buy placed by hand from Setup, without a signal. */
   @Post('orders/limit')
-  limitBuy(@Body(new ZodPipe(DtLimitBuy)) dto: DtLimitBuy) {
-    return this.orders.limitBuy(dto);
+  async limitBuy(@Body(new ZodPipe(DtLimitBuy)) dto: DtLimitBuy) {
+    const o = await this.orders.limitBuy(dto);
+    await this.journal.bought(o, dto.reason, dto.timeframe);
+    return o;
   }
 
   @Post('orders/:id/close')
   @HttpCode(200)
-  close(@Param('id', ParseUUIDPipe) id: string) {
-    return this.orders.close(id);
+  async close(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtCloseOrder)) dto: DtCloseOrder) {
+    const o = await this.orders.close(id);
+    if (o.closeReason === 'manual') await this.journal.sold(o, dto.reason);
+    return o;
   }
 
   @Post('orders/:id/exits')
   @HttpCode(200)
-  setExits(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtSetExits)) dto: DtSetExits) {
-    return this.orders.setExits(id, dto);
+  async setExits(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtSetExits)) dto: DtSetExits) {
+    const before = await this.orders.one(id);
+    const o = await this.orders.setExits(id, dto);
+    await this.journal.exitsMoved(before, o, dto.reason);
+    return o;
   }
 
   /** 24h / 7d / 30d moves of the coins of the list (Setup). */
@@ -176,6 +192,57 @@ export class DaytradingController {
   @Put('reviews/:key')
   review(@Param('key', new ZodPipe(DtReviewKey)) key: string, @Body(new ZodPipe(DtReviewInput)) dto: DtReviewInput) {
     return this.reviews.save(key, dto);
+  }
+
+  // ---- journal (why you traded) ----
+
+  /** The reason of a buy or a sale, ours or the exchange's, written afterwards. */
+  @Put('journal/orders/:orderId')
+  noteOrder(@Param('orderId', new ZodPipe(DtReviewKey)) orderId: string, @Body(new ZodPipe(DtOrderNoteInput)) dto: DtOrderNoteInput) {
+    return this.journal.noteOrder(orderId, dto);
+  }
+
+  @Get('journal/skips')
+  skips() {
+    return this.journal.skips();
+  }
+
+  @Post('journal/skips')
+  skip(@Body(new ZodPipe(DtSkipInput)) dto: DtSkipInput) {
+    return this.journal.skip(dto);
+  }
+
+  @Delete('journal/skips/:id')
+  @HttpCode(204)
+  removeSkip(@Param('id', ParseUUIDPipe) id: string) {
+    return this.journal.removeSkip(id);
+  }
+
+  @Put('journal/:id')
+  note(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtJournalInput)) dto: DtJournalInput) {
+    return this.journal.note(id, dto.reason);
+  }
+
+  // ---- your style (what the agent learned from the journal) ----
+
+  @Get('style')
+  styleGet() {
+    return this.style.get();
+  }
+
+  @Post('style')
+  styleAdd(@Body(new ZodPipe(DtStyleInput)) dto: DtStyleInput) {
+    return this.style.add(dto);
+  }
+
+  @Patch('style/:id')
+  stylePatch(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtStylePatch)) dto: DtStylePatch) {
+    return this.style.patch(id, dto);
+  }
+
+  @Delete('style/:id')
+  styleRemove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.style.remove(id);
   }
 
   // ---- size setup ----
@@ -241,18 +308,6 @@ export class DaytradingController {
   @HttpCode(200)
   autoStop() {
     return this.auto.stopAll();
-  }
-
-  // ---- backtests (dry runs the agent made on the past) ----
-
-  @Get('backtests')
-  backtestList() {
-    return this.backtests.list();
-  }
-
-  @Get('backtests/:id')
-  backtest(@Param('id', new ZodPipe(DtBacktestId)) id: string) {
-    return this.backtests.get(id);
   }
 
   // ---- notebook (the agent reads it before analysing) ----

@@ -4,13 +4,12 @@ import type {
   AgentTokenCreated,
   DtAutoSet,
   DtAutoState,
-  DtBacktestItem,
-  DtBacktestReport,
   DtCandle,
   DtChartInterval,
   DtCoinStats,
   DtExchangeStatus,
   DtFacts,
+  DtJournalEntry,
   DtLimitBuy,
   DtManualSignal,
   DtNote,
@@ -25,6 +24,7 @@ import type {
   DtPrices,
   DtReviewFilter,
   DtReviewInput,
+  DtReviewItem,
   DtReviewPage,
   DtReviewSaved,
   DtSetExits,
@@ -32,6 +32,10 @@ import type {
   DtSignalDetail,
   DtSizeRow,
   DtSizeSetup,
+  DtSkipInput,
+  DtStyle,
+  DtStyleInput,
+  DtStylePatch,
   DtWatchItem,
   Page,
 } from "@pkb/contracts";
@@ -107,7 +111,8 @@ export const dtApi = {
     http.post<DtOrder>("/daytrading/orders/limit", v),
   /** limit buys waiting that no signal shows: placed from Setup, or by hand on the exchange */
   waiting: () => http.get<DtOrder[]>("/daytrading/orders/waiting"),
-  close: (id: string) => http.post<DtOrder>(`/daytrading/orders/${id}/close`),
+  close: ({ id, reason }: { id: string; reason?: string }) =>
+    http.post<DtOrder>(`/daytrading/orders/${id}/close`, { reason }),
   /** only the exit given changes: a price sets it, null removes it */
   setExits: ({ id, ...body }: DtSetExits & { id: string }) =>
     http.post<DtOrder>(`/daytrading/orders/${id}/exits`, body),
@@ -150,9 +155,6 @@ export const dtApi = {
   autoSet: ({ symbol, ...body }: DtAutoSet & { symbol: string }) =>
     http.put<DtAutoState>(`/daytrading/watchlist/${symbol}/auto`, body),
   autoStop: () => http.post<DtAutoState>("/daytrading/auto/stop"),
-  backtests: () => http.get<DtBacktestItem[]>("/daytrading/backtests"),
-  backtest: (id: string) =>
-    http.get<DtBacktestReport>(`/daytrading/backtests/${id}`),
   notes: () => http.get<DtNote[]>("/daytrading/notes"),
   noteAdd: (v: DtNoteInput) => http.post<DtNote>("/daytrading/notes", v),
   noteUpdate: (v: { id: string; text: string }) =>
@@ -168,7 +170,28 @@ export const dtApi = {
     }),
   review: ({ key, ...body }: DtReviewInput & { key: string }) =>
     http.put<DtReviewSaved>(`/daytrading/reviews/${key}`, body),
-  /** reads the exchange's orders from before the app followed them (for Review only) */
+  /** the reason of a buy or sale (by its order), or of a note already there (by its id) */
+  noteOrder: (v: { orderId: string; kind: "buy" | "sell"; reason: string }) =>
+    http.put<DtJournalEntry>(`/daytrading/journal/orders/${v.orderId}`, {
+      kind: v.kind,
+      reason: v.reason,
+    }),
+  note: (v: { id: string; reason: string }) =>
+    http.put<DtJournalEntry>(`/daytrading/journal/${v.id}`, {
+      reason: v.reason,
+    }),
+  /** coins looked at and passed on */
+  skips: () => http.get<DtJournalEntry[]>("/daytrading/journal/skips"),
+  skipAdd: (v: DtSkipInput) =>
+    http.post<DtJournalEntry>("/daytrading/journal/skips", v),
+  skipRemove: (id: string) => http.del(`/daytrading/journal/skips/${id}`),
+  /** what Claude learned of how you trade, and how it did on trades it had not seen */
+  style: () => http.get<DtStyle>("/daytrading/style"),
+  styleAdd: (v: DtStyleInput) => http.post<DtStyle>("/daytrading/style", v),
+  stylePatch: ({ id, ...body }: DtStylePatch & { id: string }) =>
+    http.patch<DtStyle>(`/daytrading/style/${id}`, body),
+  styleRemove: (id: string) => http.del<DtStyle>(`/daytrading/style/${id}`),
+  /** reads the exchange's orders from before the app followed them (for the Journal only) */
   importPast: () => http.post<DtPastImport>("/daytrading/reviews/import"),
   tokens: () => http.get<AgentToken[]>("/agent-tokens"),
   createToken: (v: { name: string; scopes: AgentScope[] }) =>
@@ -203,11 +226,11 @@ export const dtKeys = {
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
   auto: () => ["daytrading", "auto"] as const,
-  backtests: () => ["daytrading", "backtests"] as const,
-  backtest: (id: string) => ["daytrading", "backtests", id] as const,
   notes: () => ["daytrading", "notes"] as const,
   reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
     ["daytrading", "reviews", filter, symbol ?? "", cursor ?? ""] as const,
+  skips: () => ["daytrading", "skips"] as const,
+  style: () => ["daytrading", "style"] as const,
   tokens: () => ["daytrading", "agent-tokens"] as const,
 };
 
@@ -279,17 +302,6 @@ export const useDtAuto = () =>
     queryKey: dtKeys.auto(),
     queryFn: dtApi.auto,
     refetchInterval: 30_000,
-  });
-
-export const useDtBacktests = () =>
-  useQuery({ queryKey: dtKeys.backtests(), queryFn: dtApi.backtests });
-
-export const useDtBacktest = (id: string | null) =>
-  useQuery({
-    queryKey: dtKeys.backtest(id ?? ""),
-    queryFn: () => dtApi.backtest(id!),
-    enabled: !!id,
-    placeholderData: keepPreviousData,
   });
 
 export const useDtNotes = () =>
@@ -413,6 +425,61 @@ export function useDtReview() {
     },
   });
 }
+
+/** A buy of yours in it (not Claude's) with no reason yet. */
+export const needsReason = (x: DtReviewItem) =>
+  x.position.buys.some(
+    (b) =>
+      b.source !== "llm" &&
+      !x.notes.some(
+        (n) => n.kind === "buy" && n.orderId === b.orderId && n.reason,
+      ),
+  );
+
+/** Saves a reason into the pages already loaded, so the card stays where it is until the filter changes. */
+export function useDtNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (
+      v:
+        | { orderId: string; kind: "buy" | "sell"; reason: string }
+        | { id: string; reason: string },
+    ) => ("id" in v ? dtApi.note(v) : dtApi.noteOrder(v)),
+    onSuccess: (saved) => {
+      qc.setQueriesData<DtReviewPage>(
+        { queryKey: ["daytrading", "reviews"] },
+        (p) => {
+          if (!p) return p;
+          let left = p.counts.noReason;
+          const items = p.items.map((x) => {
+            if (!x.position.buys.some((b) => b.orderId === saved.orderId))
+              return x;
+            const next = {
+              ...x,
+              notes: [...x.notes.filter((n) => n.id !== saved.id), saved].sort(
+                (a, b) => a.at.localeCompare(b.at),
+              ),
+            };
+            left += Number(needsReason(next)) - Number(needsReason(x));
+            return next;
+          });
+          return { ...p, items, counts: { ...p.counts, noReason: left } };
+        },
+      );
+      void qc.invalidateQueries({
+        queryKey: ["daytrading", "reviews"],
+        refetchType: "none",
+      });
+      void qc.invalidateQueries({ queryKey: dtKeys.style() });
+    },
+  });
+}
+
+export const useDtSkips = () =>
+  useQuery({ queryKey: dtKeys.skips(), queryFn: dtApi.skips });
+
+export const useDtStyle = () =>
+  useQuery({ queryKey: dtKeys.style(), queryFn: dtApi.style });
 
 export const useAgentTokens = () =>
   useQuery({ queryKey: dtKeys.tokens(), queryFn: dtApi.tokens });

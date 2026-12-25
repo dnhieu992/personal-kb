@@ -20,6 +20,8 @@ const buy = (o: Partial<RunRow> & { symbol?: string; at: number; price: number; 
   pnlUsdt: o.pnlUsdt ?? null,
   heldQty: o.status === 'closed' ? null : (o.heldQty ?? o.qty),
   costLeftUsdt: o.status === 'closed' ? null : (o.costLeftUsdt ?? o.price * o.qty),
+  tp: o.tp ?? null,
+  sl: o.sl ?? null,
 });
 
 describe('DCA runs', () => {

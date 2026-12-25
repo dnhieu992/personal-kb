@@ -1,14 +1,16 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { DtPastImport, DtReview, DtReviewInput, DtReviewItem, DtReviewPage, DtReviewQuery, DtReviewSaved } from '@pkb/contracts';
-import { In, MoreThanOrEqual, Repository } from 'typeorm';
+import type { DtPastImport, DtReview, DtReviewCounts, DtReviewInput, DtReviewItem, DtReviewPage, DtReviewQuery, DtReviewSaved } from '@pkb/contracts';
+import { In, IsNull, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import { isWorking } from './domain/exchange-sync';
 import { pastRuns } from './domain/past';
 import { DtExchangeSellEntity } from './dt-exchange-sell.entity';
+import { DtJournalEntity } from './dt-journal.entity';
 import { DtOrderEntity } from './dt-order.entity';
 import { DtPastTradeEntity } from './dt-past-trade.entity';
 import { DtPositionReviewEntity } from './dt-position-review.entity';
 import type { ExListedOrder, TradeExchange } from './exchange';
+import { toEntry } from './journal-entry';
 import { DT_IMPORT_FROM, DT_TRADE, OrdersService } from './orders.service';
 
 const DAY = 86_400_000;
@@ -18,11 +20,13 @@ const YEAR = 364 * DAY;
 const EMPTY_WEEKS = 12;
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** A buy of yours in it (not the agent's) without a reason. */
+const noReason = (x: DtReviewItem) => x.position.buys.some((b) => b.source !== 'llm' && !x.notes.some((n) => n.kind === 'buy' && n.orderId === b.orderId && n.reason));
 const toReview = (r: DtPositionReviewEntity): DtReview => ({ rating: r.rating, comment: r.comment, buys: r.buys, updatedAt: r.updatedAt.toISOString() });
 
 /**
- * Review: every position held or closed (yours, the agent's, and those rebuilt from the exchange's older orders) with
- * your rating and comment on it. The agent reads the rated ones to learn how you trade; it cannot write any.
+ * Journal: every position held or closed (yours, the agent's, and those rebuilt from the exchange's older orders) with
+ * the reasons you wrote, your rating and comment on it. The agent reads the rated ones to learn how you trade; it cannot write any.
  */
 @Injectable()
 export class ReviewsService {
@@ -35,23 +39,26 @@ export class ReviewsService {
     @InjectRepository(DtPastTradeEntity) private readonly past: Repository<DtPastTradeEntity>,
     @InjectRepository(DtOrderEntity) private readonly rows: Repository<DtOrderEntity>,
     @InjectRepository(DtExchangeSellEntity) private readonly sells: Repository<DtExchangeSellEntity>,
+    @InjectRepository(DtJournalEntity) private readonly journal: Repository<DtJournalEntity>,
     @Inject(DT_TRADE) private readonly ex: TradeExchange | null,
     @Inject(DT_IMPORT_FROM) private readonly importFrom: number | null,
   ) {}
 
   /** Every position with its review, the latest first buy first (a personal account: hundreds at most). */
-  private async all(): Promise<DtReviewItem[]> {
-    const [now, old, saved] = await Promise.all([this.orders.runs(), this.past.find(), this.reviews.find()]);
+  async all(): Promise<DtReviewItem[]> {
+    const [now, old, saved, written] = await Promise.all([this.orders.runs(), this.past.find(), this.reviews.find(), this.journal.find({ where: { orderId: Not(IsNull()) }, order: { at: 'ASC', id: 'ASC' } })]);
+    const notes = new Map<string, DtJournalEntity[]>();
+    for (const e of written) notes.set(e.orderId!, [...(notes.get(e.orderId!) ?? []), e]);
     const byBuy = new Map(saved.map((r) => [r.buyId, r]));
     const item = (past: boolean) => (position: DtReviewItem['position']): DtReviewItem => {
       // an order synced in late can put a buy before the one that was rated: look under every buy, the newest review wins
       const mine = position.buys.flatMap((b) => byBuy.get(b.orderId) ?? []).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
-      return { key: position.buys[0].orderId, past, position, review: mine ? toReview(mine) : null, stale: !!mine && position.buys.length > mine.buys };
+      return { key: position.buys[0].orderId, past, position, review: mine ? toReview(mine) : null, stale: !!mine && position.buys.length > mine.buys, notes: position.buys.flatMap((b) => notes.get(b.orderId) ?? []).map(toEntry) };
     };
     return [...now.map(item(false)), ...pastRuns(old).map(item(true))].sort((a, b) => b.position.firstBuyAt.localeCompare(a.position.firstBuyAt) || b.key.localeCompare(a.key));
   }
 
-  private static counts = (all: DtReviewItem[]) => ({ unreviewed: all.filter((x) => !x.review || x.stale).length, total: all.length });
+  private static counts = (all: DtReviewItem[]): DtReviewCounts => ({ unreviewed: all.filter((x) => !x.review || x.stale).length, total: all.length, noReason: all.filter(noReason).length });
 
   async list(q: DtReviewQuery): Promise<DtReviewPage> {
     const all = await this.all();
@@ -59,7 +66,7 @@ export class ReviewsService {
     const from = q.cursor ? all.findIndex((x) => x.position.buys.some((b) => b.orderId === q.cursor)) + 1 : 0;
     const hit = all
       .slice(from)
-      .filter((x) => (!q.symbol || x.position.symbol === q.symbol) && (q.filter === 'all' || (q.filter === 'unreviewed' ? !x.review || x.stale : x.review?.rating === q.filter)));
+      .filter((x) => (!q.symbol || x.position.symbol === q.symbol) && (q.filter === 'all' || (q.filter === 'noreason' ? noReason(x) : q.filter === 'unreviewed' ? !x.review || x.stale : x.review?.rating === q.filter)));
     const items = hit.slice(0, q.limit);
     return {
       items,
