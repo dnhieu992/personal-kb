@@ -325,8 +325,8 @@ export function StyleTab({ onJournal }: { onJournal: () => void }) {
           </p>
           <p className="text-xs text-fg-muted">
             {s.tests
-              ? `Guessing would get about ${s.chance}.${s.entryOff != null ? ` On those, its buy price was ${s.entryOff}% from yours` : ""}${s.tpOff != null ? `, its TP ${s.tpOff}%` : ""}${s.entryOff != null ? " (the middle one)." : ""}`
-              : "Each evening Claude is shown the market as it was before your new trades and has to say what you would do, before it learns from them."}
+              ? `Guessing would get about ${s.chance}.${s.entryOff != null ? ` When the coin was the same, its buy price was typically ${s.entryOff}% from yours${s.tpOff != null ? ` and its TP ${s.tpOff}%` : ""}.` : ""}`
+              : "Each evening Claude is shown several coins as they were when you bought one of them, and has to say which one, at what price and TP, before it learns from the trade."}
           </p>
         </div>
       </div>
