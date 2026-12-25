@@ -6,6 +6,7 @@ import type {
   DtChartInterval,
   DtCoinStats,
   DtExchangeStatus,
+  DtFacts,
   DtLimitBuy,
   DtManualSignal,
   DtNote,
@@ -13,10 +14,15 @@ import type {
   DtOrder,
   DtOrdersSummary,
   DtOverview,
+  DtPastImport,
   DtPlaceOrder,
   DtPosition,
   DtPriceDay,
   DtPrices,
+  DtReviewFilter,
+  DtReviewInput,
+  DtReviewPage,
+  DtReviewSaved,
   DtSetExits,
   DtSignal,
   DtSignalDetail,
@@ -106,6 +112,8 @@ export const dtApi = {
   exchange: () => http.get<DtExchangeStatus>("/daytrading/exchange"),
   /** 24h / 7d / 30d moves of the coins of the list (from Binance, refreshed every few minutes) */
   coinStats: () => http.get<DtCoinStats[]>("/daytrading/coins/stats"),
+  /** how each coin has moved: falls, recoveries, daily range, link with BTC */
+  coinFacts: () => http.get<DtFacts>("/daytrading/coins/facts"),
   /** one coin's days (open, high, low, close, swing from the open), newest first */
   priceDays: (symbol: string, days: number) =>
     http.get<DtPriceDay[]>("/daytrading/price-days", { symbol, days }),
@@ -138,6 +146,18 @@ export const dtApi = {
   noteUpdate: (v: { id: string; text: string }) =>
     http.patch<DtNote>(`/daytrading/notes/${v.id}`, { text: v.text }),
   noteRemove: (id: string) => http.del(`/daytrading/notes/${id}`),
+  /** every position with your rating of it, newest first */
+  reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
+    http.get<DtReviewPage>("/daytrading/reviews", {
+      filter,
+      limit: PAGE_SIZE,
+      symbol,
+      cursor,
+    }),
+  review: ({ key, ...body }: DtReviewInput & { key: string }) =>
+    http.put<DtReviewSaved>(`/daytrading/reviews/${key}`, body),
+  /** reads the exchange's orders from before the app followed them (for Review only) */
+  importPast: () => http.post<DtPastImport>("/daytrading/reviews/import"),
   tokens: () => http.get<AgentToken[]>("/agent-tokens"),
   createToken: (v: { name: string; scopes: AgentScope[] }) =>
     http.post<AgentTokenCreated>("/agent-tokens", v),
@@ -162,6 +182,7 @@ export const dtKeys = {
   waiting: () => ["daytrading", "orders-waiting"] as const,
   exchange: () => ["daytrading", "exchange"] as const,
   coinStats: () => ["daytrading", "coin-stats"] as const,
+  coinFacts: () => ["daytrading", "coin-facts"] as const,
   priceDays: (symbol: string, days: number) =>
     ["daytrading", "price-days", symbol, days] as const,
   candles: (symbol: string, interval: DtChartInterval) =>
@@ -170,6 +191,8 @@ export const dtKeys = {
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
   notes: () => ["daytrading", "notes"] as const,
+  reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
+    ["daytrading", "reviews", filter, symbol ?? "", cursor ?? ""] as const,
   tokens: () => ["daytrading", "agent-tokens"] as const,
 };
 
@@ -202,6 +225,10 @@ export const useDtCoinStats = () =>
     refetchInterval: 5 * 60_000,
     placeholderData: keepPreviousData,
   });
+
+/** Measured weekly on the server (only fetched while a profile is open). */
+export const useDtCoinFacts = () =>
+  useQuery({ queryKey: dtKeys.coinFacts(), queryFn: dtApi.coinFacts });
 
 /** One coin's daily history (only fetched while its history is open). */
 export const useDtPriceDays = (symbol: string, days: number) =>
@@ -310,6 +337,47 @@ export function useDtPrices(symbols: string[]) {
     refetchInterval: 3_000,
     placeholderData: keepPreviousData,
     retry: false,
+  });
+}
+
+export const useDtReviews = (
+  filter: DtReviewFilter,
+  symbol?: string,
+  cursor?: string,
+) =>
+  useQuery({
+    queryKey: dtKeys.reviews(filter, symbol, cursor),
+    queryFn: () => dtApi.reviews(filter, symbol, cursor),
+    placeholderData: keepPreviousData,
+    // a position just rated stays in place until you change the filter or the page
+    refetchOnWindowFocus: false,
+  });
+
+/** Saves a rating and writes it into the pages already loaded, so the card stays where it is. */
+export function useDtReview() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: dtApi.review,
+    onSuccess: (saved, sent) => {
+      qc.setQueriesData<DtReviewPage>(
+        { queryKey: ["daytrading", "reviews"] },
+        (p) =>
+          p && {
+            ...p,
+            counts: saved.counts,
+            items: p.items.map((x) =>
+              x.key === sent.key
+                ? { ...x, review: saved.review, stale: false }
+                : x,
+            ),
+          },
+      );
+      // the lists not on screen are read again when opened
+      void qc.invalidateQueries({
+        queryKey: ["daytrading", "reviews"],
+        refetchType: "none",
+      });
+    },
   });
 }
 

@@ -9,6 +9,7 @@ import {
 } from "@/features/daytrading/api";
 import { AgentTokens } from "@/features/daytrading/components/AgentTokens";
 import { OrderHistory } from "@/features/daytrading/components/OrderHistory";
+import { ReviewTab } from "@/features/daytrading/components/ReviewTab";
 import { SetupTab } from "@/features/daytrading/components/SetupTab";
 import { ManualSignalDialog } from "@/features/daytrading/components/SignalDialogs";
 import { SignalsTab } from "@/features/daytrading/components/SignalsTab";
@@ -23,7 +24,8 @@ import { Button, cx } from "@/shared/ui/primitives";
  * every morning with fixed rules and writes its run and signals here; it keeps no data of its own: its watchlist and
  * notebook live here too. This page shows what the scan saw and the signals (their plan and a 30m chart each), places
  * and follows real orders on the exchange, and holds the size setup by risk level.
- * Tabs: Order history (opens first), Signals (both keyset-paged), Setup (the coins). The agent's tokens open from the
+ * Tabs: Order history (opens first), Signals (both keyset-paged), Review (your rating of past positions, for the agent
+ * to learn from), Setup (the coins). The agent's tokens open from the
  * header. The notebook is the agent's (read and written over the Agent API) and has no tab.
  */
 
@@ -65,10 +67,11 @@ function ExchangeChip() {
   );
 }
 
-type Tab = "signals" | "orders" | "setup";
+type Tab = "signals" | "orders" | "review" | "setup";
 const TABS: [Tab, string][] = [
   ["orders", "Order history"],
   ["signals", "Signals"],
+  ["review", "Review"],
   ["setup", "Setup"],
 ];
 
@@ -150,6 +153,8 @@ export default function DayTradingPage() {
             />
           ) : tab === "orders" ? (
             <OrderHistory filter={filter} onFilter={setFilter} />
+          ) : tab === "review" ? (
+            <ReviewTab />
           ) : (
             <SetupTab />
           )}

@@ -36,6 +36,7 @@ import {
   type Draft,
 } from "./setup-parts";
 import { CoinChartDialog } from "./chart/CoinChartDialog";
+import { CoinProfileDialog } from "./CoinProfileDialog";
 import { GlobalSizesDialog } from "./GlobalSizesDialog";
 import { PriceHistoryDialog } from "./PriceHistoryDialog";
 import { RISK } from "./SignalDialogs";
@@ -43,7 +44,7 @@ import { RISK } from "./SignalDialogs";
 /**
  * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with your stars under its name
  * (1 to 5; the list opens with the most stars first), its candle chart, its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
- * history, the switch for the agent's morning analysis, a limit buy at the price now, and its order sizes. A coin
+ * history, its measured profile, the switch for the agent's morning analysis, a limit buy at the price now, and its order sizes. A coin
  * without its own sizes uses the global ones (Settings at the top). The box above the table filters it by coin name.
  */
 
@@ -403,7 +404,7 @@ export function Coins() {
   // opens with the most stars first (A→Z among equals)
   const [sort, setSort] = useState<Sort>(BY_STARS);
   const [open, setOpen] = useState<
-    | { kind: "sizes" | "buy" | "history" | "chart"; symbol: string }
+    | { kind: "sizes" | "buy" | "history" | "profile" | "chart"; symbol: string }
     | { kind: "cancel"; order: DtOrder }
     | { kind: "global" }
     | null
@@ -617,6 +618,15 @@ export function Coins() {
                     </Button>
                     <Button
                       size="sm"
+                      title={`${coin(r.symbol)}: how far it has gone on falling after a drop, and how it came back`}
+                      onClick={() =>
+                        setOpen({ kind: "profile", symbol: r.symbol })
+                      }
+                    >
+                      Profile
+                    </Button>
+                    <Button
+                      size="sm"
                       variant="ghost"
                       aria-label={`${coin(r.symbol)} settings`}
                       title={`${coin(r.symbol)} order sizes`}
@@ -678,6 +688,12 @@ export function Coins() {
       )}
       {open?.kind === "history" && (
         <PriceHistoryDialog
+          symbol={open.symbol}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.kind === "profile" && (
+        <CoinProfileDialog
           symbol={open.symbol}
           onClose={() => setOpen(null)}
         />

@@ -116,12 +116,9 @@ export class OrdersService {
    * in it. Computed over every filled order (a personal account: hundreds of rows).
    */
   async positions(q: DtOrderQuery, now = Date.now()): Promise<Page<DtPosition>> {
-    const rows = await this.orders.find({ where: { filledAt: Not(IsNull()) } });
     const from = q.from ? Date.parse(q.from) : -Infinity;
     const to = q.to ? Date.parse(q.to) : now;
-    const runs = groupRuns(
-      rows.map((o) => ({ ...o, ...heldOf(o), filledAt: o.filledAt!, filledQty: o.filledQty ?? 0, filledPrice: o.filledPrice ?? o.price })),
-    ).filter(
+    const runs = (await this.runs()).filter(
       (r) =>
         Date.parse(r.firstBuyAt) <= to &&
         (r.lastSaleAt === null || Date.parse(r.lastSaleAt) >= from) &&
@@ -129,6 +126,12 @@ export class OrdersService {
         (!q.cursor || r.id < q.cursor),
     );
     return page(runs.slice(0, q.limit + 1), q.limit, (r) => r);
+  }
+
+  /** Every DCA run over every filled order, newest first. */
+  async runs(): Promise<DtPosition[]> {
+    const rows = await this.orders.find({ where: { filledAt: Not(IsNull()) } });
+    return groupRuns(rows.map((o) => ({ ...o, ...heldOf(o), filledAt: o.filledAt!, filledQty: o.filledQty ?? 0, filledPrice: o.filledPrice ?? o.price })));
   }
 
   /** The Order history report over a range (see summarise). */

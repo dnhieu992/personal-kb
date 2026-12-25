@@ -24,7 +24,7 @@ import { Chip } from "./Chip";
 import { hours, pnl, REASON, tone } from "./order-format";
 import { Pager } from "./Pager";
 
-const STATUS = {
+export const STATUS = {
   open: { label: "Holding", tone: "tone-violet" },
   closed: { label: "Closed", tone: "tone-gray" },
 };
@@ -36,7 +36,7 @@ const SOURCE = {
 };
 
 /** First buy to the last sale, or to now while held. */
-const heldHours = (p: DtPosition) =>
+export const heldHours = (p: DtPosition) =>
   Math.max(
     0,
     ((p.lastSaleAt ? Date.parse(p.lastSaleAt) : Date.now()) -
@@ -45,7 +45,7 @@ const heldHours = (p: DtPosition) =>
   );
 
 /** Realised so far, plus the unrealised P&L at the live price while held. */
-function PnlCell({ p, last }: { p: DtPosition; last: number | undefined }) {
+export function PnlCell({ p, last }: { p: DtPosition; last: number | undefined }) {
   const u = p.status === "open" && last != null ? unrealisedPnl(p, last) : null;
   if (p.status === "closed" || u == null)
     return (
@@ -67,13 +67,24 @@ function PnlCell({ p, last }: { p: DtPosition; last: number | undefined }) {
 }
 
 /** One line of the timeline: a buy, then its sale once it is sold (or what has been sold of it so far). */
-function BuyLines({ b, symbol }: { b: DtPositionBuy; symbol: string }) {
+function BuyLines({
+  b,
+  n,
+  symbol,
+}: {
+  b: DtPositionBuy;
+  /** which buy of the position it is, to refer to it in a review; null when it is the only one */
+  n: number | null;
+  symbol: string;
+}) {
   const sold = b.status === "closed" && b.closedAt;
   return (
     <>
       <li className="grid grid-cols-[8rem_3rem_1fr_auto] items-center gap-x-3 gap-y-1 py-1.5 text-xs sm:grid-cols-[9rem_3rem_1fr_6rem_6rem_7rem]">
         <span className="text-fg-muted">{vnTime(b.at)}</span>
-        <span className="font-semibold text-success-text">BUY</span>
+        <span className="whitespace-nowrap font-semibold text-success-text">
+          BUY {n}
+        </span>
         <span className="tabular-nums">
           {formatPx(b.price)} × {formatPx(b.qty)} {coin(symbol)}
         </span>
@@ -91,7 +102,12 @@ function BuyLines({ b, symbol }: { b: DtPositionBuy; symbol: string }) {
       {sold ? (
         <li className="grid grid-cols-[8rem_3rem_1fr_auto] items-center gap-x-3 py-1.5 text-xs sm:grid-cols-[9rem_3rem_1fr_6rem_6rem_7rem]">
           <span className="text-fg-muted">{vnTime(b.closedAt!)}</span>
-          <span className="font-semibold text-danger-text">SELL</span>
+          <span
+            className="whitespace-nowrap font-semibold text-danger-text"
+            title={n ? `The sale of buy ${n}` : undefined}
+          >
+            SELL {n}
+          </span>
           <span className="tabular-nums">
             {b.soldQty
               ? `${formatPx(b.exitPrice)} × ${formatPx(b.soldQty)} ${coin(symbol)}`
@@ -114,11 +130,16 @@ function BuyLines({ b, symbol }: { b: DtPositionBuy; symbol: string }) {
   );
 }
 
-function Timeline({ p }: { p: DtPosition }) {
+export function Timeline({ p }: { p: DtPosition }) {
   return (
     <ul className="divide-y divide-line">
-      {p.buys.map((b) => (
-        <BuyLines key={b.orderId} b={b} symbol={p.symbol} />
+      {p.buys.map((b, i) => (
+        <BuyLines
+          key={b.orderId}
+          b={b}
+          n={p.buys.length > 1 ? i + 1 : null}
+          symbol={p.symbol}
+        />
       ))}
     </ul>
   );

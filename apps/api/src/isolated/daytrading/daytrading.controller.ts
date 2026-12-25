@@ -13,6 +13,9 @@ import {
   DtPriceDayQuery,
   DtPricesQuery,
   DtRange,
+  DtReviewInput,
+  DtReviewKey,
+  DtReviewQuery,
   DtSetExits,
   DtSignalQuery,
   DtSymbol,
@@ -22,9 +25,11 @@ import {
 } from '@pkb/contracts';
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
+import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { OrdersService } from './orders.service';
 import { NotesService } from './notes.service';
+import { ReviewsService } from './reviews.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
 import { WatchlistService } from './watchlist.service';
@@ -40,6 +45,8 @@ export class DaytradingController {
     private readonly watchlist: WatchlistService,
     private readonly notes: NotesService,
     private readonly market: MarketService,
+    private readonly reviews: ReviewsService,
+    private readonly facts: FactsService,
   ) {}
 
   @Get('overview')
@@ -117,6 +124,12 @@ export class DaytradingController {
     return this.market.stats();
   }
 
+  /** How the coins of the list have moved: falls, recoveries, daily range, link with BTC (measured weekly). */
+  @Get('coins/facts')
+  coinFacts() {
+    return this.facts.get();
+  }
+
   /** Each coin's daily swing from the open (up to the high, down to the low), newest first. */
   @Get('price-days')
   priceDays(@Query(new ZodPipe(DtPriceDayQuery)) q: DtPriceDayQuery) {
@@ -137,6 +150,26 @@ export class DaytradingController {
   @Get('exchange')
   exchange() {
     return this.orders.status();
+  }
+
+  // ---- review (your judgement of past positions) ----
+
+  @Get('reviews')
+  reviewList(@Query(new ZodPipe(DtReviewQuery)) q: DtReviewQuery) {
+    return this.reviews.list(q);
+  }
+
+  /** Reads the exchange's orders from before the app followed them, for Review only. */
+  @Post('reviews/import')
+  @HttpCode(200)
+  reviewImport() {
+    return this.reviews.importPast();
+  }
+
+  /** `key`: the order id of any buy of the position. */
+  @Put('reviews/:key')
+  review(@Param('key', new ZodPipe(DtReviewKey)) key: string, @Body(new ZodPipe(DtReviewInput)) dto: DtReviewInput) {
+    return this.reviews.save(key, dto);
   }
 
   // ---- size setup ----

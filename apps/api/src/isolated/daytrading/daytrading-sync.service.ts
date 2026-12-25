@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { CronJob } from 'cron';
 import { ENV, Env } from '../../platform/config/config';
+import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { OrdersService } from './orders.service';
 
@@ -18,6 +19,7 @@ export class DaytradingSyncService implements OnModuleInit {
     private readonly scheduler: SchedulerRegistry,
     private readonly orders: OrdersService,
     private readonly market: MarketService,
+    private readonly facts: FactsService,
   ) {}
 
   onModuleInit() {
@@ -27,12 +29,16 @@ export class DaytradingSyncService implements OnModuleInit {
 
   private schedulePriceDays() {
     if (!this.env.DAYTRADING_PRICE_DAY_CRON) return;
-    const run = () => void this.market.recordDays().catch((e: Error) => this.logger.error(`daily swings failed: ${e.message}`));
-    const job = new CronJob(this.env.DAYTRADING_PRICE_DAY_CRON, run, null, false, 'UTC');
+    const run = async () => {
+      await this.market.recordDays().catch((e: Error) => this.logger.error(`daily swings failed: ${e.message}`));
+      // measures only when a week old or a coin joined
+      await this.facts.refresh().catch((e: Error) => this.logger.error(e.message));
+    };
+    const job = new CronJob(this.env.DAYTRADING_PRICE_DAY_CRON, () => void run(), null, false, 'UTC');
     this.scheduler.addCronJob('daytrading-price-days', job);
     job.start();
     // catch up days missed while the app was down (not in tests: they build the module without the env)
-    if (this.env.NODE_ENV !== 'test') setTimeout(run, 10_000).unref();
+    if (this.env.NODE_ENV !== 'test') setTimeout(() => void run(), 10_000).unref();
     this.logger.log(`daily swings scheduled (${this.env.DAYTRADING_PRICE_DAY_CRON} UTC)`);
   }
 

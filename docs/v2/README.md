@@ -71,7 +71,7 @@ app runs; AI endpoints answer 503.
 - `isolated/daytrading` — **Finance → Day Trading** (`/day-trading`, design in `docs/v2/day-trading-v3.md`). One way
   only: the **Day Trader agent in studio-hq analyses and grades** and keeps no data of its own; it reads and writes here
   through the Agent API (`/api/agent/daytrading/*`: `POST signals` (with the scan of the day), `PATCH signals/:id`, `PATCH signals/:id/fill`, `POST notes` (write) ·
-  `GET watchlist|notes|orders|setup`, `GET signals?state=all|to_grade|graded` with the analysis (read) · `POST orders`,
+  `GET watchlist|notes|orders|setup|reviews`, `GET signals?state=all|to_grade|graded` with the analysis (read) · `POST orders`,
   `POST orders/:id/close` (trade)). Its watchlist (`dt_watchlist`) and notebook (`dt_note`: your notes and its lessons)
   are edited on the page. This app **never analyses**: it stores signals
   (`dt_signal`, with the agent's analysis JSON and a 30m chart `[t,o,h,l,c,v][]`; `dt_run` keeps each run's market
@@ -95,6 +95,13 @@ app runs; AI endpoints answer 503.
   row of USDT per risk level (safe / medium / risk / high_risk, 0 = off) plus the most USDT in open orders, and a whole
   row per coin that overrides it; every order (page or agent) is checked under a lock on the global row. Order math is
   pure (`domain/orders.ts`). Page tabs: **Order history** (positions only: bought; a range 24H / 7D / 30D / custom = positions held in it, with report cards from `GET /daytrading/orders/summary`: total, realised, unrealised priced live; keyset-paged on the UUID v7 id), **Signals** (filter Ordering = a limit buy waiting; each row shows its latest order, cancel from there), **Setup** (the coin list: live price, 24h / 7d / 30d / 90d moves from `GET /daytrading/coins/stats` — Binance public data, cached 5 min — sortable; the analyse switch the agent honours; Buy limit = `POST /daytrading/orders/limit` {symbol, price, risk, sizeUsdt?}, capped like signal orders, GTC, no TP/SL until set once held, its waiting buys shown on the row from `GET /daytrading/orders/waiting` with a cancel; per-coin sizes in Settings, global sizes behind the Settings button). Order history also shows Available USDT. Agent tokens open from the page header; the notebook has no tab (the agent reads and writes it over the Agent API).
+  Review tab (design v4 §7.1): every position is rated good / medium / bad with a comment (`dt_position_review`, kept under
+  the first buy's order id; `GET /daytrading/reviews`, `PUT /daytrading/reviews/:key`), read by the agent, never written by
+  it. `POST /daytrading/reviews/import` reads BingX's filled orders from before `DAYTRADING_IMPORT_FROM` into
+  `dt_past_trade`, for this tab only: live positions and P&L never use them.
+  Setup → Profile (design v4 §4.1): how far coins went on falling after a drop of 10 to 50%, bounces, recoveries, daily range
+  and link with BTC, measured by `domain/facts.ts` on Binance daily candles into `dt_coin_facts` ('*' = all coins together,
+  the main numbers) once a week or when a coin joins; `GET /daytrading/coins/facts`, `GET /agent/daytrading/coins/facts`.
   Daily history: `dt_price_day` (symbol, UTC day, open, high, low, close, upPct = high vs open, downPct = low vs open; Setup → History shows it with a CSV download) recorded at 00:00:30 UTC (`DAYTRADING_PRICE_DAY_CRON`) for the coins of the list from Binance daily candles, missed days caught up (90 back at most, also at start); read at `GET /daytrading/price-days` and `GET /agent/daytrading/price-days` (?symbol&days). No
   model calls here. `dt_plan`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
   `dt_setting` and `ai_credit_topup` are left from earlier versions (unused, no data dropped).

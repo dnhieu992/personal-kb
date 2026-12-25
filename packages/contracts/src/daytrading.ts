@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Page } from './common';
 
 /**
  * Finance → Day Trading (isolated/daytrading), v3 (docs/v2/day-trading-v3.md). One way only: the Day Trader agent in
@@ -661,4 +662,127 @@ export interface DtOverview {
   latestRun: DtRun | null;
   agentSeenAt: string | null;
   exchangeConfigured: boolean;
+}
+
+// ---- Review: your judgement of past positions, for the agent to learn from (docs/v2/day-trading-v4.md §7.1) ----
+
+/** A rating is about the decision (when and how it was bought), not about its profit. */
+export const DT_RATINGS = ['good', 'medium', 'bad'] as const;
+export const DtRating = z.enum(DT_RATINGS);
+export type DtRating = z.infer<typeof DtRating>;
+
+/** The order id of a position's buy: our UUID, or the exchange's id for an order from before this app followed it. */
+export const DtReviewKey = z.string().regex(/^[A-Za-z0-9-]{1,64}$/, 'An order id');
+
+export const DtReviewInput = z.object({ rating: DtRating, comment: z.string().trim().max(2000).default('') });
+export type DtReviewInput = z.infer<typeof DtReviewInput>;
+
+/** unreviewed also lists the positions bought into again since they were rated. */
+export const DT_REVIEW_FILTERS = ['unreviewed', 'all', ...DT_RATINGS] as const;
+export type DtReviewFilter = (typeof DT_REVIEW_FILTERS)[number];
+export const DtReviewQuery = z.object({
+  filter: z.enum(DT_REVIEW_FILTERS).default('unreviewed'),
+  symbol: DtSymbol.optional(),
+  /** key of the last item of the page before */
+  cursor: DtReviewKey.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type DtReviewQuery = z.infer<typeof DtReviewQuery>;
+
+export interface DtReview {
+  rating: DtRating;
+  comment: string;
+  /** how many buys the position had when it was rated */
+  buys: number;
+  updatedAt: string;
+}
+
+export interface DtReviewItem {
+  /** the position's first buy: what a review is saved under */
+  key: string;
+  /** rebuilt from orders older than what this app follows; its fees are estimated */
+  past: boolean;
+  position: DtPosition;
+  review: DtReview | null;
+  /** bought into again since it was rated */
+  stale: boolean;
+}
+
+export interface DtReviewPage extends Page<DtReviewItem> {
+  /** over every position, whatever the filter */
+  counts: { unreviewed: number; total: number };
+  /** every coin with a position, A→Z */
+  symbols: string[];
+}
+
+export interface DtReviewSaved {
+  key: string;
+  review: DtReview;
+  counts: { unreviewed: number; total: number };
+}
+
+/** POST reviews/import: what reading the exchange's older orders brought in. */
+export interface DtPastImport {
+  /** filled orders read now that were not here yet */
+  added: number;
+  /** all old orders kept, and the date of the first one */
+  total: number;
+  oldest: string | null;
+  /** how far back the exchange was asked */
+  readBackTo: string;
+  /** why it stopped before a year back; null when it read the whole year */
+  stopped: string | null;
+}
+
+// ---- Coin facts: how far each coin has gone on falling, measured on its daily candles (design v4 §4.1) ----
+
+/** Drops below the 30-day high (%) the facts are measured at. */
+export const DT_DROPS = [10, 20, 30, 40, 50] as const;
+/** Fewer separate falls than this behind a number: it is not given. */
+export const DT_MIN_EPISODES = 8;
+
+/** What came after the price first closed this far below its 30-day high. % are from that close, over the next 30 days. */
+export interface DtFallFacts {
+  /** one of DT_DROPS */
+  drop: number;
+  /** separate falls behind these numbers, at least 30 days apart */
+  episodes: number;
+  /** half of the falls stopped above this further drop; null under DT_MIN_EPISODES falls */
+  mid: number | null;
+  /** 8 of 10 did */
+  bad: number | null;
+  /** 19 of 20 did; the group's only (one coin has too few falls) */
+  veryBad: number | null;
+  /** % of the falls that went up 10% before going down 10% more, and the usual (median) days it took */
+  bounced: number | null;
+  bounceDays: number | null;
+}
+
+/** The bad level tried on the past: guessed at every old fall from what was known then. */
+export interface DtFallCheck {
+  drop: number;
+  tests: number;
+  /** % of them where the price stayed above it (80 = as it should be) */
+  held: number | null;
+}
+
+export interface DtCoinFacts {
+  symbol: string;
+  /** daily candles measured, and the first day */
+  days: number;
+  firstDay: string;
+  falls: DtFallFacts[];
+  /** falls of 30% or more: how long until the price was back at the high it fell from */
+  recovery: { falls: number; back: number; medianDays: number | null; medianDepth: number | null };
+  /** high against low of a day, last 180 days: the usual (median), and the one only 1 day in 20 passes */
+  range: { usual: number; abnormal: number };
+  /** the last 365 days against BTC: how closely it moves with it (1 = always), and its move when BTC moves 1%; null for BTC */
+  btc: { correlation: number; beta: number } | null;
+}
+
+export interface DtFacts {
+  computedAt: string | null;
+  /** all coins of the list together: the main numbers (one coin's own past did not predict better) */
+  group: { coins: number; falls: DtFallFacts[]; checks: DtFallCheck[] } | null;
+  coins: DtCoinFacts[];
 }

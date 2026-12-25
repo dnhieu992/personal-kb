@@ -1,10 +1,12 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
+import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
+import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { NotesService } from './notes.service';
+import { ReviewsService } from './reviews.service';
 import { SignalsService } from './signals.service';
 import { SizeSetupService } from './size-setup.service';
 import { WatchlistService } from './watchlist.service';
@@ -25,6 +27,8 @@ export class DaytradingAgentController {
     private readonly watchlist: WatchlistService,
     private readonly notes: NotesService,
     private readonly market: MarketService,
+    private readonly reviews: ReviewsService,
+    private readonly facts: FactsService,
   ) {}
 
   @Get('watchlist')
@@ -51,6 +55,20 @@ export class DaytradingAgentController {
   @AgentRoute('daytrading:write')
   lesson(@Body(new ZodPipe(DtNoteInput)) dto: DtNoteInput) {
     return this.notes.add(dto, 'lesson');
+  }
+
+  /** How the coins of the list have moved, measured on their daily candles. */
+  @Get('coins/facts')
+  @AgentRoute('daytrading:read')
+  coinFacts() {
+    return this.facts.get();
+  }
+
+  /** Past positions with the owner's rating and comment (read only: the agent never rates). */
+  @Get('reviews')
+  @AgentRoute('daytrading:read')
+  reviewList(@Query(new ZodPipe(DtReviewQuery)) q: DtReviewQuery) {
+    return this.reviews.list(q);
   }
 
   @Post('signals')
