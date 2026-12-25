@@ -166,6 +166,9 @@ Danh sách mở ra mặc định xếp từ nhiều sao xuống ít sao (cùng s
 `PATCH /daytrading/watchlist/:symbol` nhận `enabled`, `rating` hoặc cả hai (`DtWatchSet`); bật/tắt phân tích không đổi
 số sao. Sao là đánh giá của bạn: agent đọc được qua watchlist (`rating`) nhưng luật swing chưa dùng tới.
 
+Phía trên bảng có ô lọc theo tên coin (`CoinFilter.tsx`, 2026-12-25): gõ là bảng lọc ngay theo các coin có chứa chữ đó, kèm
+gợi ý; chọn một gợi ý thì chỉ còn đúng coin đó. Lọc trên trình duyệt, không gọi API.
+
 ## 12. Chart của từng coin (2026-12-22)
 
 Nút biểu tượng nến cạnh tên coin ở tab Setup mở chart 90 cây nến gần nhất với khung D1 (mặc định), H4, H1, M30, M15; cây

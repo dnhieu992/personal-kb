@@ -24,6 +24,7 @@ import {
   useDtWaiting,
   useDtWatchlist,
 } from "../api";
+import { CoinFilter, matchesCoin, NO_COIN_QUERY } from "./CoinFilter";
 import { CancelDialog, LimitDialog } from "./LimitDialog";
 import {
   fromDraft,
@@ -43,7 +44,7 @@ import { RISK } from "./SignalDialogs";
  * Setup → Coins: every coin of the list (the watchlist, and coins with their own sizes) with your stars under its name
  * (1 to 5; the list opens with the most stars first), its candle chart, its live price, its 24h / 7d / 30d / 90d moves (sortable), its daily
  * history, the switch for the agent's morning analysis, a limit buy at the price now, and its order sizes. A coin
- * without its own sizes uses the global ones (Settings at the top).
+ * without its own sizes uses the global ones (Settings at the top). The box above the table filters it by coin name.
  */
 
 interface Row {
@@ -398,6 +399,7 @@ export function Coins() {
   const add = useDtMutation(dtApi.watchAdd);
   const set = useDtMutation(dtApi.watchSet);
   const [sym, setSym] = useState("");
+  const [query, setQuery] = useState(NO_COIN_QUERY);
   // opens with the most stars first (A→Z among equals)
   const [sort, setSort] = useState<Sort>(BY_STARS);
   const [open, setOpen] = useState<
@@ -434,6 +436,7 @@ export function Coins() {
     })),
     sort,
   );
+  const visible = rows.filter((r) => matchesCoin(r.symbol, query));
   const current =
     open?.kind === "sizes" ? rows.find((r) => r.symbol === open.symbol) : null;
 
@@ -452,6 +455,9 @@ export function Coins() {
         </Button>
       }
     >
+      {rows.length > 0 && (
+        <CoinFilter symbols={symbols} value={query} onChange={setQuery} />
+      )}
       <div className="overflow-x-auto rounded-lg border border-line">
         <table className="w-full text-sm">
           <thead className="bg-subtle text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
@@ -497,17 +503,19 @@ export function Coins() {
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
-            {rows.length === 0 && (
+            {visible.length === 0 && (
               <tr>
                 <td
                   colSpan={8}
                   className="px-3 py-4 text-center text-sm text-fg-muted"
                 >
-                  No coins yet: add one below.
+                  {rows.length === 0
+                    ? "No coins yet: add one below."
+                    : `No coin matches "${query.text.trim()}".`}
                 </td>
               </tr>
             )}
-            {rows.map((r) => (
+            {visible.map((r) => (
               <tr
                 key={r.symbol}
                 className="[&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2.5"
@@ -632,7 +640,12 @@ export function Coins() {
             e.preventDefault();
             if (!coinIn) return;
             add.mutate(`${coinIn}USDT`, {
-              onSuccess: () => (setSym(""), toast(`${coinIn} added`)),
+              // the filter is cleared too, or it could hide the coin just added
+              onSuccess: () => (
+                setSym(""),
+                setQuery(NO_COIN_QUERY),
+                toast(`${coinIn} added`)
+              ),
               onError,
             });
           }}
