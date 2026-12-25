@@ -222,7 +222,60 @@ export class OrdersService {
     return rows.map(toOrder);
   }
 
-  private async placeBuy(b: { signalId: string | null; symbol: string; risk: DtRisk; entry: number; sizeUsdt?: number; tp: number | null; sl: number | null; validTo: Date | null; byAgent?: boolean }): Promise<DtOrder> {
+  // ---- auto trade (Claude's own orders: placed by the agent, on no signal) ----
+
+  /** Claude's own orders of a coin, or of all, newest first. */
+  autoOrders(where: { symbol?: string; status?: 'live' | 'closed'; take?: number } = {}): Promise<DtOrderEntity[]> {
+    return this.orders.find({
+      where: { placedBy: 'agent', signalId: IsNull(), ...(where.symbol ? { symbol: where.symbol } : {}), ...(where.status ? { status: where.status === 'closed' ? 'closed' : In([...LIVE]) } : {}) },
+      order: { id: 'DESC' },
+      ...(where.take ? { take: where.take } : {}),
+    });
+  }
+
+  /** A limit buy Claude decided on; `check` runs right before it, with nothing else placing or closing meanwhile. */
+  autoBuy(b: { symbol: string; price: number; sizeUsdt: number; tp: number; sl: number | null; risk: DtRisk; validTo: Date }, check: () => Promise<void>): Promise<DtOrder> {
+    return this.exclusive(async () => {
+      await check();
+      return this.placeBuy({ signalId: null, symbol: b.symbol, risk: b.risk, entry: b.price, sizeUsdt: b.sizeUsdt, tp: b.tp, sl: b.sl, validTo: b.validTo, auto: true });
+    });
+  }
+
+  /** Cancels a waiting buy; whatever part had filled is kept and gets its TP / SL (close() would sell it). */
+  cancelWaiting(id: string): Promise<DtOrder> {
+    return this.exclusive(async () => {
+      const o = await this.orders.findOneBy({ id });
+      if (!o) throw new NotFoundException('Order not found.');
+      if (o.status !== 'pending') throw new ConflictException(`This buy is not waiting any more (${o.status}).`);
+      await this.dropWaiting(this.client(), o);
+      return toOrder(await this.orders.findOneByOrFail({ id }));
+    });
+  }
+
+  /** Cancels every waiting buy of Claude on a coin (switched off); returns what could not be cancelled. */
+  cancelAutoWaiting(symbol: string): Promise<string[]> {
+    return this.exclusive(async () => {
+      const errors: string[] = [];
+      for (const o of (await this.autoOrders({ symbol, status: 'live' })).filter((x) => x.status === 'pending')) {
+        try {
+          await this.dropWaiting(this.client(), o);
+        } catch (e) {
+          errors.push(`${o.symbol} @ ${o.price}: ${msg(e)}`);
+        }
+      }
+      return errors;
+    });
+  }
+
+  private async dropWaiting(ex: TradeExchange, o: DtOrderEntity) {
+    const buy = await this.cancelBuy(ex, o);
+    if (buy && isWorking(buy.status)) throw new BadRequestException('The exchange has not cancelled it yet; try again in a moment.');
+    if (!buy || !(buy.executedQty > 0)) return this.finish(o, { closeReason: 'cancelled' });
+    await this.recordFill(ex, o, buy);
+    await this.protect(ex, o);
+  }
+
+  private async placeBuy(b: { signalId: string | null; symbol: string; risk: DtRisk; entry: number; sizeUsdt?: number; tp: number | null; sl: number | null; validTo: Date | null; byAgent?: boolean; auto?: boolean }): Promise<DtOrder> {
     const ex = this.client();
     const f = await this.filters(b.symbol);
     const id = newId();
@@ -236,7 +289,7 @@ export class OrdersService {
       const o: DtOrderEntity = {
         id,
         source: 'app',
-        placedBy: b.byAgent ? 'agent' : 'user',
+        placedBy: b.byAgent || b.auto ? 'agent' : 'user',
         signalId: b.signalId,
         symbol: b.symbol,
         status: 'pending',
@@ -338,16 +391,19 @@ export class OrdersService {
       if (!first.ok) throw new BadRequestException(first.reason);
       const hit = await this.cancelExits(ex, o);
       if (hit) {
-        await this.finishWithSale(ex, o, hit, isStopLeg(hit.type) ? 'sl' : 'tp');
-        throw new ConflictException('The TP / SL there filled before it could be changed: the position is closed.');
+        // sold in full before the cancel = closed; only in part = the rest is still held and gets the new exits
+        if (await this.addExitFill(ex, o, hit)) throw new ConflictException('The TP / SL there filled before it could be changed: the position is closed.');
+        Object.assign(o, { ocoListId: null, exitOrderId: null });
+        await this.orders.update({ id }, { ocoListId: null, exitOrderId: null });
       }
+      const left = (o.sellQty ?? o.filledQty ?? 0) - (o.soldQty ?? 0);
       if (next.tp === null && next.sl === null) {
         await this.orders.update({ id }, { tp: null, sl: null, error: null });
         this.logger.log(`TP/SL removed ${o.symbol} ${o.id}`);
         return toOrder((await this.orders.findOneByOrFail({ id }))!);
       }
       const free = (await ex.balances())[coin]?.free ?? 0;
-      const p = planExits({ ...next, qty: Math.min(held, free), coin, live: { last: (await this.lastPrices())[o.symbol] } }, f);
+      const p = planExits({ ...next, qty: Math.min(left, free), coin, live: { last: (await this.lastPrices())[o.symbol] } }, f);
       try {
         if (!p.ok) throw new Error(p.reason);
         const placed = await this.placeExits(ex, o, p);

@@ -102,6 +102,13 @@ app runs; AI endpoints answer 503.
   Setup → Profile (design v4 §4.1): how far coins went on falling after a drop of 10 to 50%, bounces, recoveries, daily range
   and link with BTC, measured by `domain/facts.ts` on Binance daily candles into `dt_coin_facts` ('*' = all coins together,
   the main numbers) once a week or when a coin joins; `GET /daytrading/coins/facts`, `GET /agent/daytrading/coins/facts`.
+  Claude tab, auto trade (design v4 §9): per coin of the list a switch and a budget (`dt_watchlist.autoTrade`, off for every
+  coin; `PUT /daytrading/watchlist/:symbol/auto`, `POST /daytrading/auto/stop` for all), set from the page only, never by the
+  agent. The agent reads `GET /agent/daytrading/auto` and sends one decision at a time to `POST /agent/daytrading/auto/decisions`
+  (scope trade; buy / cancel / exits / sell / hold / note, with a reason; the id makes it idempotent). `domain/auto.ts` holds it to
+  the budget (closed losses reduce it), 5 live orders and 6 buys a day per coin and sane prices; it only touches orders it placed
+  itself. Every decision, refused ones too, is kept in `dt_auto_decision` and shown in the tab. Switching off cancels its waiting
+  buys and leaves held positions with their TP.
   Daily history: `dt_price_day` (symbol, UTC day, open, high, low, close, upPct = high vs open, downPct = low vs open; Setup → History shows it with a CSV download) recorded at 00:00:30 UTC (`DAYTRADING_PRICE_DAY_CRON`) for the coins of the list from Binance daily candles, missed days caught up (90 back at most, also at start); read at `GET /daytrading/price-days` and `GET /agent/daytrading/price-days` (?symbol&days). No
   model calls here. `dt_plan`, `dt_proposal`, `dt_memory`, `dt_request`, `dt_params`, `dt_backtest`,
   `dt_setting` and `ai_credit_topup` are left from earlier versions (unused, no data dropped).

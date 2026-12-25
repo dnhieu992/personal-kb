@@ -246,6 +246,12 @@ Các phần còn lại:
 
 ## 9. Từ A sang B
 
+> **Cập nhật 2026-12-25: bạn chọn làm B sớm, theo từng coin.** Mỗi coin có công tắc "Claude trades" (mặc định tắt hết) kèm
+> trần vốn riêng. Coin nào bật thì Claude tự phân tích, đặt mua, DCA, dời TP và bán, không hỏi. Khác bản thiết kế: Claude **được
+> bán lỗ** khi thấy lý do vào lệnh không còn (vẫn không có stop loss tự động). Đã có: trần vốn từng coin, tối đa 5 lệnh sống và
+> 6 lệnh mua mỗi ngày, nút Stop everything, nhật ký quyết định có lý do. Chưa có: HTTPS, Telegram, chạy giấy và nhóm đối chứng.
+> Bảng điều kiện dưới đây vì vậy chỉ còn là thước đo để xem Claude làm có tốt không, không còn là cửa chặn.
+
 Trang hiện bảng điều kiện, cái nào đạt thì đánh dấu:
 - 30 đề xuất mở vị thế đã qua mốc **30 ngày**, trải trên ít nhất 8 tuần. Thực tế khoảng 12 tuần;
 - kết quả chạy giấy, tính cả lỗ treo, **hơn 90% người mua bừa** cùng giai đoạn (§7);

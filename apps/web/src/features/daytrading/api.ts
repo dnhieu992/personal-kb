@@ -2,6 +2,8 @@ import type {
   AgentScope,
   AgentToken,
   AgentTokenCreated,
+  DtAutoSet,
+  DtAutoState,
   DtCandle,
   DtChartInterval,
   DtCoinStats,
@@ -141,6 +143,11 @@ export const dtApi = {
   }) => http.patch<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`, body),
   watchRemove: (symbol: string) =>
     http.del<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`),
+  /** the coins Claude trades on its own, its orders and what it decided */
+  auto: () => http.get<DtAutoState>("/daytrading/auto"),
+  autoSet: ({ symbol, ...body }: DtAutoSet & { symbol: string }) =>
+    http.put<DtAutoState>(`/daytrading/watchlist/${symbol}/auto`, body),
+  autoStop: () => http.post<DtAutoState>("/daytrading/auto/stop"),
   notes: () => http.get<DtNote[]>("/daytrading/notes"),
   noteAdd: (v: DtNoteInput) => http.post<DtNote>("/daytrading/notes", v),
   noteUpdate: (v: { id: string; text: string }) =>
@@ -190,6 +197,7 @@ export const dtKeys = {
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
+  auto: () => ["daytrading", "auto"] as const,
   notes: () => ["daytrading", "notes"] as const,
   reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
     ["daytrading", "reviews", filter, symbol ?? "", cursor ?? ""] as const,
@@ -258,6 +266,13 @@ export const useDtSetup = () =>
 
 export const useDtWatchlist = () =>
   useQuery({ queryKey: dtKeys.watchlist(), queryFn: dtApi.watchlist });
+
+export const useDtAuto = () =>
+  useQuery({
+    queryKey: dtKeys.auto(),
+    queryFn: dtApi.auto,
+    refetchInterval: 30_000,
+  });
 
 export const useDtNotes = () =>
   useQuery({ queryKey: dtKeys.notes(), queryFn: dtApi.notes });
@@ -389,7 +404,8 @@ export function useDtMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => void qc.invalidateQueries({ queryKey: dtKeys.all }),
+    // also after an error: part of it may have gone through
+    onSettled: () => void qc.invalidateQueries({ queryKey: dtKeys.all }),
   });
 }
 

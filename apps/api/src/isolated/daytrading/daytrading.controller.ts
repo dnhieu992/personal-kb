@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
+  DtAutoSet,
   DtCandleQuery,
   DtCoinSizeInput,
   DtGlobalSizeInput,
@@ -25,6 +26,7 @@ import {
 } from '@pkb/contracts';
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
+import { AutoTradeService } from './auto-trade.service';
 import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { OrdersService } from './orders.service';
@@ -47,6 +49,7 @@ export class DaytradingController {
     private readonly market: MarketService,
     private readonly reviews: ReviewsService,
     private readonly facts: FactsService,
+    private readonly auto: AutoTradeService,
   ) {}
 
   @Get('overview')
@@ -212,8 +215,29 @@ export class DaytradingController {
   }
 
   @Delete('watchlist/:symbol')
-  watchRemove(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string) {
+  async watchRemove(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string) {
+    // Claude's waiting buys go with the coin
+    await this.auto.offIfOn(symbol);
     return this.watchlist.remove(symbol);
+  }
+
+  // ---- auto trade (Claude on its own, on the coins switched on) ----
+
+  @Get('auto')
+  autoState() {
+    return this.auto.state();
+  }
+
+  @Put('watchlist/:symbol/auto')
+  autoSet(@Param('symbol', new ZodPipe(DtSymbol)) symbol: string, @Body(new ZodPipe(DtAutoSet)) dto: DtAutoSet) {
+    return this.auto.set(symbol, dto);
+  }
+
+  /** Switches every coin off. */
+  @Post('auto/stop')
+  @HttpCode(200)
+  autoStop() {
+    return this.auto.stopAll();
   }
 
   // ---- notebook (the agent reads it before analysing) ----

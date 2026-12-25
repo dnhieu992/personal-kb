@@ -24,6 +24,7 @@ import {
   useDtWaiting,
   useDtWatchlist,
 } from "../api";
+import { AutoDialog } from "./AutoDialog";
 import { CoinFilter, matchesCoin, NO_COIN_QUERY } from "./CoinFilter";
 import { CancelDialog, LimitDialog } from "./LimitDialog";
 import {
@@ -404,7 +405,7 @@ export function Coins() {
   // opens with the most stars first (A→Z among equals)
   const [sort, setSort] = useState<Sort>(BY_STARS);
   const [open, setOpen] = useState<
-    | { kind: "sizes" | "buy" | "history" | "profile" | "chart"; symbol: string }
+    | { kind: "sizes" | "buy" | "history" | "profile" | "chart" | "auto"; symbol: string }
     | { kind: "cancel"; order: DtOrder }
     | { kind: "global" }
     | null
@@ -500,6 +501,12 @@ export function Coins() {
               >
                 Analyse
               </th>
+              <th
+                className="text-center"
+                title="Switched on: Claude trades this coin on its own with real money, inside the budget you give it. Off for every coin until you switch it on"
+              >
+                Claude trades
+              </th>
               <th />
             </tr>
           </thead>
@@ -507,7 +514,7 @@ export function Coins() {
             {visible.length === 0 && (
               <tr>
                 <td
-                  colSpan={8}
+                  colSpan={9}
                   className="px-3 py-4 text-center text-sm text-fg-muted"
                 >
                   {rows.length === 0
@@ -522,7 +529,7 @@ export function Coins() {
                 className="[&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2.5"
               >
                 <td>
-                  <span className="flex items-center gap-2">
+                  <span className="flex max-w-[15rem] flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-semibold">{coin(r.symbol)}</span>
                     <button
                       type="button"
@@ -596,6 +603,30 @@ export function Coins() {
                           : add.mutate(r.symbol, { onError })
                       }
                     />
+                  </span>
+                </td>
+                <td>
+                  <span className="flex flex-col items-center gap-0.5">
+                    <Switch
+                      on={!!r.watch?.autoTrade}
+                      disabled={!r.watch}
+                      label={`Claude trades ${coin(r.symbol)}`}
+                      onChange={() =>
+                        setOpen({ kind: "auto", symbol: r.symbol })
+                      }
+                    />
+                    {r.watch?.autoTrade && (
+                      <button
+                        type="button"
+                        className="text-2xs tabular-nums text-fg-muted hover:text-fg hover:underline"
+                        title="Change the budget, or switch it off"
+                        onClick={() =>
+                          setOpen({ kind: "auto", symbol: r.symbol })
+                        }
+                      >
+                        {r.watch.autoBudgetUsdt} USDT
+                      </button>
+                    )}
                   </span>
                 </td>
                 <td>
@@ -689,6 +720,18 @@ export function Coins() {
       {open?.kind === "history" && (
         <PriceHistoryDialog
           symbol={open.symbol}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.kind === "auto" && (
+        <AutoDialog
+          symbol={open.symbol}
+          budget={
+            rows.find((r) => r.symbol === open.symbol)?.watch?.autoTrade
+              ? (rows.find((r) => r.symbol === open.symbol)?.watch
+                  ?.autoBudgetUsdt ?? null)
+              : null
+          }
           onClose={() => setOpen(null)}
         />
       )}

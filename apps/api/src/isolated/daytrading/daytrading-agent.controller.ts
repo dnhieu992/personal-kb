@@ -1,8 +1,9 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { DtAgentSignalQuery, DtAgentSignals, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
+import { DtAgentSignalQuery, DtAgentSignals, DtAutoDecide, DtNoteInput, DtOrderQuery, DtPlaceOrder, DtPriceDayQuery, DtReviewQuery, DtSignalFill, DtSignalResult } from '@pkb/contracts';
 import { AgentRoute } from '../../platform/auth/agent.decorator';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { OrdersService } from './orders.service';
+import { AutoTradeService } from './auto-trade.service';
 import { FactsService } from './facts.service';
 import { MarketService } from './market.service';
 import { NotesService } from './notes.service';
@@ -16,7 +17,7 @@ import { WatchlistService } from './watchlist.service';
  * login session; every call is logged in agent_call. The agent keeps no data of its own: its watchlist, journal (the
  * signals with their analysis and results) and notebook are read here.
  * read: watchlist, notebook, signals, orders, size setup, daily swings · write: signals, their results, lessons into the notebook ·
- * trade: place and close real orders (the agent's size is held to the default size of the setup; on the page any size goes).
+ * trade: decide on the coins switched to auto trade, place and close real orders (the agent's size is held to the default size of the setup; on the page any size goes).
  */
 @Controller('agent/daytrading')
 export class DaytradingAgentController {
@@ -29,6 +30,7 @@ export class DaytradingAgentController {
     private readonly market: MarketService,
     private readonly reviews: ReviewsService,
     private readonly facts: FactsService,
+    private readonly auto: AutoTradeService,
   ) {}
 
   @Get('watchlist')
@@ -106,6 +108,21 @@ export class DaytradingAgentController {
   @AgentRoute('daytrading:read')
   setup() {
     return this.sizes.get();
+  }
+
+  /** The coins Claude trades on its own (switched on by the owner), their budgets, its orders and past decisions. */
+  @Get('auto')
+  @AgentRoute('daytrading:read')
+  autoState() {
+    return this.auto.state(true);
+  }
+
+  /** One decision on such a coin: checked against the switch, the budget and the prices, carried out, and recorded. */
+  @Post('auto/decisions')
+  @AgentRoute('daytrading:trade')
+  @HttpCode(200)
+  autoDecide(@Body(new ZodPipe(DtAutoDecide)) dto: DtAutoDecide) {
+    return this.auto.decide(dto);
   }
 
   @Post('orders')

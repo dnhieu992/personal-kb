@@ -533,6 +533,9 @@ export interface DtWatchItem {
   /** your stars, 1 to 5; 0 = not rated */
   rating: number;
   addedAt: string;
+  /** Claude trades this coin on its own (off unless you switch it on), with at most this much */
+  autoTrade: boolean;
+  autoBudgetUsdt: number | null;
 }
 
 export interface DtNote {
@@ -785,4 +788,86 @@ export interface DtFacts {
   /** all coins of the list together: the main numbers (one coin's own past did not predict better) */
   group: { coins: number; falls: DtFallFacts[]; checks: DtFallCheck[] } | null;
   coins: DtCoinFacts[];
+}
+
+// ---- Auto trade: Claude trades the coins you switched on, on its own, inside a budget per coin ----
+
+/** The switch of one coin. On needs a budget; off cancels Claude's waiting buys there and leaves what it holds with its TP. */
+export const DtAutoSet = z.discriminatedUnion('on', [
+  z.object({ on: z.literal(true), budgetUsdt: z.number().positive().max(1_000_000) }),
+  z.object({ on: z.literal(false) }),
+]);
+export type DtAutoSet = z.infer<typeof DtAutoSet>;
+
+/** Limits this app holds Claude to on one coin, whatever it decides. */
+export const DT_AUTO_MAX_LIVE = 5;
+export const DT_AUTO_MAX_BUYS_24H = 6;
+
+const autoBase = {
+  /** made by the agent: sending the same decision twice carries it out once */
+  id: z.string().uuid(),
+  /** the same for every decision of one run */
+  runId: z.string().uuid(),
+  reason: z.string().trim().min(1).max(4000),
+};
+export const DtAutoDecide = z.discriminatedUnion('action', [
+  z.object({
+    ...autoBase,
+    action: z.literal('buy'),
+    symbol: DtSymbol,
+    price,
+    sizeUsdt: z.number().positive().finite(),
+    tp: price,
+    sl: price.nullable().default(null),
+    risk: DtRisk,
+    /** the buy is cancelled when it has not filled by then */
+    validHours: z.number().int().min(1).max(336).default(168),
+    /** the low of the next 30 days it expects to hold 8 times of 10 */
+    expectedLow: price.nullable().default(null),
+  }),
+  z.object({ ...autoBase, action: z.literal('cancel'), symbol: DtSymbol, orderId: z.string().uuid() }),
+  z.object({ ...autoBase, action: z.literal('exits'), symbol: DtSymbol, orderId: z.string().uuid(), tp: price.optional(), sl: price.nullable().optional() }),
+  z.object({ ...autoBase, action: z.literal('sell'), symbol: DtSymbol, orderId: z.string().uuid() }),
+  z.object({ ...autoBase, action: z.literal('hold'), symbol: DtSymbol }),
+  /** what the whole run saw */
+  z.object({ ...autoBase, action: z.literal('note') }),
+]);
+export type DtAutoDecide = z.infer<typeof DtAutoDecide>;
+export type DtAutoAction = DtAutoDecide['action'];
+
+export interface DtAutoDecision {
+  id: string;
+  runId: string;
+  at: string;
+  /** null for a note */
+  symbol: string | null;
+  action: DtAutoAction;
+  reason: string;
+  /** the prices and size of the decision, as sent */
+  detail: { price?: number; sizeUsdt?: number; tp?: number; sl?: number | null; risk?: DtRisk; expectedLow?: number | null };
+  /** refused = this app did not carry it out (a limit, the switch, or the exchange): `message` says why */
+  status: 'pending' | 'done' | 'refused';
+  message: string | null;
+  orderId: string | null;
+}
+
+export interface DtAutoCoin {
+  symbol: string;
+  budgetUsdt: number;
+  /** in Claude's waiting buys and held positions on it */
+  usedUsdt: number;
+  /** closed trades since it was switched on; a loss takes from the budget, a profit does not add to it */
+  realisedUsdt: number;
+  leftUsdt: number;
+  price: number | null;
+  since: string;
+}
+
+export interface DtAutoState {
+  coins: DtAutoCoin[];
+  /** Claude's own orders: waiting or held, then the last closed ones */
+  live: DtOrder[];
+  closed: DtOrder[];
+  /** newest first */
+  decisions: DtAutoDecision[];
 }
