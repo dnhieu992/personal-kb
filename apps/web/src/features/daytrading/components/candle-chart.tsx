@@ -15,8 +15,8 @@ import { isNarrow } from "./chart/chart-view";
 import { alpha } from "./chart/sr-channel-primitive";
 
 /**
- * What the candle charts share (a signal's, a coin's): TradingView's open-source Lightweight Charts in Binance's
- * colours, with candles, volume and the O H L C line on top. Always light, also when the page is dark: whoever draws
+ * What the candle charts share (a signal's, a coin's): TradingView's open-source Lightweight Charts with black and
+ * white candles, volume in Binance's green and red, and the O H L C line on top. Always light, also when the page is dark: whoever draws
  * one puts it in a `data-theme="light"` box, so the text over it is light too. Times are Vietnam time.
  */
 
@@ -33,12 +33,15 @@ export const toTime = (ms: number) =>
 /** An indicator's colour as text: darkened, a yellow line's name must read on white too. */
 export const ink = (color: string) => `color-mix(in srgb, ${color} 62%, black)`;
 
-/** The charts' colours besides the candles'. */
+/** The charts' colours. The candles are black and white (the owner's choice): green and red are for the rest. */
 export const CHART = {
   text: "#474d57",
   grid: "#f2f3f5",
   border: "#eaecef",
   entry: "#787b86",
+  /** candles: outline, wick and falling body in ink; a rising body is empty */
+  ink: "#000000",
+  empty: "#ffffff",
 } as const;
 
 export interface Legend {
@@ -97,12 +100,14 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volum
     },
   });
   const price = chart.addSeries(CandlestickSeries, {
-    upColor: UP,
-    downColor: DOWN,
-    borderVisible: false,
-    wickUpColor: UP,
-    wickDownColor: DOWN,
+    upColor: CHART.empty,
+    downColor: CHART.ink,
+    borderVisible: true,
+    borderColor: CHART.ink,
+    wickColor: CHART.ink,
     priceLineVisible: true,
+    // its own colour: the last candle's would be white after a rise
+    priceLineColor: CHART.entry,
     // on the series, not the whole chart: the volume and RSI scales keep their own format (200K, 48.96)
     priceFormat: { type: "custom", formatter: formatPx, minMove: 1e-10 },
     lastValueVisible: true,
