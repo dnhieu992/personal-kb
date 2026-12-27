@@ -501,7 +501,7 @@ export function OrderHistory({
   onFilter: (f: OrderFilter) => void;
 }) {
   const pager = useCursorPager();
-  const [range, setRange] = useState<OrderRange>({ key: "7d" });
+  const [range, setRange] = useState<OrderRange>({ key: "30d" });
   // Orders: every buy on its own · Positions: a coin's DCA buys grouped until all are sold
   const [view, setView] = useState<"orders" | "positions">("orders");
   const q = useDtOrders(filter, range, pager.cursor);
