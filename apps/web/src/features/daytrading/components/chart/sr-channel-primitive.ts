@@ -32,7 +32,7 @@ export function alpha(hex: string, a: number): string {
  * `look`: the fill's and the border's opacity (0: none), for other bands such as RSI's 30 to 70.
  */
 export class SrChannelsPrimitive implements ISeriesPrimitive<Time> {
-  constructor(private look: { fill: number; border: number } = { fill: 0.18, border: 0.55 }) {}
+  constructor(private look: { fill: number; border: number } = { fill: 0.1, border: 0.3 }) {}
 
   private series: ISeriesApi<"Candlestick"> | null = null;
   private requestUpdate: (() => void) | null = null;

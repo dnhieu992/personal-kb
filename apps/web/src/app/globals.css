@@ -7,7 +7,9 @@
  * Names are semantic (what the color is FOR), mapped in tailwind.config.ts.
  * Full reference + usage rules: frontend/DESIGN.md and the /design page.
  * ────────────────────────────────────────────────────────────────────────── */
-:root {
+/* data-theme='light' also works on part of a page: the charts stay light in the dark theme. */
+:root,
+[data-theme='light'] {
   color-scheme: light;
 
   /* Surfaces — from the page background up */

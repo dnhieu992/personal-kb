@@ -25,8 +25,6 @@ import { alpha, SrChannelsPrimitive } from "./sr-channel-primitive";
  * and divergences). `layout` adds or drops the panes; `setVolume` / `setRsi` draw them.
  */
 
-const BULL = "#089981";
-const BEAR = "#f23645";
 const line = (color: string, width: LineWidth = 1, style: LineStyle = LineStyle.Solid) => ({
   color,
   lineWidth: width,
@@ -70,7 +68,7 @@ class DivergencePrimitive implements ISeriesPrimitive<Time> {
             const y1 = p.series.priceToCoordinate(s.v1);
             const y2 = p.series.priceToCoordinate(s.v2);
             if (x1 == null || x2 == null || y1 == null || y2 == null) continue;
-            const color = s.kind === "bull" ? BULL : BEAR;
+            const color = s.kind === "bull" ? UP : DOWN;
             c.strokeStyle = color;
             c.beginPath();
             c.moveTo(x1, y1);
@@ -111,7 +109,11 @@ export class IndicatorPanes {
   private vol: VolumeSeries | null = null;
   private rsi: RsiSeries | null = null;
 
-  constructor(private chart: IChartApi) {}
+  /** `narrow`: a phone, where the candles get more of the height and the volume marks no text */
+  constructor(
+    private chart: IChartApi,
+    private narrow = false,
+  ) {}
 
   /** Adds or drops the panes: Volume right under the candles, then RSI. */
   layout(volume: boolean, rsi: boolean) {
@@ -154,7 +156,7 @@ export class IndicatorPanes {
     }
     // the candles keep most of the height
     const panes = this.chart.panes();
-    panes[0]?.setStretchFactor(3);
+    panes[0]?.setStretchFactor(this.narrow ? 5 : 3);
     for (const p of panes.slice(1)) p.setStretchFactor(1);
   }
 
@@ -197,7 +199,7 @@ export class IndicatorPanes {
             shape: "circle",
             size: lv === 3 ? 1 : 0.6,
             color: s.up[i] ? UP : DOWN,
-            text: `${lv}×`,
+            text: this.narrow ? undefined : `${lv}×`,
           },
         ];
       }),

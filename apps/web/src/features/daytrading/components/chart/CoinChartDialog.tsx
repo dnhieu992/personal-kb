@@ -31,14 +31,20 @@ import { Alert, Loading } from "@/shared/ui/kit";
 import { Button, cx } from "@/shared/ui/primitives";
 import { coin, formatPx, useDtCandles, useDtCoinOrders } from "../../api";
 import {
+  CHART,
   ChartLegend,
   createCandleChart,
   legendOf,
+  DOWN_TEXT,
+  ink,
   toTime,
+  UP_TEXT,
   type Legend,
 } from "../candle-chart";
 import { LimitDialog } from "../LimitDialog";
 import { sig } from "../PriceSlider";
+import { isNarrow, lastMove, markText, openRange } from "./chart-view";
+import { ExtremesPrimitive } from "./extremes-primitive";
 import { IndicatorPanes } from "./indicator-panes";
 import {
   RsiSettings,
@@ -60,6 +66,8 @@ import { SrChannelsPrimitive, type SrColors } from "./sr-channel-primitive";
  * TradingView's SR channel and UT Bot indicators on the candles, and Volume and RSI panes under them (each on / off, their
  * settings kept in this browser). With `buyLimit`, a + follows
  * the mouse up and down the chart: clicking it opens a limit buy at the price under the mouse.
+ * Always light, whatever the page's theme. On a phone it is laid out like Binance's app: the price large on top, the
+ * timeframes as plain words, the chart from edge to edge, the indicators under it.
  */
 
 /** The timeframes as traders write them. */
@@ -73,8 +81,6 @@ export const TIMEFRAME_NAME: Record<DtChartInterval, string> = {
   "5m": "M5",
 };
 
-/** Bars in view when the chart opens. */
-const OPEN_BARS = 120;
 const BUY = "#2962ff";
 const SELL = "#ff9800";
 const TP = "#089981";
@@ -135,6 +141,7 @@ function CoinChart({
   onPick,
 }: {
   candles: DtCandle[];
+  /** over the candles on a wide screen (a phone has it above the chart) */
   title: string;
   days: boolean;
   orders: DtOrder[];
@@ -152,6 +159,9 @@ function CoinChart({
     c: ReturnType<typeof createCandleChart>;
     markers: ReturnType<typeof createSeriesMarkers<Time>>;
     sr: SrChannelsPrimitive;
+    ends: ExtremesPrimitive;
+    /** a phone's chart: fewer words on the candles */
+    narrow: boolean;
     stop: ISeriesApi<"Line">;
     panes: IndicatorPanes;
     lines: IPriceLine[];
@@ -163,6 +173,7 @@ function CoinChart({
   // the first view: placed once, then once more when the opened-from order's buy shows up (orders load later)
   const placed = useRef<"no" | "plain" | "focus">("no");
   const [hover, setHover] = useState<Legend | null>(null);
+  const [narrow, setNarrow] = useState(false);
   // the + at the mouse's height, at the right edge of the candles, and the price there
   const [plus, setPlus] = useState<{ x: number; y: number; price: number } | null>(null);
 
@@ -179,6 +190,8 @@ function CoinChart({
   };
 
   useEffect(() => {
+    const narrow = isNarrow(box.current!.clientWidth);
+    setNarrow(narrow);
     const c = createCandleChart(box.current!, { days, volume: false });
     c.onHover(setHover);
     c.chart.subscribeCrosshairMove((p: MouseEventParams<Time>) =>
@@ -186,15 +199,17 @@ function CoinChart({
     );
     const sr = new SrChannelsPrimitive();
     c.price.attachPrimitive(sr);
+    const ends = new ExtremesPrimitive(CHART.text);
+    c.price.attachPrimitive(ends);
     // UT Bot's trailing stop, on the candles
     const stop = c.chart.addSeries(LineSeries, {
-      lineWidth: 2,
+      lineWidth: narrow ? 1 : 2,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerVisible: false,
     });
-    const panes = new IndicatorPanes(c.chart);
-    made.current = { c, markers: createSeriesMarkers(c.price, []), sr, stop, panes, lines: [] };
+    const panes = new IndicatorPanes(c.chart, narrow);
+    made.current = { c, markers: createSeriesMarkers(c.price, []), sr, ends, narrow, stop, panes, lines: [] };
     placed.current = "no";
     // the panes' legends follow the panes when the window is resized
     const ro = new ResizeObserver(() => requestAnimationFrame(() => made.current && setTops(made.current.panes.tops())));
@@ -228,13 +243,14 @@ function CoinChart({
     const m = made.current;
     if (!m) return;
     m.c.setCandles(candles);
+    m.ends.set(candles);
     if (!candles.length) return;
     const focus = marks.find((k) => k.focus && k.side === "buy");
     if (placed.current === "focus" || (placed.current === "plain" && !focus)) return;
     placed.current = focus ? "focus" : "plain";
-    const last = candles.length - 1;
-    const from = Math.min(last - OPEN_BARS, focus ? focus.idx - 20 : Infinity);
-    m.c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(-2, from), to: last + 4 });
+    m.c.chart.timeScale().setVisibleLogicalRange(
+      openRange({ count: candles.length, width: m.c.chart.paneSize().width, focusIdx: focus?.idx }),
+    );
   }, [candles, marks]);
 
   useEffect(() => {
@@ -262,7 +278,7 @@ function CoinChart({
           shape: "square",
           color: s.side === "buy" ? ut.prefs.colors.up : ut.prefs.colors.down,
           size: 0.6,
-          text: s.side === "buy" ? "UT Buy" : "UT Sell",
+          text: m.narrow ? "UT" : s.side === "buy" ? "UT Buy" : "UT Sell",
         }),
       ),
       ...marks.map(
@@ -272,10 +288,13 @@ function CoinChart({
           shape: k.side === "buy" ? "arrowUp" : "arrowDown",
           color: k.side === "buy" ? BUY : k.tp ? TP : SELL,
           size: k.focus ? 1.6 : 1,
-          text: (() => {
-            const tag = k.side === "buy" ? "B" : k.tp ? "TP" : "S";
-            return k.focus || marks.length <= 12 ? `${tag} ${formatPx(k.price)}` : tag;
-          })(),
+          text: markText({
+            tag: k.side === "buy" ? "B" : k.tp ? "TP" : "S",
+            price: k.price,
+            focus: k.focus,
+            marks: marks.length,
+            narrow: m.narrow,
+          }),
         }),
       ),
     ].sort((a, b) => (a.time as number) - (b.time as number)));
@@ -303,7 +322,7 @@ function CoinChart({
             lineWidth: width,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `TP ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
+            title: m.narrow ? "TP" : `TP ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
           }),
         ];
       });
@@ -316,7 +335,7 @@ function CoinChart({
   return (
     <div className="absolute inset-0" onMouseMove={track} onMouseLeave={() => setPlus(null)}>
       <div ref={box} className="absolute inset-0" />
-      <ChartLegend title={title} legend={hover ?? legendOf(candles[candles.length - 1])} volume={!volume.prefs.on}>
+      <ChartLegend title={narrow ? undefined : title} legend={hover ?? legendOf(candles[candles.length - 1])} volume={!volume.prefs.on}>
         {ut.prefs.on &&
           (() => {
             const i = at ?? candles.length - 1;
@@ -328,7 +347,7 @@ function CoinChart({
                   UT Bot {ut.prefs.opts.key} {ut.prefs.opts.atrLength}
                 </span>
                 {stop != null && (
-                  <span style={{ color: up ? ut.prefs.colors.up : ut.prefs.colors.down }}>
+                  <span style={{ color: ink(up ? ut.prefs.colors.up : ut.prefs.colors.down) }}>
                     {up ? "Up" : "Down"} · stop {formatPx(stop)}
                   </span>
                 )}
@@ -346,8 +365,8 @@ function CoinChart({
                 <span className="font-semibold">
                   Volume {volume.prefs.opts.length} {volume.prefs.opts.maType === "ema" ? "EMA" : "SMA"}
                 </span>
-                <span style={{ color: volume.study.up[i] ? "#089981" : "#f23645" }}>{COMPACT.format(candles[i][5])}</span>
-                <span style={{ color: volume.prefs.levelColor }}>avg {a == null ? "—" : COMPACT.format(a)}</span>
+                <span style={{ color: volume.study.up[i] ? UP_TEXT : DOWN_TEXT }}>{COMPACT.format(candles[i][5])}</span>
+                <span style={{ color: ink(volume.prefs.levelColor) }}>avg {a == null ? "—" : COMPACT.format(a)}</span>
                 {a != null && a > 0 && <span className="text-fg-muted">{(candles[i][5] / a).toFixed(2)}×</span>}
               </>
             );
@@ -364,10 +383,10 @@ function CoinChart({
                 <span className="font-semibold">
                   RSI {o.length} {o.source}
                 </span>
-                <span style={{ color: rsi.prefs.colors.rsi }}>{f2(rsi.study.rsi[i])}</span>
-                {o.maType !== "none" && <span style={{ color: rsi.prefs.colors.ma }}>{f2(rsi.study.ma[i])}</span>}
+                <span style={{ color: ink(rsi.prefs.colors.rsi) }}>{f2(rsi.study.rsi[i])}</span>
+                {o.maType !== "none" && <span style={{ color: ink(rsi.prefs.colors.ma) }}>{f2(rsi.study.ma[i])}</span>}
                 {o.maType === "sma-bb" && (
-                  <span style={{ color: rsi.prefs.colors.bands }}>
+                  <span style={{ color: ink(rsi.prefs.colors.bands) }}>
                     {f2(rsi.study.upper[i])} {f2(rsi.study.lower[i])}
                   </span>
                 )}
@@ -406,7 +425,7 @@ function PaneLegend({ top, children }: { top: number | undefined; children: Reac
   if (top == null) return null;
   return (
     <div
-      className="pointer-events-none absolute left-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-baseline gap-x-2 text-[11px] leading-4 tabular-nums"
+      className="pointer-events-none absolute left-1 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-baseline gap-x-2 rounded bg-surface/75 px-1 text-[11px] leading-4 tabular-nums"
       style={{ top: top + 4 }}
     >
       {children}
@@ -459,21 +478,40 @@ export function CoinChartDialog({
   );
   const rsi = useMemo(() => ({ prefs: rsiPrefs, study: rsiStudy(bars, rsiPrefs.opts) }), [bars, rsiPrefs]);
   const ut = useMemo(() => ({ prefs: utPrefs, study: utBotStudy(bars, utPrefs.opts) }), [bars, utPrefs]);
+  const move = useMemo(() => lastMove(candles), [candles]);
 
   return (
     <Dialog open onClose={onClose} full>
-      <div className="flex h-full min-h-0 flex-col gap-2 p-2 sm:gap-3 sm:p-4">
-        {/* phone: the title and ✕ on one line, the tools on one line that scrolls sideways; wider: all on one line */}
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+      <div
+        data-theme="light"
+        className="flex h-full min-h-0 flex-col gap-2 bg-surface p-2 text-fg sm:gap-3 sm:p-4"
+      >
+        {/* phone: price and ✕, timeframes, chart, indicators, each a row of its own; wider: all but the chart on one line */}
+        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold">{coin(symbol)} · chart</h2>
+            <h2 className="text-base font-semibold">{coin(symbol)}</h2>
+            {move && (
+              <p
+                className="flex items-baseline gap-1.5 tabular-nums"
+                style={{ color: move.up ? UP_TEXT : DOWN_TEXT }}
+              >
+                <span className="text-xl font-semibold sm:text-base">{formatPx(move.price)}</span>
+                <span className="text-xs font-medium" title={`This ${TIMEFRAME_NAME[interval]} candle, from the close before it`}>
+                  {move.up ? "+" : ""}
+                  {move.pct.toFixed(2)}% {TIMEFRAME_NAME[interval]}
+                </span>
+              </p>
+            )}
             <span className="flex-1 sm:hidden" />
             <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close the chart" className="sm:hidden">
               <Icon name="x" className="h-5 w-5" />
             </Button>
           </div>
-          <div className="-mx-2 flex items-center gap-2 overflow-x-auto px-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-3 sm:overflow-visible sm:px-0 [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
-          <div role="group" aria-label="Timeframe" className="inline-flex rounded-lg border border-line p-0.5">
+          <div
+            role="group"
+            aria-label="Timeframe"
+            className="-my-1 flex sm:my-0 sm:inline-flex sm:rounded-lg sm:border sm:border-line sm:p-0.5"
+          >
             {DT_CHART_INTERVALS.map((i) => (
               <button
                 key={i}
@@ -481,45 +519,50 @@ export function CoinChartDialog({
                 aria-pressed={i === interval}
                 onClick={() => setTimeframe(i)}
                 className={cx(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                  i === interval ? "bg-accent text-accent-fg" : "text-fg-muted hover:bg-subtle hover:text-fg",
+                  "h-9 flex-1 text-[13px] font-medium transition-colors sm:h-auto sm:flex-none sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs",
+                  i === interval
+                    ? "font-semibold text-fg underline decoration-accent decoration-2 underline-offset-8 sm:bg-accent sm:text-accent-fg sm:no-underline"
+                    : "text-fg-muted hover:text-fg sm:hover:bg-subtle",
                 )}
               >
                 {TIMEFRAME_NAME[i]}
               </button>
             ))}
           </div>
-          <IndicatorToggle
-            label="SR channel"
-            on={prefs.on}
-            onToggle={() => setPrefs({ ...prefs, on: !prefs.on })}
-            onSettings={() => setSettings((s) => (s === "sr" ? null : "sr"))}
-          />
-          <IndicatorToggle
-            label="UT Bot"
-            on={utPrefs.on}
-            onToggle={() => setUtPrefs({ ...utPrefs, on: !utPrefs.on })}
-            onSettings={() => setSettings((s) => (s === "ut" ? null : "ut"))}
-          />
-          <IndicatorToggle
-            label="Volume"
-            on={volPrefs.on}
-            onToggle={() => setVolPrefs({ ...volPrefs, on: !volPrefs.on })}
-            onSettings={() => setSettings((s) => (s === "volume" ? null : "volume"))}
-          />
-          <IndicatorToggle
-            label="RSI"
-            on={rsiPrefs.on}
-            onToggle={() => setRsiPrefs({ ...rsiPrefs, on: !rsiPrefs.on })}
-            onSettings={() => setSettings((s) => (s === "rsi" ? null : "rsi"))}
-          />
+          {/* under the chart on a phone */}
+          <div className="order-1 grid grid-cols-4 gap-1.5 sm:order-none sm:flex sm:flex-wrap sm:gap-3">
+            <IndicatorToggle
+              label="SR channel"
+              short="SR"
+              on={prefs.on}
+              onToggle={() => setPrefs({ ...prefs, on: !prefs.on })}
+              onSettings={() => setSettings((s) => (s === "sr" ? null : "sr"))}
+            />
+            <IndicatorToggle
+              label="UT Bot"
+              on={utPrefs.on}
+              onToggle={() => setUtPrefs({ ...utPrefs, on: !utPrefs.on })}
+              onSettings={() => setSettings((s) => (s === "ut" ? null : "ut"))}
+            />
+            <IndicatorToggle
+              label="Volume"
+              on={volPrefs.on}
+              onToggle={() => setVolPrefs({ ...volPrefs, on: !volPrefs.on })}
+              onSettings={() => setSettings((s) => (s === "volume" ? null : "volume"))}
+            />
+            <IndicatorToggle
+              label="RSI"
+              on={rsiPrefs.on}
+              onToggle={() => setRsiPrefs({ ...rsiPrefs, on: !rsiPrefs.on })}
+              onSettings={() => setSettings((s) => (s === "rsi" ? null : "rsi"))}
+            />
           </div>
           <span className="hidden flex-1 sm:block" />
           <Button size="sm" onClick={onClose} title="Close the chart (Esc)" className="hidden sm:inline-flex">
             <Icon name="x" className="h-4 w-4" /> Close
           </Button>
         </div>
-        <div className="relative min-h-[260px] w-full flex-1 overflow-hidden rounded-md border border-line">
+        <div className="relative -mx-2 min-h-[260px] flex-1 overflow-hidden border-y border-line sm:mx-0 sm:rounded-md sm:border-x">
           {candles.length ? (
             <CoinChart
               key={`${symbol} ${interval}`}
@@ -554,7 +597,7 @@ export function CoinChartDialog({
           {settings === "rsi" && <RsiSettings value={rsiPrefs} onSave={setRsiPrefs} onClose={() => setSettings(null)} />}
         </div>
         {prefs.on && candles.length > 0 && (
-          <div className="-mx-2 flex gap-x-3 gap-y-1 overflow-x-auto whitespace-nowrap px-2 text-xs tabular-nums [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:px-0 [&::-webkit-scrollbar]:hidden">
+          <div className="order-1 -mx-2 flex shrink-0 gap-x-3 gap-y-1 overflow-x-auto whitespace-nowrap px-2 text-xs tabular-nums [scrollbar-width:none] sm:order-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:px-0 [&::-webkit-scrollbar]:hidden">
             {channels.length ? (
               channels.map((ch) => (
                 <span key={`${ch.lo}-${ch.hi}`} className="inline-flex items-center gap-1.5" title={`Strength ${ch.strength}`}>
@@ -584,35 +627,39 @@ export function CoinChartDialog({
 /** An indicator's on / off button and its settings button. */
 function IndicatorToggle({
   label,
+  short = label,
   on,
   onToggle,
   onSettings,
 }: {
   label: string;
+  /** the name on a phone */
+  short?: string;
   on: boolean;
   onToggle: () => void;
   onSettings: () => void;
 }) {
   return (
-    <div className="inline-flex items-center overflow-hidden rounded-lg border border-line text-xs">
+    <div className="flex items-stretch overflow-hidden rounded-lg border border-line text-xs sm:inline-flex">
       <button
         type="button"
         aria-pressed={on}
         onClick={onToggle}
         title={on ? `Hide ${label}` : `Show ${label}`}
         className={cx(
-          "px-2.5 py-1.5 font-medium transition-colors",
+          "min-h-9 flex-1 whitespace-nowrap px-1 font-medium transition-colors sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1.5",
           on ? "bg-accent-soft text-accent-text" : "text-fg-muted hover:bg-subtle hover:text-fg",
         )}
       >
-        {label}
+        <span className="sm:hidden">{short}</span>
+        <span className="hidden sm:inline">{label}</span>
       </button>
       <button
         type="button"
         onClick={onSettings}
         aria-label={`${label} settings`}
         title="Settings"
-        className="border-l border-line px-2 py-1.5 text-fg-subtle hover:bg-subtle hover:text-fg"
+        className="border-l border-line px-1.5 py-1.5 text-fg-subtle sm:px-2 hover:bg-subtle hover:text-fg"
       >
         <Icon name="settings" className="h-3.5 w-3.5" />
       </button>

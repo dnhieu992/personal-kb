@@ -11,44 +11,35 @@ import {
 } from "lightweight-charts";
 import type { ReactNode } from "react";
 import { formatPx } from "../api";
+import { isNarrow } from "./chart/chart-view";
+import { alpha } from "./chart/sr-channel-primitive";
 
 /**
- * What the candle charts share (a signal's, a coin's): TradingView's own look (their open-source Lightweight Charts)
- * with candles, volume and the O H L C line on top. Times are Vietnam time.
+ * What the candle charts share (a signal's, a coin's): TradingView's open-source Lightweight Charts in Binance's
+ * colours, with candles, volume and the O H L C line on top. Always light, also when the page is dark: whoever draws
+ * one puts it in a `data-theme="light"` box, so the text over it is light too. Times are Vietnam time.
  */
 
 const TZ_OFFSET_S = 7 * 3600; // the chart has no time zones: shift epoch seconds so its UTC labels read as Vietnam time
-export const UP = "#089981";
-export const DOWN = "#f23645";
+export const UP = "#2ebd85";
+export const DOWN = "#f6465d";
+/** The same two for text: darker, to read on white. */
+export const UP_TEXT = "#0a8f5b";
+export const DOWN_TEXT = "#d9304a";
 
 export const toTime = (ms: number) =>
   (Math.floor(ms / 1000) + TZ_OFFSET_S) as UTCTimestamp;
 
-export interface Theme {
-  text: string;
-  grid: string;
-  border: string;
-  entry: string;
-  /** black and white candles: outline, wick and falling body in ink; a rising body is empty (the page behind it) */
-  ink: string;
-  empty: string;
-}
-const LIGHT: Theme = {
-  text: "#131722",
-  grid: "#f0f3fa",
-  border: "#e0e3eb",
+/** An indicator's colour as text: darkened, a yellow line's name must read on white too. */
+export const ink = (color: string) => `color-mix(in srgb, ${color} 62%, black)`;
+
+/** The charts' colours besides the candles'. */
+export const CHART = {
+  text: "#474d57",
+  grid: "#f2f3f5",
+  border: "#eaecef",
   entry: "#787b86",
-  ink: "#000000",
-  empty: "#ffffff",
-};
-const DARK: Theme = {
-  text: "#d1d4dc",
-  grid: "#2a2e39",
-  border: "#2a2e39",
-  entry: "#868993",
-  ink: "#d1d4dc",
-  empty: "#17171b",
-};
+} as const;
 
 export interface Legend {
   o: number;
@@ -71,50 +62,49 @@ const VOL = new Intl.NumberFormat("en-US", {
 });
 
 /**
- * An empty chart in the page's theme; `setCandles` (oldest first) fills it, `onHover` gives the candle under the cursor.
+ * An empty chart; `setCandles` (oldest first) fills it, `onHover` gives the candle under the cursor.
  * `volume: false`: no volume under the candles (the caller draws its own), the candles use the pane's full height.
  */
 export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volume?: boolean } = {}) {
   const withVolume = opts.volume !== false;
-  const dark = document.documentElement.dataset.theme === "dark";
-  const theme = dark ? DARK : LIGHT;
+  const narrow = isNarrow(el.clientWidth);
   const chart = createChart(el, {
     autoSize: true,
     layout: {
       background: { type: ColorType.Solid, color: "transparent" },
-      textColor: theme.text,
+      textColor: CHART.text,
       fontSize: 11,
       fontFamily:
         "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
       attributionLogo: true,
     },
     grid: {
-      vertLines: { color: theme.grid },
-      horzLines: { color: theme.grid },
+      vertLines: { color: CHART.grid },
+      horzLines: { color: CHART.grid },
     },
     crosshair: { mode: CrosshairMode.Normal },
     rightPriceScale: {
-      borderColor: theme.border,
-      scaleMargins: { top: 0.08, bottom: withVolume ? 0.22 : 0.06 },
+      borderColor: CHART.border,
+      // a phone's O H L C line wraps: keep the candles under it
+      scaleMargins: { top: narrow ? 0.14 : 0.08, bottom: withVolume ? 0.22 : 0.06 },
     },
     timeScale: {
-      borderColor: theme.border,
+      borderColor: CHART.border,
       timeVisible: !opts.days,
       secondsVisible: false,
       barSpacing: 8,
       rightOffset: 4,
     },
-    localization: { priceFormatter: (p: number) => formatPx(p) },
   });
   const price = chart.addSeries(CandlestickSeries, {
-    upColor: theme.empty,
-    downColor: theme.ink,
-    borderVisible: true,
-    borderColor: theme.ink,
-    wickColor: theme.ink,
+    upColor: UP,
+    downColor: DOWN,
+    borderVisible: false,
+    wickUpColor: UP,
+    wickDownColor: DOWN,
     priceLineVisible: true,
-    // its own colour: the last candle's would be white after a rise
-    priceLineColor: theme.entry,
+    // on the series, not the whole chart: the volume and RSI scales keep their own format (200K, 48.96)
+    priceFormat: { type: "custom", formatter: formatPx, minMove: 1e-10 },
     lastValueVisible: true,
   });
   const volume = withVolume
@@ -132,7 +122,6 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volum
   return {
     chart,
     price,
-    theme,
     setCandles(rows: DtCandle[]) {
       price.setData(
         rows.map((r) => ({
@@ -149,8 +138,7 @@ export function createCandleChart(el: HTMLElement, opts: { days?: boolean; volum
         rows.map((r) => ({
           time: toTime(r[0]),
           value: r[5],
-          color:
-            r[4] >= r[1] ? "rgba(8, 153, 129, 0.5)" : "rgba(242, 54, 69, 0.5)",
+          color: alpha(r[4] >= r[1] ? UP : DOWN, 0.5),
         })),
       );
     },
@@ -185,35 +173,35 @@ export function ChartLegend({
   volume = true,
   children,
 }: {
-  title: string;
+  /** left out where the page already says it */
+  title?: string;
   legend: Legend | null;
   /** false: no Vol (a volume pane shows it) */
   volume?: boolean;
   /** a line of its own under the prices, for an indicator drawn on the candles */
   children?: ReactNode;
 }) {
-  const tone =
-    legend && legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]";
+  const tone = { color: legend && legend.c >= legend.o ? UP_TEXT : DOWN_TEXT };
   return (
-    <div className="pointer-events-none absolute left-2 top-1.5 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-baseline gap-x-2 text-[11px] leading-4 tabular-nums">
-      <span className="font-semibold">{title}</span>
+    <div className="pointer-events-none absolute left-1 top-1 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap rounded bg-surface/75 px-1 py-0.5 items-baseline gap-x-2 text-[11px] leading-4 text-fg-muted tabular-nums">
+      {title && <span className="font-semibold text-fg">{title}</span>}
       {legend && (
         <>
           <span>
-            O<span className={tone}> {formatPx(legend.o)}</span>
+            O<span style={tone}> {formatPx(legend.o)}</span>
           </span>
           <span>
-            H<span className={tone}> {formatPx(legend.h)}</span>
+            H<span style={tone}> {formatPx(legend.h)}</span>
           </span>
           <span>
-            L<span className={tone}> {formatPx(legend.l)}</span>
+            L<span style={tone}> {formatPx(legend.l)}</span>
           </span>
           <span>
-            C<span className={tone}> {formatPx(legend.c)}</span>
+            C<span style={tone}> {formatPx(legend.c)}</span>
           </span>
           {volume && (
             <span>
-              Vol<span className={tone}> {VOL.format(legend.v)}</span>
+              Vol<span style={tone}> {VOL.format(legend.v)}</span>
             </span>
           )}
         </>

@@ -175,3 +175,8 @@ Nút biểu tượng nến cạnh tên coin ở tab Setup mở chart 90 cây n�
 cuối là cây đang chạy, làm mới mỗi 10 giây mà không làm mất vị trí đang kéo/zoom. Dữ liệu: `GET /daytrading/candles?symbol&interval`
 (`DtCandleQuery`), đọc thẳng nến công khai của Binance, không lưu DB; cặp Binance không có → 404, Binance không trả lời → 503.
 Phần vẽ dùng chung với chart của tín hiệu nằm ở `candle-chart.tsx`.
+
+**Giao diện (2026-12-27):** chart luôn ở nền sáng, kể cả khi trang đang dark mode (khung chart mang `data-theme="light"`), nến
+xanh/đỏ đặc theo màu Binance. Trên điện thoại bố cục theo app Binance: giá lớn ở trên, khung giờ là chữ phẳng, chart sát hai
+mép, nút chỉ báo nằm dưới chart; mở ra khoảng 40 nến (mỗi nến 8px), ghi giá cao nhất/thấp nhất đang thấy, bớt chữ trên nến.
+Số nến mở ra và chữ trên nến: `chart/chart-view.ts` (có test).

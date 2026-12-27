@@ -15,6 +15,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { formatPx } from "../api";
 import {
+  CHART,
   ChartLegend,
   createCandleChart,
   DOWN,
@@ -22,8 +23,8 @@ import {
   toTime,
   UP,
   type Legend,
-  type Theme,
 } from "./candle-chart";
+import { alpha } from "./chart/sr-channel-primitive";
 
 /**
  * A 30m candle chart (see candle-chart) with the setup drawn like TradingView's "long position" tool: a teal box
@@ -55,7 +56,6 @@ class LongPosition implements ISeriesPrimitive<Time> {
   constructor(
     private readonly s: ChartSetup,
     private readonly bars: number[],
-    private readonly theme: Theme,
   ) {}
 
   attached(p: SeriesAttachedParameter<Time>) {
@@ -103,11 +103,11 @@ class LongPosition implements ISeriesPrimitive<Time> {
         target.useMediaCoordinateSpace(({ context: c }) => {
           const left = Math.min(x1, x2);
           const w = Math.max(2, Math.abs(x2 - x1));
-          c.fillStyle = "rgba(8, 153, 129, 0.2)";
+          c.fillStyle = alpha(UP, 0.2);
           c.fillRect(left, yTp, w, yEn - yTp);
-          c.fillStyle = "rgba(242, 54, 69, 0.2)";
+          c.fillStyle = alpha(DOWN, 0.2);
           c.fillRect(left, yEn, w, ySl - yEn);
-          c.strokeStyle = self.theme.entry;
+          c.strokeStyle = CHART.entry;
           c.lineWidth = 1;
           c.beginPath();
           c.moveTo(left, Math.round(yEn) + 0.5);
@@ -138,7 +138,7 @@ class LongPosition implements ISeriesPrimitive<Time> {
           tag(
             `Entry ${formatPx(entry)} · R:R ${((tp - entry) / (entry - sl)).toFixed(2)}`,
             yEn,
-            self.theme.entry,
+            CHART.entry,
           );
         });
       },
@@ -155,7 +155,7 @@ class LongPosition implements ISeriesPrimitive<Time> {
     });
     return [
       label(this.s.tp, UP),
-      label(this.s.entry, this.theme.entry),
+      label(this.s.entry, CHART.entry),
       label(this.s.sl, DOWN),
     ];
   }
@@ -185,13 +185,12 @@ export function SignalChart({
     const last = legendOf(rows[rows.length - 1]);
     setLegend(last);
 
-    const { chart, price, theme, setCandles, onHover } = createCandleChart(el);
+    const { chart, price, setCandles, onHover } = createCandleChart(el);
     setCandles(rows);
     price.attachPrimitive(
       new LongPosition(
         setup,
         rows.map((r) => r[0]),
-        theme,
       ),
     );
     if (setup.exit) {
@@ -202,7 +201,7 @@ export function SignalChart({
             time: toTime(at),
             position: "aboveBar",
             shape: "arrowDown",
-            color: theme.entry,
+            color: CHART.entry,
             text: `Exit ${formatPx(setup.exit.price)}`,
           },
         ]);
@@ -228,7 +227,10 @@ export function SignalChart({
       </p>
     );
   return (
-    <div className="relative h-[420px] w-full overflow-hidden rounded-md border border-line sm:h-[480px]">
+    <div
+      data-theme="light"
+      className="relative h-[420px] w-full overflow-hidden rounded-md border border-line bg-surface text-fg sm:h-[480px]"
+    >
       <div ref={box} className="absolute inset-0" />
       <ChartLegend
         title={symbol ? `${symbol} · 30 · Binance` : "30m · Binance"}
