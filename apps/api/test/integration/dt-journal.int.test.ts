@@ -43,7 +43,7 @@ describe.skipIf(!IT_URL)('day trading: the journal and what is learned from it',
     journal = new JournalService(reviews, r(DtJournalEntity), r(DtOrderEntity), r(DtPastTradeEntity));
     style = new StyleService(journal, r(DtStyleEntity), r(DtExamEntity));
     const no = null as never;
-    page = new DaytradingController(no, orders, no, no, no, no, no, reviews, no, no, journal, style);
+    page = new DaytradingController(no, orders, no, no, no, no, no, reviews, no, no, journal, style, no);
   });
 
   const fill = async (id: string) => {
@@ -79,7 +79,7 @@ describe.skipIf(!IT_URL)('day trading: the journal and what is learned from it',
 
   it('an order that went to the exchange answers fine even when its note cannot be kept', async () => {
     const broken = new JournalService(reviews, { insert: async () => Promise.reject(new Error('db away')) } as never, null as never, null as never);
-    const p = new DaytradingController(null as never, orders, null as never, null as never, null as never, null as never, null as never, reviews, null as never, null as never, broken, style);
+    const p = new DaytradingController(null as never, orders, null as never, null as never, null as never, null as never, null as never, reviews, null as never, null as never, broken, style, null as never);
     expect(await p.limitBuy(buy({ reason: 'x' }))).toMatchObject({ status: 'pending' });
   });
 

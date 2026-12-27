@@ -181,3 +181,15 @@ trắng/đen (tăng rỗng, giảm đặc; chủ trang chọn), volume xanh/đ�
 mép, nút chỉ báo nằm dưới chart; mở ra khoảng 40 nến (mỗi nến 8px), ghi giá cao nhất/thấp nhất đang thấy, bớt chữ trên nến.
 Chart chỉ hiện lệnh đang open (mũi tên mua, đường giá mua và TP), không hiện lệnh đã đóng.
 Số nến mở ra, lệnh nào hiện và chữ trên nến: `chart/chart-view.ts` (có test).
+
+## 13. Tab Analyze (2026-12-27)
+
+Trang chỉ còn ba tab: Order history, **Analyze**, Setup. Bốn tab Journal, My style, Signals, Claude đã bỏ khỏi trang; bảng dữ
+liệu và API của chúng giữ nguyên vì agent vẫn dùng.
+
+- Nút **Analyze** mở hộp toàn màn hình để tự viết phân tích, kèm tối đa 20 ảnh (chọn, dán hoặc kéo thả). Đóng khi chưa lưu
+  thì hỏi lại. Danh sách là từng dòng (giờ, câu đầu, số ảnh), bấm để mở / đóng; sửa và xoá trong dòng đang mở.
+- Bảng `dt_analysis` (migration `1767300000000-DtAnalysis`); API `GET / POST /daytrading/analyses`, `PUT / DELETE …/:id`. Ảnh là
+  địa chỉ `/api/uploads/images/…`, địa chỉ khác bị từ chối. Agent chưa đọc các phân tích này.
+- Chuyển từ tab cũ sang Setup: nút dừng Claude trên mọi coin (hiện khi có coin đang bật) và mọi lệnh mua đang chờ, kể cả
+  lệnh đặt từ signal.

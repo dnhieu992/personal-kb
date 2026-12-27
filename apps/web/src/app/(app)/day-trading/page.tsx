@@ -8,28 +8,21 @@ import {
   useDtOverview,
 } from "@/features/daytrading/api";
 import { AgentTokens } from "@/features/daytrading/components/AgentTokens";
-import { AutoTab } from "@/features/daytrading/components/AutoTab";
-import { JournalTab } from "@/features/daytrading/components/JournalTab";
+import { AnalyzeTab } from "@/features/daytrading/components/analyze/AnalyzeTab";
 import { OrderHistory } from "@/features/daytrading/components/OrderHistory";
 import { SetupTab } from "@/features/daytrading/components/SetupTab";
-import { ManualSignalDialog } from "@/features/daytrading/components/SignalDialogs";
-import { SignalsTab } from "@/features/daytrading/components/SignalsTab";
-import { StyleTab } from "@/features/daytrading/components/StyleTab";
 import { errorMessage } from "@/shared/http";
 import { Dialog } from "@/shared/ui/dialog";
 import { Icon } from "@/shared/ui/icons";
-import { Alert, EmptyState, Loading, PageHeader } from "@/shared/ui/kit";
+import { Alert, Loading, PageHeader } from "@/shared/ui/kit";
 import { Button, cx } from "@/shared/ui/primitives";
 
 /**
- * Finance → Day Trading (v3, docs/v2/day-trading-v3.md). The Swing Trader agent in studio-hq scans the daily candles
- * every morning with fixed rules and writes its run and signals here; it keeps no data of its own: its watchlist and
- * notebook live here too. This page shows what the scan saw and the signals (their plan and a 30m chart each), places
- * and follows real orders on the exchange, and holds the size setup by risk level.
- * Tabs: Order history (opens first), Journal (why you traded, your rating of past positions, the coins you passed on),
- * My style (what the agent learned from it and how well it copies you), Signals, Claude (the coins it
- * trades on its own, its orders and its decisions), Setup (the coins). The agent's tokens open from the
- * header. The notebook is the agent's (read and written over the Agent API) and has no tab.
+ * Finance → Day Trading (v3, docs/v2/day-trading-v3.md): follows the real orders on the exchange, keeps your own
+ * analyses, and holds the coins and their size setup.
+ * Tabs: Order history (opens first), Analyze (what you wrote about the market, with screenshots), Setup (the coins, the
+ * buys waiting to fill, the switch for Claude trading a coin on its own). The agent's tokens open from the header. What
+ * the agent in studio-hq sends (signals, decisions, its notebook) and reads (journal, style) stays on the Agent API.
  */
 
 /** Green when the agent called within 26 hours (it scans every morning and follows its setups hourly). */
@@ -70,13 +63,10 @@ function ExchangeChip() {
   );
 }
 
-type Tab = "signals" | "orders" | "auto" | "journal" | "style" | "setup";
+type Tab = "orders" | "analyze" | "setup";
 const TABS: [Tab, string][] = [
   ["orders", "Order history"],
-  ["journal", "Journal"],
-  ["style", "My style"],
-  ["signals", "Signals"],
-  ["auto", "Claude"],
+  ["analyze", "Analyze"],
   ["setup", "Setup"],
 ];
 
@@ -84,7 +74,7 @@ export default function DayTradingPage() {
   const q = useDtOverview();
   const [tab, setTab] = useState<Tab>("orders");
   const [filter, setFilter] = useState<OrderFilter>("open");
-  const [dialog, setDialog] = useState<"manual" | "tokens" | null>(null);
+  const [dialog, setDialog] = useState<"tokens" | null>(null);
   const o = q.data;
 
   return (
@@ -132,47 +122,18 @@ export default function DayTradingPage() {
                 </button>
               ))}
             </div>
-            <span className="hidden flex-1 sm:block" />
-            {tab === "signals" && (
-              <Button
-                variant="primary"
-                size="sm"
-                className="mb-1.5"
-                onClick={() => setDialog("manual")}
-              >
-                <Icon name="plus" /> New setup
-              </Button>
-            )}
           </div>
 
-          {tab === "signals" ? (
-            <SignalsTab
-              run={o.latestRun}
-              empty={
-                <EmptyState
-                  icon="chart"
-                  title="No signals yet"
-                  description="The Swing Trader agent in studio-hq hands one in on the mornings its rules find a breakout; or make one with New setup."
-                />
-              }
-            />
-          ) : tab === "orders" ? (
+          {tab === "orders" ? (
             <OrderHistory filter={filter} onFilter={setFilter} />
-          ) : tab === "auto" ? (
-            <AutoTab onSetup={() => setTab("setup")} />
-          ) : tab === "journal" ? (
-            <JournalTab />
-          ) : tab === "style" ? (
-            <StyleTab onJournal={() => setTab("journal")} />
+          ) : tab === "analyze" ? (
+            <AnalyzeTab />
           ) : (
             <SetupTab />
           )}
         </div>
       )}
 
-      {dialog === "manual" && (
-        <ManualSignalDialog onClose={() => setDialog(null)} />
-      )}
       <Dialog open={dialog === "tokens"} onClose={() => setDialog(null)}>
         <div className="space-y-3 p-5">
           <div className="pr-8">

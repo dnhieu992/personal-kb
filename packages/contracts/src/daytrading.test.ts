@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentTokenInput } from './agent';
-import { DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtWatchSet, DtCandleQuery, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
+import { DtAnalysisInput, DtAgentSignalQuery, DtAgentSignals, DtManualSignal, DtNoteInput, DtWatchAdd, DtWatchSet, DtCandleQuery, DtOrderQuery, DtPageQuery, DtSignalResult, DtSizeRow, DtSymbol, DtSetExits, DtSignalQuery, DtRange, DtPricesQuery, unrealisedPnl, DtSignalFill, swingOf, swingDay, signalStage, trailLevel } from './daytrading';
 
 const signal = { symbol: 'ethusdt', entry: 100, take_profit: 104, stop_loss: 98, confidence: 'medium', risk: 'safe', rationale: 'x' };
 
@@ -176,5 +176,20 @@ describe('day trading contracts', () => {
   it('a paper fill is a time', () => {
     expect(DtSignalFill.parse({ filledAt: '2026-12-22T10:00:00.000Z' }).filledAt).toBe('2026-12-22T10:00:00.000Z');
     expect(DtSignalFill.safeParse({ filledAt: 'yesterday' }).success).toBe(false);
+  });
+});
+
+describe('DtAnalysisInput', () => {
+  const img = '/api/uploads/images/aW1hZ2VzL2EucG5n';
+  it('takes text, images, or both, and trims the text', () => {
+    expect(DtAnalysisInput.parse({ text: '  BTC yếu\n- chờ 48k  ' })).toEqual({ text: 'BTC yếu\n- chờ 48k', images: [] });
+    expect(DtAnalysisInput.parse({ text: '', images: [img] }).images).toEqual([img]);
+  });
+  it('refuses an empty one', () => {
+    expect(DtAnalysisInput.safeParse({ text: '  ' }).success).toBe(false);
+  });
+  it('takes only images uploaded here, never another address', () => {
+    for (const bad of ['https://evil.example/a.png', 'javascript:alert(1)', '/api/uploads/images/../x', '/api/auth/logout'])
+      expect(DtAnalysisInput.safeParse({ text: 'a', images: [bad] }).success).toBe(false);
   });
 });

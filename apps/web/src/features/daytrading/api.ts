@@ -2,6 +2,8 @@ import type {
   AgentScope,
   AgentToken,
   AgentTokenCreated,
+  DtAnalysis,
+  DtAnalysisInput,
   DtAutoSet,
   DtAutoState,
   DtCandle,
@@ -9,33 +11,18 @@ import type {
   DtCoinStats,
   DtExchangeStatus,
   DtFacts,
-  DtJournalEntry,
   DtLimitBuy,
-  DtManualSignal,
-  DtNote,
-  DtNoteInput,
   DtOrder,
   DtOrdersSummary,
   DtOverview,
-  DtPastImport,
   DtPlaceOrder,
   DtPosition,
   DtPriceDay,
   DtPrices,
-  DtReviewFilter,
-  DtReviewInput,
-  DtReviewItem,
-  DtReviewPage,
-  DtReviewSaved,
   DtSetExits,
-  DtSignal,
   DtSignalDetail,
   DtSizeRow,
   DtSizeSetup,
-  DtSkipInput,
-  DtStyle,
-  DtStyleInput,
-  DtStylePatch,
   DtWatchItem,
   Page,
 } from "@pkb/contracts";
@@ -50,7 +37,6 @@ import { http } from "@/shared/http";
 
 export const PAGE_SIZE = 20;
 export type OrderFilter = "all" | "open" | "closed";
-export type SignalFilter = "all" | "ordering";
 
 /** The Order history range: the last 24 hours / 7 / 30 days up to now, or two local times picked by hand. */
 export type OrderRange =
@@ -77,14 +63,7 @@ const rangeKey = (r: OrderRange) =>
 
 export const dtApi = {
   overview: () => http.get<DtOverview>("/daytrading/overview"),
-  signals: (filter: SignalFilter, cursor?: string) =>
-    http.get<Page<DtSignal>>("/daytrading/signals", {
-      limit: PAGE_SIZE,
-      filter,
-      ...(cursor ? { cursor } : {}),
-    }),
   signal: (id: string) => http.get<DtSignalDetail>(`/daytrading/signals/${id}`),
-  manual: (v: DtManualSignal) => http.post<DtSignal>("/daytrading/signals", v),
   orders: (status: OrderFilter, range: OrderRange, cursor?: string) =>
     http.get<Page<DtOrder>>("/daytrading/orders", {
       status,
@@ -109,7 +88,7 @@ export const dtApi = {
   /** a limit buy without a signal (Setup → Limit buys) */
   limitBuy: (v: DtLimitBuy) =>
     http.post<DtOrder>("/daytrading/orders/limit", v),
-  /** limit buys waiting that no signal shows: placed from Setup, or by hand on the exchange */
+  /** every limit buy waiting to fill, wherever it was placed */
   waiting: () => http.get<DtOrder[]>("/daytrading/orders/waiting"),
   close: ({ id, reason }: { id: string; reason?: string }) =>
     http.post<DtOrder>(`/daytrading/orders/${id}/close`, { reason }),
@@ -150,49 +129,20 @@ export const dtApi = {
   }) => http.patch<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`, body),
   watchRemove: (symbol: string) =>
     http.del<DtWatchItem[]>(`/daytrading/watchlist/${symbol}`),
-  /** the coins Claude trades on its own, its orders and what it decided */
-  auto: () => http.get<DtAutoState>("/daytrading/auto"),
   autoSet: ({ symbol, ...body }: DtAutoSet & { symbol: string }) =>
     http.put<DtAutoState>(`/daytrading/watchlist/${symbol}/auto`, body),
   autoStop: () => http.post<DtAutoState>("/daytrading/auto/stop"),
-  notes: () => http.get<DtNote[]>("/daytrading/notes"),
-  noteAdd: (v: DtNoteInput) => http.post<DtNote>("/daytrading/notes", v),
-  noteUpdate: (v: { id: string; text: string }) =>
-    http.patch<DtNote>(`/daytrading/notes/${v.id}`, { text: v.text }),
-  noteRemove: (id: string) => http.del(`/daytrading/notes/${id}`),
-  /** every position with your rating of it, newest first */
-  reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
-    http.get<DtReviewPage>("/daytrading/reviews", {
-      filter,
+  /** your own analyses, newest first */
+  analyses: (cursor?: string) =>
+    http.get<Page<DtAnalysis>>("/daytrading/analyses", {
       limit: PAGE_SIZE,
-      symbol,
       cursor,
     }),
-  review: ({ key, ...body }: DtReviewInput & { key: string }) =>
-    http.put<DtReviewSaved>(`/daytrading/reviews/${key}`, body),
-  /** the reason of a buy or sale (by its order), or of a note already there (by its id) */
-  noteOrder: (v: { orderId: string; kind: "buy" | "sell"; reason: string }) =>
-    http.put<DtJournalEntry>(`/daytrading/journal/orders/${v.orderId}`, {
-      kind: v.kind,
-      reason: v.reason,
-    }),
-  note: (v: { id: string; reason: string }) =>
-    http.put<DtJournalEntry>(`/daytrading/journal/${v.id}`, {
-      reason: v.reason,
-    }),
-  /** coins looked at and passed on */
-  skips: () => http.get<DtJournalEntry[]>("/daytrading/journal/skips"),
-  skipAdd: (v: DtSkipInput) =>
-    http.post<DtJournalEntry>("/daytrading/journal/skips", v),
-  skipRemove: (id: string) => http.del(`/daytrading/journal/skips/${id}`),
-  /** what Claude learned of how you trade, and how it did on trades it had not seen */
-  style: () => http.get<DtStyle>("/daytrading/style"),
-  styleAdd: (v: DtStyleInput) => http.post<DtStyle>("/daytrading/style", v),
-  stylePatch: ({ id, ...body }: DtStylePatch & { id: string }) =>
-    http.patch<DtStyle>(`/daytrading/style/${id}`, body),
-  styleRemove: (id: string) => http.del<DtStyle>(`/daytrading/style/${id}`),
-  /** reads the exchange's orders from before the app followed them (for the Journal only) */
-  importPast: () => http.post<DtPastImport>("/daytrading/reviews/import"),
+  analysisAdd: (v: DtAnalysisInput) =>
+    http.post<DtAnalysis>("/daytrading/analyses", v),
+  analysisUpdate: ({ id, ...body }: DtAnalysisInput & { id: string }) =>
+    http.put<DtAnalysis>(`/daytrading/analyses/${id}`, body),
+  analysisRemove: (id: string) => http.del(`/daytrading/analyses/${id}`),
   tokens: () => http.get<AgentToken[]>("/agent-tokens"),
   createToken: (v: { name: string; scopes: AgentScope[] }) =>
     http.post<AgentTokenCreated>("/agent-tokens", v),
@@ -203,8 +153,6 @@ export const dtApi = {
 export const dtKeys = {
   all: ["daytrading"] as const,
   overview: () => ["daytrading", "overview"] as const,
-  signals: (filter: SignalFilter, cursor?: string) =>
-    ["daytrading", "signals", filter, cursor ?? ""] as const,
   signal: (id: string) => ["daytrading", "signal", id] as const,
   orders: (status: OrderFilter, range: OrderRange, cursor?: string) =>
     ["daytrading", "orders", status, rangeKey(range), cursor ?? ""] as const,
@@ -225,12 +173,8 @@ export const dtKeys = {
   prices: (symbols: string[]) => ["daytrading", "prices", ...symbols] as const,
   setup: () => ["daytrading", "setup"] as const,
   watchlist: () => ["daytrading", "watchlist"] as const,
-  auto: () => ["daytrading", "auto"] as const,
-  notes: () => ["daytrading", "notes"] as const,
-  reviews: (filter: DtReviewFilter, symbol?: string, cursor?: string) =>
-    ["daytrading", "reviews", filter, symbol ?? "", cursor ?? ""] as const,
-  skips: () => ["daytrading", "skips"] as const,
-  style: () => ["daytrading", "style"] as const,
+  analyses: (cursor?: string) =>
+    ["daytrading", "analyses", cursor ?? ""] as const,
   tokens: () => ["daytrading", "agent-tokens"] as const,
 };
 
@@ -297,16 +241,6 @@ export const useDtSetup = () =>
 export const useDtWatchlist = () =>
   useQuery({ queryKey: dtKeys.watchlist(), queryFn: dtApi.watchlist });
 
-export const useDtAuto = () =>
-  useQuery({
-    queryKey: dtKeys.auto(),
-    queryFn: dtApi.auto,
-    refetchInterval: 30_000,
-  });
-
-export const useDtNotes = () =>
-  useQuery({ queryKey: dtKeys.notes(), queryFn: dtApi.notes });
-
 /**
  * Previous / next over a keyset-paged list: keeps the cursors of the pages already seen, so going back is free and
  * going forward asks for the page after the last row. `reset()` when a filter changes.
@@ -324,14 +258,6 @@ export function useCursorPager() {
   };
 }
 
-export const useDtSignals = (filter: SignalFilter, cursor?: string) =>
-  useQuery({
-    queryKey: dtKeys.signals(filter, cursor),
-    queryFn: () => dtApi.signals(filter, cursor),
-    placeholderData: keepPreviousData,
-    // a waiting buy fills on the exchange: the minute sync moves it to the order history
-    refetchInterval: 30_000,
-  });
 export const useDtOrders = (
   status: OrderFilter,
   range: OrderRange,
@@ -356,7 +282,7 @@ export const useDtPositions = (
     refetchInterval: 30_000,
   });
 
-/** Limit buys waiting without a signal; the minute sync moves a filled one to the order history. */
+/** Limit buys waiting to fill; the minute sync moves a filled one to the order history. */
 export const useDtWaiting = () =>
   useQuery({
     queryKey: dtKeys.waiting(),
@@ -385,101 +311,12 @@ export function useDtPrices(symbols: string[]) {
   });
 }
 
-export const useDtReviews = (
-  filter: DtReviewFilter,
-  symbol?: string,
-  cursor?: string,
-) =>
+export const useDtAnalyses = (cursor?: string) =>
   useQuery({
-    queryKey: dtKeys.reviews(filter, symbol, cursor),
-    queryFn: () => dtApi.reviews(filter, symbol, cursor),
+    queryKey: dtKeys.analyses(cursor),
+    queryFn: () => dtApi.analyses(cursor),
     placeholderData: keepPreviousData,
-    // a position just rated stays in place until you change the filter or the page
-    refetchOnWindowFocus: false,
   });
-
-/** Saves a rating and writes it into the pages already loaded, so the card stays where it is. */
-export function useDtReview() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: dtApi.review,
-    onSuccess: (saved, sent) => {
-      qc.setQueriesData<DtReviewPage>(
-        { queryKey: ["daytrading", "reviews"] },
-        (p) =>
-          p && {
-            ...p,
-            counts: saved.counts,
-            items: p.items.map((x) =>
-              x.key === sent.key
-                ? { ...x, review: saved.review, stale: false }
-                : x,
-            ),
-          },
-      );
-      // the lists not on screen are read again when opened
-      void qc.invalidateQueries({
-        queryKey: ["daytrading", "reviews"],
-        refetchType: "none",
-      });
-    },
-  });
-}
-
-/** A buy of yours in it (not Claude's) with no reason yet. */
-export const needsReason = (x: DtReviewItem) =>
-  x.position.buys.some(
-    (b) =>
-      b.source !== "llm" &&
-      !x.notes.some(
-        (n) => n.kind === "buy" && n.orderId === b.orderId && n.reason,
-      ),
-  );
-
-/** Saves a reason into the pages already loaded, so the card stays where it is until the filter changes. */
-export function useDtNote() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (
-      v:
-        | { orderId: string; kind: "buy" | "sell"; reason: string }
-        | { id: string; reason: string },
-    ) => ("id" in v ? dtApi.note(v) : dtApi.noteOrder(v)),
-    onSuccess: (saved) => {
-      qc.setQueriesData<DtReviewPage>(
-        { queryKey: ["daytrading", "reviews"] },
-        (p) => {
-          if (!p) return p;
-          let left = p.counts.noReason;
-          const items = p.items.map((x) => {
-            if (!x.position.buys.some((b) => b.orderId === saved.orderId))
-              return x;
-            const next = {
-              ...x,
-              notes: [...x.notes.filter((n) => n.id !== saved.id), saved].sort(
-                (a, b) => a.at.localeCompare(b.at),
-              ),
-            };
-            left += Number(needsReason(next)) - Number(needsReason(x));
-            return next;
-          });
-          return { ...p, items, counts: { ...p.counts, noReason: left } };
-        },
-      );
-      void qc.invalidateQueries({
-        queryKey: ["daytrading", "reviews"],
-        refetchType: "none",
-      });
-      void qc.invalidateQueries({ queryKey: dtKeys.style() });
-    },
-  });
-}
-
-export const useDtSkips = () =>
-  useQuery({ queryKey: dtKeys.skips(), queryFn: dtApi.skips });
-
-export const useDtStyle = () =>
-  useQuery({ queryKey: dtKeys.style(), queryFn: dtApi.style });
 
 export const useAgentTokens = () =>
   useQuery({ queryKey: dtKeys.tokens(), queryFn: dtApi.tokens });

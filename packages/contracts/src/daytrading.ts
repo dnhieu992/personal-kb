@@ -293,7 +293,7 @@ export type DtOrderPlacedBy = (typeof DT_ORDER_PLACED_BY)[number];
 export const DtSignalQuery = DtPageQuery.extend({ filter: z.enum(['all', 'ordering']).default('all') });
 export type DtSignalQuery = z.infer<typeof DtSignalQuery>;
 
-/** Order history holds positions only (bought): open = held now · closed = sold · all. Buys waiting are on Signals. */
+/** Order history holds positions only (bought): open = held now · closed = sold · all. Buys waiting are on Setup. */
 /**
  * A time range over positions: those held at some point in [from, to] (bought by `to`, and still open or sold after
  * `from`). Either end may be left out (from = the start, to = now).
@@ -520,7 +520,7 @@ export interface DtSignal {
   order: DtSignalOrder | null;
 }
 
-/** What a signal's order is doing, for the Signals tab: waiting to fill (cancel it there), bought, or ended unfilled. */
+/** What a signal's order is doing, as listed with it: waiting to fill (cancel it in Setup), bought, or ended unfilled. */
 export interface DtSignalOrder {
   id: string;
   status: DtOrderStatus;
@@ -1079,3 +1079,20 @@ export const DtAgentExams = z.object({
     .max(50),
 });
 export type DtAgentExams = z.infer<typeof DtAgentExams>;
+
+// ---- your analyses (the Analyze tab) ----
+
+/** What you wrote about the market or a coin, with screenshots (their /api/uploads/images addresses, in order). */
+export const DtAnalysisInput = z
+  .object({
+    text: z.string().trim().max(50_000),
+    images: z.array(z.string().max(500).regex(/^\/api\/uploads\/images\/[\w-]+$/, 'Upload the image first')).max(20, 'At most 20 images').default([]),
+  })
+  .refine((a) => a.text || a.images.length, { message: 'Write something or add an image', path: ['text'] });
+export type DtAnalysisInput = z.infer<typeof DtAnalysisInput>;
+
+export interface DtAnalysis extends DtAnalysisInput {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}

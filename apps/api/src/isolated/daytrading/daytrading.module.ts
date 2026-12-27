@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ENV, Env } from '../../platform/config/config';
+import { AnalysisService } from './analysis.service';
 import { AutoTradeService } from './auto-trade.service';
 import { BinanceTradeClient } from './binance-trade.client';
 import { BinanceClient } from './binance.client';
@@ -8,6 +9,7 @@ import { BingxTradeClient } from './bingx-trade.client';
 import { DaytradingAgentController } from './daytrading-agent.controller';
 import { DaytradingSyncService } from './daytrading-sync.service';
 import { DaytradingController } from './daytrading.controller';
+import { DtAnalysisEntity } from './dt-analysis.entity';
 import { DtAutoDecisionEntity } from './dt-auto-decision.entity';
 import { DtCoinFactsEntity } from './dt-coin-facts.entity';
 import { DtExamEntity } from './dt-exam.entity';
@@ -43,7 +45,7 @@ import { WatchlistService } from './watchlist.service';
  * Orders placed on the exchange by hand (since DAYTRADING_IMPORT_FROM) are synced into the same history. No analysis and no model calls here.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtWatchlistEntity, DtNoteEntity, DtExchangeSellEntity, DtPriceDayEntity, DtPositionReviewEntity, DtPastTradeEntity, DtCoinFactsEntity, DtAutoDecisionEntity, DtJournalEntity, DtStyleEntity, DtExamEntity])],
+  imports: [TypeOrmModule.forFeature([DtRunEntity, DtSignalEntity, DtOrderEntity, DtSizeSetupEntity, DtWatchlistEntity, DtNoteEntity, DtExchangeSellEntity, DtPriceDayEntity, DtPositionReviewEntity, DtPastTradeEntity, DtCoinFactsEntity, DtAutoDecisionEntity, DtJournalEntity, DtStyleEntity, DtExamEntity, DtAnalysisEntity])],
   controllers: [DaytradingController, DaytradingAgentController],
   providers: [
     SignalsService,
@@ -54,6 +56,7 @@ import { WatchlistService } from './watchlist.service';
     ReviewsService,
     JournalService,
     StyleService,
+    AnalysisService,
     AutoTradeService,
     MarketService,
     FactsService,

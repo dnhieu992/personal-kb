@@ -393,6 +393,31 @@ function sorted(rows: Row[], s: Sort): Row[] {
   });
 }
 
+/** Switches Claude off on every coin at once; asks for a second click. */
+function StopClaude() {
+  const stop = useDtMutation<void>(() => dtApi.autoStop());
+  const [sure, setSure] = useState(false);
+  return (
+    <Button
+      size="sm"
+      variant="danger"
+      disabled={stop.isPending}
+      onBlur={() => setSure(false)}
+      title="Switches Claude's own trading off on every coin and cancels its waiting buys. What it holds stays, with its take profit."
+      onClick={() =>
+        sure
+          ? stop.mutate(undefined, {
+              onSuccess: () => toast("Claude stopped on every coin"),
+              onError,
+            })
+          : setSure(true)
+      }
+    >
+      {sure ? "Stop all coins? Click again" : "Stop Claude everywhere"}
+    </Button>
+  );
+}
+
 export function Coins() {
   const wq = useDtWatchlist();
   const sq = useDtSetup();
@@ -414,6 +439,8 @@ export function Coins() {
     ...new Set([
       ...(wq.data ?? []).map((w) => w.symbol),
       ...(sq.data?.coins ?? []).map((c) => c.symbol),
+      // a buy waiting must be there to cancel, also on a coin taken off the list
+      ...(waiting.data ?? []).map((o) => o.symbol),
     ]),
   ].sort();
   const prices = useDtPrices(symbols).data;
@@ -447,14 +474,16 @@ export function Coins() {
       title="Coins"
       hint="The coins the Swing Trader agent scans every morning (switched on), with your stars, their prices and moves; the list opens with the most stars first. Buy limit places a limit buy at the price you pick; Settings sets a coin's own order sizes."
       action={
-        <Button
-          size="sm"
-          className="shrink-0"
-          title="Order size · global: the default sizes of every coin without its own"
-          onClick={() => setOpen({ kind: "global" })}
-        >
-          <Icon name="settings" /> Settings
-        </Button>
+        <span className="flex shrink-0 flex-wrap justify-end gap-2">
+          {wq.data.some((w) => w.autoTrade) && <StopClaude />}
+          <Button
+            size="sm"
+            title="Order size · global: the default sizes of every coin without its own"
+            onClick={() => setOpen({ kind: "global" })}
+          >
+            <Icon name="settings" /> Settings
+          </Button>
+        </span>
       }
     >
       {rows.length > 0 && (

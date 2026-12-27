@@ -77,7 +77,7 @@ export function Section({
 }) {
   return (
     <section className="card space-y-3 p-4">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div>
           <h3 className="text-sm font-semibold">{title}</h3>
           {hint && <p className="mt-0.5 text-xs text-fg-muted">{hint}</p>}

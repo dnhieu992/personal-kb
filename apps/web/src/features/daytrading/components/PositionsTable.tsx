@@ -130,7 +130,7 @@ function BuyLines({
   );
 }
 
-export function Timeline({ p }: { p: DtPosition }) {
+function Timeline({ p }: { p: DtPosition }) {
   return (
     <ul className="divide-y divide-line">
       {p.buys.map((b, i) => (

@@ -84,7 +84,7 @@ export class OrdersService {
 
   /**
    * Newest first. positionsOnly (the page's order history): bought ones only, a buy waiting to fill (or one that never
-   * did) is shown on its signal instead; otherwise (the agent) every order, open = waiting or held.
+   * did) is shown on Setup instead; otherwise (the agent) every order, open = waiting or held.
    */
   async list(q: DtOrderQuery, positionsOnly = true): Promise<Page<DtOrder>> {
     if (positionsOnly) {
@@ -216,9 +216,9 @@ export class OrdersService {
     return this.exclusive(() => this.placeBuy({ signalId: null, symbol: dto.symbol, risk: dto.risk, entry: dto.price, sizeUsdt: dto.sizeUsdt, tp: dto.tp ?? null, sl: dto.sl ?? null, validTo: null }));
   }
 
-  /** Limit buys waiting to fill that no signal shows: placed from Setup, or by hand on the exchange. Newest first. */
+  /** Every limit buy waiting to fill: from Setup, a signal, Claude, or placed by hand on the exchange. Newest first. */
   async waiting(): Promise<DtOrder[]> {
-    const rows = await this.orders.find({ where: { status: 'pending', signalId: IsNull() }, order: { id: 'DESC' }, take: 100 });
+    const rows = await this.orders.find({ where: { status: 'pending' }, order: { id: 'DESC' }, take: 100 });
     return rows.map(toOrder);
   }
 

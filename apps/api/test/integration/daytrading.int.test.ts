@@ -214,7 +214,8 @@ describe.skipIf(!IT_URL)('day trading v3 (signals, size setup, real orders again
     const o = await orders.place({ signalId: s.id });
     expect(o).toMatchObject({ status: 'pending', price: 100, qty: 0.5, exchangeOrderId: '1' });
     expect(await orders.sync()).toBe(0);
-    // waiting to fill: on its signal (Signals → Ordering), not in the order history
+    // waiting to fill: listed as waiting (Setup), not in the order history
+    expect((await orders.waiting()).map((x) => x.id)).toEqual([o.id]);
     expect((await signals.list({ limit: 20, filter: 'ordering' })).items).toMatchObject([{ id: s.id, order: { id: o.id, status: 'pending', price: 100, filled: false } }]);
     expect((await orders.list({ limit: 20, status: 'all' })).items).toHaveLength(0);
     ex.fill('1');

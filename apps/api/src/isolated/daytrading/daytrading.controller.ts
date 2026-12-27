@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
+  DtAnalysisInput,
   DtAutoSet,
   DtCandleQuery,
   DtCloseOrder,
@@ -32,6 +33,7 @@ import {
 } from '@pkb/contracts';
 import { AgentTokenService } from '../../platform/auth/agent-token.service';
 import { ZodPipe } from '../../platform/http/zod.pipe';
+import { AnalysisService } from './analysis.service';
 import { AutoTradeService } from './auto-trade.service';
 import { FactsService } from './facts.service';
 import { JournalService } from './journal.service';
@@ -60,6 +62,7 @@ export class DaytradingController {
     private readonly auto: AutoTradeService,
     private readonly journal: JournalService,
     private readonly style: StyleService,
+    private readonly analyses: AnalysisService,
   ) {}
 
   @Get('overview')
@@ -97,7 +100,7 @@ export class DaytradingController {
     return this.orders.positions(q);
   }
 
-  /** Limit buys waiting that no signal shows (placed from Setup, or by hand on the exchange). */
+  /** Limit buys waiting to fill, wherever they were placed (shown and cancelled in Setup). */
   @Get('orders/waiting')
   orderWaiting() {
     return this.orders.waiting();
@@ -243,6 +246,29 @@ export class DaytradingController {
   @Delete('style/:id')
   styleRemove(@Param('id', ParseUUIDPipe) id: string) {
     return this.style.remove(id);
+  }
+
+  // ---- your analyses (Analyze tab) ----
+
+  @Get('analyses')
+  analysisList(@Query(new ZodPipe(DtPageQuery)) q: DtPageQuery) {
+    return this.analyses.list(q);
+  }
+
+  @Post('analyses')
+  analysisAdd(@Body(new ZodPipe(DtAnalysisInput)) dto: DtAnalysisInput) {
+    return this.analyses.add(dto);
+  }
+
+  @Put('analyses/:id')
+  analysisUpdate(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(DtAnalysisInput)) dto: DtAnalysisInput) {
+    return this.analyses.update(id, dto);
+  }
+
+  @Delete('analyses/:id')
+  @HttpCode(204)
+  analysisRemove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.analyses.remove(id);
   }
 
   // ---- size setup ----

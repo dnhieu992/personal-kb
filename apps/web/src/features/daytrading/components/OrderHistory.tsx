@@ -670,7 +670,7 @@ export function OrderHistory({
                 ? "No open positions in this range"
                 : "No closed positions in this range"
           }
-          description="A position shows up here once its buy fills; limit buys still waiting are under Signals → Ordering. Buys placed on the exchange by hand show up here too once filled. Everything syncs with the exchange every minute."
+          description="A position shows up here once its buy fills; limit buys still waiting are on their coin in Setup. Buys placed on the exchange by hand show up here too once filled. Everything syncs with the exchange every minute."
         />
       ) : (
         <>

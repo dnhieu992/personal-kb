@@ -6,7 +6,7 @@ import {
   trailLevel,
 } from "@pkb/contracts";
 import { cx } from "@/shared/ui/primitives";
-import { formatPx, formatR, useDtPriceDays, vnTime } from "../api";
+import { formatPx, useDtPriceDays, vnTime } from "../api";
 
 /**
  * How a signal reads on the page. A swing setup carries its plan (`swing`, from the agent's analysis): Claude's
@@ -88,17 +88,10 @@ export const stageOf = (s: DtSignal, now = Date.now()) =>
   signalStage(s, !!s.swing, now);
 
 /** "+42.9%" / "−14.3%": how far `to` is from the entry. */
-export const fromEntry = (entry: number, to: number) => {
+const fromEntry = (entry: number, to: number) => {
   const p = ((to - entry) / entry) * 100;
   return `${p >= 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}%`;
 };
-
-/** What the paper stage adds in words: until when it waits, since when it is held, or its result. */
-export function stageDetail(s: DtSignal, stage: DtSignalStage): string | null {
-  if (stage === "waiting") return `until ${vnTime(s.validTo)}`;
-  if (stage === "holding" && s.filledAt) return `since ${vnTime(s.filledAt)}`;
-  return s.rMultiple !== null ? formatR(s.rMultiple) : null;
-}
 
 function Row({
   mark,
