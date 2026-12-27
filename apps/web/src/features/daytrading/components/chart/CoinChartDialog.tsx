@@ -43,7 +43,7 @@ import {
 } from "../candle-chart";
 import { LimitDialog } from "../LimitDialog";
 import { sig } from "../PriceSlider";
-import { isNarrow, lastMove, markText, openRange } from "./chart-view";
+import { buyText, isNarrow, lastMove, openBuys, openRange } from "./chart-view";
 import { ExtremesPrimitive } from "./extremes-primitive";
 import { IndicatorPanes } from "./indicator-panes";
 import {
@@ -62,7 +62,7 @@ import { SrChannelsPrimitive, type SrColors } from "./sr-channel-primitive";
 
 /**
  * A coin's live candle chart, for anywhere on the page: pass the coin, and optionally the order it was opened from.
- * Timeframes W1 to M5, the coin's buys and sales marked on the candles, the open ones' fill price as a dashed line,
+ * Timeframes W1 to M5, the open positions' buys marked on the candles, their fill price and take profit as dashed lines,
  * TradingView's SR channel and UT Bot indicators on the candles, and Volume and RSI panes under them (each on / off, their
  * settings kept in this browser). With `buyLimit`, a + follows
  * the mouse up and down the chart: clicking it opens a limit buy at the price under the mouse.
@@ -82,50 +82,7 @@ export const TIMEFRAME_NAME: Record<DtChartInterval, string> = {
 };
 
 const BUY = "#2962ff";
-const SELL = "#ff9800";
 const TP = "#089981";
-
-/** Index of the candle a time falls in (the last one opening at or before it); -1 before the first. */
-function candleAt(opens: number[], ms: number): number {
-  let lo = 0;
-  let hi = opens.length - 1;
-  let found = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (opens[mid] <= ms) {
-      found = mid;
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  return found;
-}
-
-interface Mark {
-  idx: number;
-  side: "buy" | "sell";
-  price: number;
-  focus: boolean;
-  /** a sale at the take profit */
-  tp: boolean;
-}
-
-/** The orders' buys (fills) and sales (exits) on the candles they happened in, oldest first. */
-function marksOf(orders: DtOrder[], candles: DtCandle[], focusId?: string): Mark[] {
-  const opens = candles.map((c) => c[0]);
-  const out: Mark[] = [];
-  for (const o of orders) {
-    const focus = o.id === focusId;
-    if (o.filledAt && o.filledPrice != null) {
-      const idx = candleAt(opens, Date.parse(o.filledAt));
-      if (idx >= 0) out.push({ idx, side: "buy", price: o.filledPrice, focus, tp: false });
-    }
-    if (o.status === "closed" && o.closedAt && o.exitPrice != null) {
-      const idx = candleAt(opens, Date.parse(o.closedAt));
-      if (idx >= 0) out.push({ idx, side: "sell", price: o.exitPrice, focus, tp: o.closeReason === "tp" });
-    }
-  }
-  return out.sort((a, b) => a.idx - b.idx || (a.side === "buy" ? -1 : 1));
-}
 
 function CoinChart({
   candles,
@@ -236,7 +193,7 @@ function CoinChart({
     return () => cancelAnimationFrame(id);
   }, [candles, volume, rsi]);
 
-  const marks = useMemo(() => marksOf(orders, candles, focusId), [orders, candles, focusId]);
+  const buys = useMemo(() => openBuys(orders, candles, focusId), [orders, candles, focusId]);
 
   // candles; on the first draw, open on the last bars (and the order it was opened from, if older)
   useEffect(() => {
@@ -245,13 +202,13 @@ function CoinChart({
     m.c.setCandles(candles);
     m.ends.set(candles);
     if (!candles.length) return;
-    const focus = marks.find((k) => k.focus && k.side === "buy");
+    const focus = buys.find((b) => b.focus);
     if (placed.current === "focus" || (placed.current === "plain" && !focus)) return;
     placed.current = focus ? "focus" : "plain";
     m.c.chart.timeScale().setVisibleLogicalRange(
       openRange({ count: candles.length, width: m.c.chart.paneSize().width, focusIdx: focus?.idx }),
     );
-  }, [candles, marks]);
+  }, [candles, buys]);
 
   useEffect(() => {
     const { prefs, study } = ut;
@@ -265,7 +222,7 @@ function CoinChart({
     );
   }, [candles, ut]);
 
-  // buys and sales, UT Bot's signals; the open positions' fill price
+  // the open positions' buys, fill price and take profit; UT Bot's signals
   useEffect(() => {
     const m = made.current;
     if (!m) return;
@@ -281,20 +238,14 @@ function CoinChart({
           text: m.narrow ? "UT" : s.side === "buy" ? "UT Buy" : "UT Sell",
         }),
       ),
-      ...marks.map(
-        (k): SeriesMarker<Time> => ({
-          time: toTime(candles[k.idx][0]),
-          position: k.side === "buy" ? "belowBar" : "aboveBar",
-          shape: k.side === "buy" ? "arrowUp" : "arrowDown",
-          color: k.side === "buy" ? BUY : k.tp ? TP : SELL,
-          size: k.focus ? 1.6 : 1,
-          text: markText({
-            tag: k.side === "buy" ? "B" : k.tp ? "TP" : "S",
-            price: k.price,
-            focus: k.focus,
-            marks: marks.length,
-            narrow: m.narrow,
-          }),
+      ...buys.map(
+        (b): SeriesMarker<Time> => ({
+          time: toTime(candles[b.idx][0]),
+          position: "belowBar",
+          shape: "arrowUp",
+          color: BUY,
+          size: b.focus ? 1.6 : 1,
+          text: buyText(b, m.narrow),
         }),
       ),
     ].sort((a, b) => (a.time as number) - (b.time as number)));
@@ -326,7 +277,7 @@ function CoinChart({
           }),
         ];
       });
-  }, [marks, orders, candles, focusId, ut]);
+  }, [buys, orders, candles, focusId, ut]);
 
   useEffect(() => {
     made.current?.sr.set(channels, colors);
@@ -612,9 +563,8 @@ export function CoinChartDialog({
           </div>
         )}
         <p className="hidden text-xs leading-relaxed text-fg-subtle sm:block">
-          <span style={{ color: BUY }}>▲ B</span> your buys · <span style={{ color: SELL }}>▼ S</span> sales ·{" "}
-          <span style={{ color: TP }}>▼ TP</span> sold at the take profit · dashed lines: an open position&apos;s fill
-          and its TP · volume bars brighter above their average, 2× / 3× marked · candles from Binance, Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
+          <span style={{ color: BUY }}>▲ B</span> an open position&apos;s buy · dashed lines: its fill and its TP ·{" "}
+          volume bars brighter above their average, 2× / 3× marked · candles from Binance, Vietnam time, the last candle live · drag to pan, scroll or pinch to zoom
           {buyLimit && " · + at the right edge: a limit buy at that price"}
         </p>
         {orders.error && <Alert>Could not load your orders of this coin: {errorMessage(orders.error)}</Alert>}

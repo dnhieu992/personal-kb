@@ -30,7 +30,7 @@ export function CoinName({
         onClick={() => setOpen(true)}
         className="rounded p-1 text-fg-subtle hover:bg-muted hover:text-accent-text"
         aria-label={`${coin(symbol)} chart`}
-        title={`${coin(symbol)} chart: W1 to M5, your buys, SR channels`}
+        title={`${coin(symbol)} chart: W1 to M5, your open buys, SR channels`}
       >
         <Icon name="chart" className="h-3.5 w-3.5" />
       </button>

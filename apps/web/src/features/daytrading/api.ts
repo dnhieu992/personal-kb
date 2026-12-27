@@ -283,7 +283,7 @@ export const useDtCandles = (symbol: string, interval: DtChartInterval) =>
     refetchInterval: 10_000,
   });
 
-/** One coin's bought orders, for the buys and sales its chart marks. */
+/** One coin's bought orders, for the open positions its chart marks. */
 export const useDtCoinOrders = (symbol: string) =>
   useQuery({
     queryKey: dtKeys.coinOrders(symbol),

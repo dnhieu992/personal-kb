@@ -1,4 +1,4 @@
-import type { DtCandle } from "@pkb/contracts";
+import type { DtCandle, DtOrder } from "@pkb/contracts";
 import { formatPx } from "../../api";
 
 /**
@@ -11,8 +11,6 @@ const OPEN_BARS = 120;
 /** On a phone: px a bar gets when the chart opens, and the least it may get to keep an older buy in view too. */
 const PHONE_BAR = 8;
 const PHONE_BAR_MIN = 4;
-/** Marks on a wide chart above which only the opened-from order's keeps its price. */
-const MAX_PRICED_MARKS = 12;
 
 /** A phone's chart (Tailwind's `sm` and up is not). */
 export const isNarrow = (width: number) => width < 640;
@@ -61,7 +59,40 @@ export function lastMove(candles: DtCandle[]): { price: number; pct: number; up:
   return { price: last[4], pct, up: pct >= 0 };
 }
 
-/** A buy's or sale's text on the chart: its price only where there is room for it. */
-export function markText(m: { tag: string; price: number; focus: boolean; marks: number; narrow: boolean }): string {
-  return m.focus || (!m.narrow && m.marks <= MAX_PRICED_MARKS) ? `${m.tag} ${formatPx(m.price)}` : m.tag;
+export interface Buy {
+  /** the candle it was filled in */
+  idx: number;
+  price: number;
+  /** the order the chart was opened from */
+  focus: boolean;
 }
+
+/** Index of the candle a time falls in (the last one opening at or before it); -1 before the first. */
+function candleAt(candles: DtCandle[], ms: number): number {
+  let lo = 0;
+  let hi = candles.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid][0] <= ms) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found;
+}
+
+/** The open positions' buys, oldest first. Past orders stay off the chart: they only cluttered it. */
+export function openBuys(orders: DtOrder[], candles: DtCandle[], focusId?: string): Buy[] {
+  return orders
+    .flatMap((o): Buy[] => {
+      if (o.status !== "open" || !o.filledAt || o.filledPrice == null) return [];
+      const idx = candleAt(candles, Date.parse(o.filledAt));
+      return idx < 0 ? [] : [{ idx, price: o.filledPrice, focus: o.id === focusId }];
+    })
+    .sort((a, b) => a.idx - b.idx);
+}
+
+/** A buy's text on the chart. On a phone its price is left to the price scale, which has it too. */
+export const buyText = (b: { price: number; focus: boolean }, narrow: boolean) =>
+  b.focus || !narrow ? `B ${formatPx(b.price)}` : "B";

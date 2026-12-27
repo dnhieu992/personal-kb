@@ -179,4 +179,5 @@ Phần vẽ dùng chung với chart của tín hiệu nằm ở `candle-chart.ts
 **Giao diện (2026-12-27):** chart luôn ở nền sáng, kể cả khi trang đang dark mode (khung chart mang `data-theme="light"`), nến
 trắng/đen (tăng rỗng, giảm đặc; chủ trang chọn), volume xanh/đỏ theo màu Binance. Trên điện thoại bố cục theo app Binance: giá lớn ở trên, khung giờ là chữ phẳng, chart sát hai
 mép, nút chỉ báo nằm dưới chart; mở ra khoảng 40 nến (mỗi nến 8px), ghi giá cao nhất/thấp nhất đang thấy, bớt chữ trên nến.
-Số nến mở ra và chữ trên nến: `chart/chart-view.ts` (có test).
+Chart chỉ hiện lệnh đang open (mũi tên mua, đường giá mua và TP), không hiện lệnh đã đóng.
+Số nến mở ra, lệnh nào hiện và chữ trên nến: `chart/chart-view.ts` (có test).
